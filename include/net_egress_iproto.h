@@ -79,6 +79,11 @@ bool net_egress_iproto_received (net_io* _io, ssize_t _bytes);
 /** @}*/
 
 /**
+ * @brief Принудительная очистка всех запросов на соединении
+ */
+void net_egress_iproto_reset (net_egress_iproto* _eg);
+
+/**
  * @brief Включить/выключить вывод в лог сообщения из ответов с
  *        ненулевым ret_code
  *

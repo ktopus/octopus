@@ -109,9 +109,10 @@ static const char* const g_raft_stat_ops[] =
 /**
  * @brief Определение кодов сообщений @a iproto для реализации алгоритма RAFT
  */
-#define RAFT_CODE(_)           \
-	_(RAFT_REQ_VOTE,   0xffa1) \
-	_(RAFT_REQ_APPEND, 0xffa2)
+#define RAFT_CODE(_)            \
+	_(RAFT_REQ_PREVOTE, 0xffa0) \
+	_(RAFT_REQ_VOTE   , 0xffa1) \
+	_(RAFT_REQ_APPEND , 0xffa2)
 
 /**
  * @brief Коды сообщений @a iproto для реализации алгоритма RAFT
@@ -925,21 +926,47 @@ raft_msg_reply_get (struct iproto* _msg)
 	//
 	if (msg->ret_code != ERR_CODE_OK)
 	{
-		say_warn ("%s: error reply from peer [0x%x %s] %.*s", __func__,
-				  msg->ret_code, errcode_desc (msg->ret_code),
-				  (int)(msg->data_len - (u32)sizeof (msg->ret_code)),
-				  msg->data);
-		return NULL;
+		//
+		// Специальный случай для совместимости, когда инстанс не умеет
+		// обрабатывать запросы RAFT_REQ_PREVOTE считаем что на этот запрос
+		// он всегда отвечает положительно
+		//
+		// Так то мы всегда обновляем инстансы сразу для всего кластера,
+		// но во избежании проблем реализуем режим совместимости
+		//
+		if ((msg->msg_code == RAFT_REQ_PREVOTE) && (msg->ret_code == ERR_CODE_UNSUPPORTED_COMMAND))
+		{
+			struct raft_msg_reply* reply = p0alloc (fiber->pool, sizeof (struct raft_msg_reply));
+			reply->iproto_reply.msg_code      = msg->msg_code;
+			reply->iproto_reply.shard_id_full = msg->shard_id_full;
+			reply->iproto_reply.data_len      = sizeof (struct raft_msg_reply) - sizeof (struct iproto);
+			reply->iproto_reply.sync          = msg->sync;
+			reply->iproto_reply.ret_code      = ERR_CODE_OK;
+			reply->header.version             = g_proto_version;
+			reply->result                     = 1;
+			msg = (struct iproto_retcode*)reply;
+		}
+		//
+		// Стандартная реакция на ошибку
+		//
+		else
+		{
+			say_warn ("%s: error reply from peer [0x%x %s] %.*s", __func__,
+					  msg->ret_code, errcode_desc (msg->ret_code),
+					  (int)(msg->data_len - (u32)sizeof (msg->ret_code)),
+					  msg->data);
+			return NULL;
+		}
 	}
 
 	//
 	// Если получен корректный ответ, то его размер должен в точности
 	// соответствовать размеру структуры @a raft_msg_reply
 	//
-	if (_msg->data_len != (sizeof (struct raft_msg_reply) - sizeof (struct iproto)))
+	if (msg->data_len != (sizeof (struct raft_msg_reply) - sizeof (struct iproto)))
 	{
 		say_warn ("%s: got reply with wrong size %"PRIu32" instead %"PRIu32,
-				  __func__, _msg->data_len,
+				  __func__, msg->data_len,
 				  (u32)(sizeof (struct raft_msg_reply) - sizeof (struct iproto)));
 		return NULL;
 	}
@@ -1049,7 +1076,7 @@ raft_wait4replies (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum,
 			//
 			// Если пришёл валидный ответ
 			//
-			if (reply && (reply->header.cfg_peers_crc == cfg_peers_crc ()))
+			if (reply && (!reply->header.cfg_peers_crc || (reply->header.cfg_peers_crc == cfg_peers_crc ())))
 			{
 				//
 				// Если задано, то собираем максимальный выборный срок для всех
@@ -1068,14 +1095,18 @@ raft_wait4replies (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum,
 				}
 				else
 				{
-					say_warn ("%s: shard:%"PRIu16" got nonpositive answer %"PRIi8" from: %s",
-							  __func__, _sid, reply->result, cfg_peer_name (reply->header.peer));
+					if (reply->header.peer)
+						say_warn ("%s: shard:%"PRIu16" got nonpositive answer %"PRIi8" from: %s",
+								  __func__, _sid, reply->result, cfg_peer_name (reply->header.peer));
+					else
+						say_warn ("%s: shard:%"PRIu16" got nonpositive answer %"PRIi8" from: undef",
+								  __func__, _sid, reply->result);
 				}
 			}
 			else
 			{
 				say_warn ("%s: shard:%"PRIu16" got invalid reply: %p%s", __func__,
-						  _sid, reply, reply ? " (unsent or mismatch cfg_peers_crc)" : "");
+						  _sid, reply, reply ? " (none or mismatch cfg_peers_crc)" : "");
 			}
 		}
 	}
@@ -1299,9 +1330,19 @@ raft_stat_cb (int _base, void* _data)
 
 /**
  * @brief Инициализация сообщения @a raft_msg_vote
+ *
+ * Два варианта команды:
+ *     * RAFT_REQ_PREVOTE - голосование за необходимость перевыборов. Подробности
+ *                          @see raft_prevote_cb;
+ *     * RAFT_REQ_VOTE - собственно реализация голосования по алгоритму RAFT. При
+ *                       запуске данное голосование обязательно так или иначе состоится
+ *                       вне зависимости от ответа на предыдущий запрос. Это позволяет
+ *                       выполнять принудительную передачу лидерства или голосование в
+ *                       кластере, где работаю и инстансы поддерживающие RAFT_REQ_PREVOTE
+ *                       и не поддерживающие его.
  */
 static void
-raft_msg_vote_init (Raft* _self, struct raft_msg_vote* _msg)
+raft_msg_vote_init (Raft* _self, struct raft_msg_vote* _msg, bool _prevote)
 {
 	assert (_self && _msg);
 	assert (!TAILQ_EMPTY (&_self->m_log));
@@ -1315,7 +1356,7 @@ raft_msg_vote_init (Raft* _self, struct raft_msg_vote* _msg)
 	//
 	// Инициализация заголовка @a iproto
 	//
-	_msg->iproto.msg_code = RAFT_REQ_VOTE;
+	_msg->iproto.msg_code = (_prevote) ? RAFT_REQ_PREVOTE : RAFT_REQ_VOTE;
 	_msg->iproto.shard_id = _self->m_id;
 	_msg->iproto.data_len = sizeof (*_msg) - sizeof (_msg->iproto);
 
@@ -2319,11 +2360,11 @@ raft_as_candidate (Raft* _self, u64 _term)
 	assert (!fiber_is_cancelled (fiber));
 
 	assert (_self);
-	assert (_self->m_role_recursion >= 0);
-	assert ((_self->m_term < _term));
-	assert (_self->m_role == SHARD_ROLE_FOLLOWER);
-	assert (raft_is_valid (_self) && raft_is_local (_self));
 	assert (rcvr_mode () == RCVR_MODE_PRIMARY);
+	assert (raft_is_valid (_self) && raft_is_local (_self));
+	assert (_self->m_role_recursion >= 0);
+	assert (((_self->m_term <= _term) && (_self->m_role == SHARD_ROLE_FOLLOWER)) ||
+			((_self->m_term <  _term) && (_self->m_role == SHARD_ROLE_CANDIDATE)));
 
 	//
 	// Если данный вызов первый, то запускаем реальную смену режима. Иначе
@@ -4522,7 +4563,7 @@ raft_submit_sop (Raft* _self, struct ShardOp* _sop, u64* _new_term)
 }
 
 /**
- * @brief Запросить голос за себя у других инстансов шарда
+ * @brief Запросить голос у других инстансов шарда
  *
  * @param[in] _votes число уже имеющихся голосов
  * @param[in] _quorum число необходимых голосов
@@ -4536,7 +4577,7 @@ raft_submit_sop (Raft* _self, struct ShardOp* _sop, u64* _new_term)
  * схема работы несколько оптимизирует использование внешних подключений.
  */
 static int
-raft_request_votes (Raft* _self, int _votes, int _quorum, u64* _max_term)
+raft_request_votes (Raft* _self, int _votes, int _quorum, bool _prevote, u64* _max_term)
 {
 	assert (_self);
 	assert (_self->m_role == SHARD_ROLE_CANDIDATE);
@@ -4546,7 +4587,7 @@ raft_request_votes (Raft* _self, int _votes, int _quorum, u64* _max_term)
 	// Формируем запрос на голосование
 	//
 	struct raft_msg_vote msg;
-	raft_msg_vote_init (_self, &msg);
+	raft_msg_vote_init (_self, &msg, _prevote);
 
 	//
 	// Список, на котором будем ожидать получение ответов от получателей запроса
@@ -4916,11 +4957,6 @@ raft_watch (va_list _ap)
 		}
 
 		//
-		// Сбрасываем флаг принудительного голосования
-		//
-		force = false;
-
-		//
 		// Из-за того, что выполняется синхронизация лога и запись конфигурации,
 		// весь последующий код критический и его надо выполнять в режиме
 		// исключительной блокировки шарда от параллельных запросов иначе
@@ -5012,33 +5048,131 @@ raft_watch (va_list _ap)
 		}
 
 		//
+		// Если не установлен флаг принудительного голосования, то делаем
+		// предварительный запрос, пытаясь определить необходимость перевыборов
+		// и их возможность для данного инстанса
+		//
+		// Логика практически такая же как и при собственно голосовании, поэтому
+		// подробные комментарии смотри там
+		//
+		// Данное предварительное голосования за саму необходимость проводить
+		// перевыборы хорошо защищает от двух ситуаций:
+		//     1) самый неприятный вариант, когда сеть развалилась не полностью,
+		//        а частично и, например, два инстанса из трёх не видят друг
+		//        друга (ситуация реальная, см. инцидент с etcd в Cloudflare
+		//        2 ноября 2020 года, который привёл к отказу системы в течении
+		//        6 часов 33 минут). Если один из этих инстансов являлся текущим
+		//        лидером, то второй не видя его начнёт голосование поскольку он
+		//        перейдёт в новый терм, то выиграет его переключив на себя
+		//        тот инстанс, который видят оба. Второй получив ответ с большим
+		//        выборным сроком от этого видимого обоим инстанса перейдёт в
+		//        режим фолловера, но поскольку нового лидера он не видит, то
+		//        через некоторое время сам начнёт процедуру голосования и
+		//        перетянет лидерство на себя. И так до устранения проблемы со
+		//        связью. То есть кластер будет постоянно переходить в режим
+		//        read only и заниматься перевыборами;
+		//     2) менее неприятный, но всё же неудобный вариант: при развале
+		//        кластера на две и более части в одной или нескольких частях
+		//        будут происходить попытки выбора нового лидера с увеличением
+		//        выборного срока. При соединении частей кластера обратно, как
+		//        и в предыдущем случае, будет происходить подтягивание всех
+		//        инстансов до максимально достигнутого выборного срока и как
+		//        только это произойдёт будет выбран единственный новый лидер
+		//        и всё опять заработает. Но на это время кластер без нужды
+		//        будет находиться в режиме read only. Здесь даже проблема не
+		//        самом "мигании", а в том, что это "мигание" не понятно для
+		//        админов. В самом деле: вроде всё восстановили и должно быть
+		//        всё хорошо, а оно вдруг сбоит
+		//
+		// Обе эти проблемы усугубляются при переезде в облако, когда мы
+		// вообще не имеем доступа к оборудованию и не можем повлиять на
+		// причины этих проблем и время восстановления
+		//
+		if (!force)
+		{
+			//
+			// В режиме POR мы сюда попадать не должны, так как он не предполагает
+			// автоматического выбора лидера
+			//
+			assert (self->m_mode != SHARD_MODE_POR);
+
+			//
+			// Обязательно становимся кандидатом в том же выборном сроке,
+			// так как нужно установить соединения с потенциальными фолловерами
+			//
+			raft_as_candidate (self, self->m_term);
+
+			//
+			// Считаем что данный инстанс всегда голосует сам за себя
+			//
+			int votes = 1;
+
+			//
+			// Кворум для выбора лидера
+			//
+			assert ((0 < self->m_peers_count) && (self->m_peers_count < MAX_SHARD_PEERS));
+			int quorum = self->m_peers_count/2 + 1;
+
+			//
+			// Максимальный выборный срок ответивших инстансов
+			//
+			u64 max_term = 0;
+
+			//
+			// Предварительно запрашиваем необходимость перевыборов
+			//
+			if (votes < quorum)
+				votes = raft_request_votes (self, votes, quorum, true, &max_term);
+
+			//
+			// Если число голосов за перевыборы недостаточно или кто-то из
+			// голосующих имеет больший выборный срок, то переходим обратно
+			// в режим фолловера в том же (!!!) выборном сроке. То есть при
+			// отсутствии кворума за перевыборы выборный срок не растёт
+			//
+			if ((votes < quorum) || (self->m_term < max_term))
+			{
+				say_info ("%s: shard:%"PRIu16" prevote quorum is not reached v/q:%"PRIu8"/%"PRIu8
+						  " or got new term:%"PRIu64" (current term:%"PRIu64"), fallback "
+						  "into follower role in the same term", __func__, self->m_id,
+						  votes, quorum, max_term, self->m_term);
+
+				raft_as_follower (self, self->m_term, RAFT_RESTART_ALL);
+				raft_deadline_update (self);
+				wunlock (rcvr_lock (self->m_id));
+				continue;
+			}
+
+			//
+			// Большинство считает что выборы необходимы, идём дальше
+			//
+			say_info ("%s: shard:%"PRIu16" prevote quorum reached v/q:%"PRIu8"/%"PRIu8,
+					  __func__, self->m_id, votes, quorum);
+		}
+
+		//
+		// Сбрасываем флаг принудительного голосования
+		//
+		force = false;
+
+		//
 		// Если лидер не подтвердил свои полномочия в заданный срок или нас
 		// явно попросили пройти процедуру перевыборов, то переходим в режим
 		// кандидата в лидеры в следующем выборном цикле и переходим к
 		// перевыборам
 		//
-		// Сложные случаи и реакция на них:
-		//     * при вылете лидера, если один из фолловеров стал кандидатом и
-		//       увеличил свой терм, но опросить все фолловеры не успел, так
-		//       как предыдущий лидер снова стал доступен (например "мигнула"
-		//       сеть) и разослал большинству фолловеров новые записи. В этом
-		//       случае от этих фолловеров на запрос о голосовании придёт отказ
-		//       по причине того, что их логи длинее лога запросившего
-		//
-		//       В дальнейшем при добавлении записей предыдущий лидер попытается
-		//       добавить запись на данный инстанс и получит ответ с большим
-		//       выборным сроком. После этого он автоматически перейдёт в режим
-		//       фолловера в новом выборном сроке и в дальнейшем будет выбран
-		//       лидер с максимальным логом (возможно и старый лидер) в новом
-		//       выборном сроке и всё опять нормально заработает
-		//
-		//     * при развале системы на две и более части в одной или нескольких
-		//       частях будут происходить попытки выбора нового лидера с увеличением
-		//       выборного срока. При соединении частей кластера обратно, как и в
-		//       предыдущем случае, будет происходить подтягивание всех инстансов
-		//       до максимально достигнутого выборного срока и как только это
-		//       произойдёт будет выбран единственный новый лидер и всё опять
-		//       заработает
+		// При вылете лидера, если один из фолловеров стал кандидатом и
+		// увеличил свой терм, но опросить все фолловеры не успел, так
+		// как предыдущий лидер снова стал доступен (например "мигнула"
+		// сеть) и разослал большинству фолловеров новые записи. В этом
+		// случае от этих фолловеров на запрос о голосовании придёт отказ
+		// по причине того, что их логи длинее лога запросившего. В
+		// дальнейшем при добавлении записей предыдущий лидер попытается
+		// добавить запись на данный инстанс и получит ответ с большим
+		// выборным сроком. После этого он автоматически перейдёт в режим
+		// фолловера в новом выборном сроке и в дальнейшем будет выбран
+		// лидер с максимальным логом (возможно и старый лидер) в новом
+		// выборном сроке и всё опять нормально заработает
 		//
 		raft_as_candidate (self, self->m_term + 1);
 		assert (self->m_vote == 0);
@@ -5108,6 +5242,15 @@ raft_watch (va_list _ap)
 			// для голосования это всегда большинство инстансов шарда, поэтому
 			// метод raft_quorum здесь не используем
 			//
+			// FIXME: продумать ещё раз варианты для POR. Может всё же дать
+			//        возможность админам полностью вручную выбирать лидера
+			//        вне зависимости от доступности фолловеров и состояния
+			//        их журналов? Проблема по сути только при передаче лидерства
+			//        при обычной работе, когда тот инстанс, на который передаётся
+			//        лидерство не успел ещё догнать лидера по каким-то причинам.
+			//        Задача упрощается тем, что в режиме POR у нас, как правило,
+			//        используется только по две копии шарда на кластер
+			//
 			assert ((0 < self->m_peers_count) && (self->m_peers_count < MAX_SHARD_PEERS));
 			int quorum = self->m_peers_count/2 + 1;
 			//
@@ -5145,7 +5288,7 @@ raft_watch (va_list _ap)
 			// обрабатывать
 			//
 			if (votes < quorum)
-				votes = raft_request_votes (self, votes, quorum, &max_term);
+				votes = raft_request_votes (self, votes, quorum, false, &max_term);
 
 			//
 			// Если число голосов недостаточно или кто-то из фолловеров имеет
@@ -5516,11 +5659,10 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
 	// в том же выборном цикле
 	//
 	// Такая ситуация возможна, если два инстанса начинают борьбу за лидерство
-	// почти одновременно и оба переходят в следующий выборный срок. В этом
-	// случае каждый из них отвечает другому, что не может пока обслуживать
-	// его запросы. Это допустимо даже при голосовании, так как всё равно
-	// тот, кто не находится в роли фолловера в данном выборном цикле
-	// проголосует против запросившего
+	// почти одновременно. В этом случае каждый из них отвечает другому, что не
+	// может пока обслуживать его запросы. Это допустимо даже при голосовании,
+	// так как всё равно тот, кто не находится в роли фолловера в данном выборном
+	// цикле проголосует против запросившего
 	//
 	if ((_self->m_term == _mhd->term) && (_self->m_role != SHARD_ROLE_FOLLOWER))
 	{
@@ -5549,6 +5691,53 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
 	// новую конфигурацию)
 	//
 	return SHARD_STATE_VALID_D;
+}
+
+/**
+ * @brief Голосование за необходимость проведения перевыборов
+ *
+ * Если большинство проголосует за перевыборы то запросивший начнёт их
+ * проводить. Если кворум не набирается по причине того, что для большинства
+ * лидер ещё активен или они не доступны, то голосование проводится не будет
+ * и кандидат вернётся обратно к роли фолловера не меняя выборного срока.
+ */
+static void
+raft_prevote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _unused_)
+{
+	struct Raft*          self = raft_getSelf (_msg);
+	struct raft_msg_vote* msg  = MSG_CAST (struct raft_msg_vote, _msg);
+
+	//
+	// FIXME: отладочный вывод. Для удаления
+	//
+	say_debug ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64" "
+				"(local term:%"PRIu64")", __func__, self->m_id,
+				cfg_peer_name (msg->header.peer), msg->header.term, self->m_term);
+
+	//
+	// Проверяем запрос на соответствие нашему состоянию
+	//
+	i8 state = raft_check_request (self, &msg->header);
+	if (state == SHARD_STATE_VALID_D)
+	{
+		//
+		// Данный инстанс подтверждает необходимость выборов нового лидера
+		// если он сам не является лидером или кандидатом и если он не видит
+		// лидера в течении заданного времени
+		//
+		// Отсутствие лидера определяем по отсутствию прокси-соединения (которое
+		// отслеживается в rcvr_leader_check), так как это параллельный механизм
+		// подтверждения наличия лидера и задержки у него аналогичные (за исключением
+		// ситуации с падением лидера и приходом от него специального уведомления)
+		//
+		if ((self->m_role == SHARD_ROLE_FOLLOWER) && !rcvr_leader (self->m_id))
+			state = 1;
+	}
+
+	//
+	// Отправляем кандидату наше решение
+	//
+	raft_reply (self, _wbuf, _msg, state);
 }
 
 /**
@@ -7611,6 +7800,10 @@ raft_services (net_service_iproto_sharded* _s)
 	//
 	// Внутренние запросы RAFT
 	//
+	net_service_iproto_register (_s, RAFT_REQ_PREVOTE, raft_prevote_cb,
+										NET_SERVICE_IPROTO_NONBLOCK|
+										NET_SERVICE_IPROTO_SHARDED_LOCAL|
+										NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE);
 	net_service_iproto_register (_s, RAFT_REQ_VOTE, raft_vote_cb,
 										NET_SERVICE_IPROTO_SHARDED_LOCAL|
 										NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE|

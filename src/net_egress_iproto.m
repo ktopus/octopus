@@ -485,8 +485,7 @@ net_egress_iproto_send0 (net_egress_iproto* _self, u16 _wrap, const struct iprot
 				   "watermark overflow %d(%d)", __func__, wbuf->bytes,
 				   cfg.output_high_watermark);
 
-		net_egress_iproto_future_cleanup (_self, 0);
-		net_wbuf_reset (wbuf);
+		net_egress_iproto_reset (_self);
 		[_self close];
 	}
 
@@ -642,6 +641,15 @@ net_egress_iproto_received (net_io* _io, ssize_t _bytes _unused_)
 		net_rbuf_reset (net_io_rbuf (self));
 
 	return true;
+}
+
+void
+net_egress_iproto_reset (net_egress_iproto* _eg)
+{
+	assert (_eg);
+
+	net_egress_iproto_future_cleanup (_eg, 0);
+	net_wbuf_reset (net_io_wbuf (_eg));
 }
 
 void
