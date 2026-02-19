@@ -5708,31 +5708,46 @@ raft_prevote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data 
 	struct raft_msg_vote* msg  = MSG_CAST (struct raft_msg_vote, _msg);
 
 	//
-	// FIXME: отладочный вывод. Для удаления
-	//
-	say_debug ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64" "
-				"(local term:%"PRIu64")", __func__, self->m_id,
-				cfg_peer_name (msg->header.peer), msg->header.term, self->m_term);
-
-	//
 	// Проверяем запрос на соответствие нашему состоянию
 	//
 	i8 state = raft_check_request (self, &msg->header);
 	if (state == SHARD_STATE_VALID_D)
 	{
 		//
-		// Данный инстанс подтверждает необходимость выборов нового лидера
-		// если он сам не является лидером или кандидатом и если он не видит
-		// лидера в течении заданного времени
+		// Отвечаем положительно только если являемся фолловером
 		//
-		// Отсутствие лидера определяем по отсутствию прокси-соединения (которое
-		// отслеживается в rcvr_leader_check), так как это параллельный механизм
-		// подтверждения наличия лидера и задержки у него аналогичные (за исключением
-		// ситуации с падением лидера и приходом от него специального уведомления)
-		//
-		if ((self->m_role == SHARD_ROLE_FOLLOWER) && !rcvr_leader (self->m_id))
-			state = 1;
+		if (self->m_role == SHARD_ROLE_FOLLOWER)
+		{
+			//
+			// Дедлайн отсутствия сообщений от лидера
+			//
+			ev_tstamp deadline = ev_now () - cfg.nop_hb_treshold - 1.5*cfg.nop_hb_delay;
+
+			//
+			// Данный инстанс подтверждает необходимость выборов нового лидера
+			// если он сам не является лидером или кандидатом и если он не видит
+			// лидера в течении заданного времени
+			//
+			// Отсутствие лидера определяем по отсутствию прокси-соединения (которое
+			// отслеживается в rcvr_leader_check и истечении срока его подтверждения,
+			// так как проверка самого прокси выполняется относительно редко), так
+			// как это параллельный механизм подтверждения наличия лидера и задержки
+			// у него аналогичные (за исключением ситуации с падением лидера и приходом
+			// от него специального уведомления)
+			//
+			if (!rcvr_leader (self->m_id) || (rcvr_leader_alive (self->m_id) < deadline))
+				state = 1;
+		}
 	}
+
+	//
+	// Поскольку данный запрос выполняется не часто то для разборок с
+	// проблемами голосования выводим результат
+	//
+	say_info ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64" "
+			  "(local term:%"PRIu64") vote:%"PRIi8, __func__, self->m_id,
+			  cfg_peer_name (msg->header.peer), msg->header.term, self->m_term,
+			  state);
 
 	//
 	// Отправляем кандидату наше решение
@@ -5765,13 +5780,6 @@ raft_vote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _un
 {
 	struct Raft*          self = raft_getSelf (_msg);
 	struct raft_msg_vote* msg  = MSG_CAST (struct raft_msg_vote, _msg);
-
-	//
-	// FIXME: отладочный вывод. Для удаления
-	//
-	say_debug ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64" "
-				"(local term:%"PRIu64")", __func__, self->m_id,
-				cfg_peer_name (msg->header.peer), msg->header.term, self->m_term);
 
 	//
 	// Проверяем запрос на соответствие нашему состоянию
@@ -5917,6 +5925,15 @@ raft_vote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _un
 			}
 		}
 	}
+
+	//
+	// Поскольку данный запрос выполняется не часто то для разборок с
+	// проблемами голосования выводим результат
+	//
+	say_info ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64" "
+			  "(local term:%"PRIu64") vote:%"PRIi8, __func__, self->m_id,
+			  cfg_peer_name (msg->header.peer), msg->header.term, self->m_term,
+			  state);
 
 	//
 	// Отправляем кандидату наше решение

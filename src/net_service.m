@@ -59,7 +59,7 @@ init_with_fd:(int)_fd service:(net_service*)_s
 	net_io_setfd (self, _fd);
 	net_service_attach ((m_service = _s), self);
 
-	say_debug ("%s: peer connected to: %s", __func__, net_io_peer (self));
+	say_debug ("%s: peer connected from: %s", __func__, net_io_peer (self));
 	return self;
 }
 
@@ -79,7 +79,7 @@ init_with_io:(net_io*)_io service:(net_service*)_s
 	net_io_setio (_io, self);
 	net_service_attach ((m_service = _s), self);
 
-	say_debug ("%s: self connected to: io<->io", __func__);
+	say_debug ("%s: self connected from: io<->io", __func__);
 	return self;
 }
 
@@ -560,6 +560,30 @@ net_service_process (net_service* _self)
 	int wcount = 0;
 
 	//
+	// Чтобы закрытые соединения не мешали обрабатывать запросы сначала
+	// полностью очищаем от них очередь. Таким образом стараемся поддерживать
+	// очередь в максимально компактном состоянии
+	//
+	// Потенциально такие соединения могут оказаться в очереди на этом
+	// этапе если клиенты активно открывают/закрывают соединения с octopus.
+	// Если не успевать их выгребать, то очередь может начать сильно расти
+	// и полностью затормозить работу octopus
+	//
+	{
+		net_ingress* io;
+		net_ingress* tmp;
+		TAILQ_FOREACH_SAFE (io, &_self->m_process, link_process, tmp)
+		{
+			if (!io->m_service)
+			{
+				net_service_depro  (_self, io);
+				net_service_deflu  (_self, io);
+				net_service_detach (_self, io);
+			}
+		}
+	}
+
+	//
 	// Один цикл процессинга очереди соединений обрабатывает не более
 	// cfg.input_process_limit соединений
 	//
@@ -573,8 +597,10 @@ net_service_process (net_service* _self)
 		net_service_depro (_self, io);
 
 		//
-		// Если соединение отключили от сервиса, то удаляем его из
-		// списка соединений и освобождаем свою ссылку на него
+		// В процессе обработки запроса соединение могло быть отключено
+		// от сервиса, добавлено в конец очереди процессинга и опять
+		// попасться нам на обработку из-за небольшого числа соединений.
+		// Учитываем это
 		//
 		if (!io->m_service)
 		{
