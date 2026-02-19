@@ -1781,6 +1781,14 @@ free
 }
 @end
 
+bool
+cond_empty (struct cond* _c)
+{
+	assert (_c);
+
+	return TAILQ_EMPTY (&_c->waiters);
+}
+
 void
 cond_signal (struct cond* _c, void* _v)
 {
@@ -1926,6 +1934,15 @@ rlock (struct rwlock* _lock)
 	// Пока захвачена исключительная блокировка продолжаем ждать
 	//
 	while (_lock->exclusive)
+		rwlock_wait (_lock);
+
+	//
+	// Если на блокировке уже есть ожидающие нити, то встаём в общую
+	// очередь иначе может нарушиться последовательность прохода нитей
+	// по данной блокировки из-за того, что разблокировка выполняется
+	// через асинхронную передачу управления
+	//
+	if (!cond_empty (&_lock->waiting))
 		rwlock_wait (_lock);
 
 	//
