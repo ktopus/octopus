@@ -155,6 +155,11 @@ struct log_entry;
 		struct Fiber* m_run_crc_submit;
 
 		/**
+		 * @brief Смещение для данного инстанса при вычислении deadline
+		 */
+		ev_tstamp m_deadline_tail;
+
+		/**
 		 * @brief Время, до которого лидер должен прислать сообщение и тем самым
 		 *        подтвердить свои полномочия
 		 */
