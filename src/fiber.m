@@ -1941,8 +1941,9 @@ rlock (struct rwlock* _lock)
 	if (_lock->exclusive)
 	{
 		in_queue = true;
-		while (_lock->exclusive)
+		do
 			rwlock_wait (_lock);
+		while (_lock->exclusive);
 	}
 
 	//
