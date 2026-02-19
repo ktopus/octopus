@@ -3286,11 +3286,11 @@ rcvr_shard_alter_follower_cb (struct net_wbuf* _wbuf, const struct iproto* _req,
 														   " is alive", sid);
 
 			//
-			// Явно запускаем смену лидера с ожиданием в течении nop_submit_delay,
+			// Явно запускаем смену лидера с ожиданием в течении 2*nop_submit_delay,
 			// чтобы инстанс успел полностью вычитать записи, сохранённые на
 			// исходном лидере, если он ещё жив
 			//
-			[shard force_leader:cfg.nop_submit_delay];
+			[shard force_leader:2*cfg.nop_submit_delay];
 			break;
 
 		case SHARD_CMD_RESET:
