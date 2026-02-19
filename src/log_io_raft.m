@@ -5639,7 +5639,7 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
 	if (state != SHARD_STATE_VALID_D)
 	{
 		say_info ("%s: shard:%"PRIu16" ignore request from leader/candidate in "
-				  "non nvalid state:%"PRIi8, __func__, _self->m_id, state);
+				  "non valid state:%"PRIi8, __func__, _self->m_id, state);
 		return state;
 	}
 

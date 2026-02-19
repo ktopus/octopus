@@ -100,8 +100,9 @@ slocker_process_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 	//
 	if (![rcvr_shard (_sid) recover_row:_row source:_source])
 	{
-		say_error ("%s: shard:%"PRIu16" row:%s processing error", __func__,
-				   _sid, xlog_tag_to_a (_row->tag, NULL));
+		say_error ("%s: shard:%"PRIu16" row:%s scn:%"PRIu64" ssn:%"PRIu64
+				   " processing error", __func__, _sid, xlog_tag_to_a (_row->tag, NULL),
+				   _row->scn, _row->ssn);
 		[_source set:_sid scn:UINT64_MAX];
 	}
 }
