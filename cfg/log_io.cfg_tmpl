@@ -155,7 +155,10 @@ nop_hb_delay = 30.0, ro
 #
 # Базовое время ожидания сообщения от лидера в секундах в режиме RAFT прежде
 # чем считать его "умершим". Полное время ожидания сообщения от лидера равно:
-#     nop_hb_treshold + 1.5*nop_hb_delay + 0.5*nop_hb_delay*drand48.
+#     nop_hb_treshold + 1.5*nop_hb_delay + <personal instance delay>
+#
+# <personal instance delay> считается как 0.5*hop_hb_delay/(i + 1),
+# где i -- это позиция инстанса в списке инстансов шарда.
 #
 nop_hb_treshold = 0.0, rw
 
