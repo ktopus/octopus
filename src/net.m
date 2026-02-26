@@ -721,16 +721,23 @@ tcp_acceptor (va_list _ap)
 		while (!fiber_is_cancelled (fiber))
 		{
 			//
-			// Ждём входящее соединение или NULL-сообщение
+			// Ждём входящие соединения или прерывание. Даже если сейчас
+			// на сокете есть входящие соединения всё равно их приём будет
+			// отложен до следующего цикла libev
 			//
 			if (fiber_io_ready (fd, EV_READ, 0) < 0)
 				break;
 
 			//
-			// Принимаем входящее соединение
+			// Принимаем входящие соединения не больше определённого числа
+			// за один раз. Если входящих соединений больше, то их приём
+			// будет отложен до следующего цикла обработки событий. Это
+			// не даст забить octopus только приёмом входящих соединений
 			//
-			int cfd;
-			while (!fiber_is_cancelled (fiber) && ((cfd = accept (fd, NULL, NULL)) > 0))
+			int alimit = cfg.input_accept_limit;
+
+			int cfd = 0;
+			while (!fiber_is_cancelled (fiber) && (alimit-- > 0) && ((cfd = accept (fd, NULL, NULL)) >= 0))
 			{
 				//
 				// Все соединения переводим в неблокирующий режим
@@ -764,35 +771,44 @@ tcp_acceptor (va_list _ap)
 			}
 
 			//
-			// "Жёсткие" проблемы инстанса, останавливаем работу
+			// В случае ошибки приёма соединения
 			//
-			if ((errno == EINVAL) || (errno == EBADF) || (errno == ENOTSOCK))
-				break;
-
-			//
-			// Слишком много входящих запросов, попробуем их разобрать снова
-			// через полсекунды
-			//
-			if (errno == EMFILE)
+			if (cfd < 0)
 			{
-				say_error ("can't accept, too many open files, throttling");
-				if (fiber_sleep (0.5) < 0)
+				//
+				// "Жёсткие" проблемы инстанса, останавливаем работу
+				//
+				if ((errno == EINVAL) || (errno == EBADF) || (errno == ENOTSOCK))
+				{
+					say_syserror ("accept failed");
+					break;
+				}
+
+				//
+				// Слишком много входящих запросов, попробуем их разобрать снова
+				// через полсекунды
+				//
+				if (errno == EMFILE)
+				{
+					say_error ("can't accept, too many open files, throttling");
+					if (fiber_sleep (0.5) < 0)
+						break;
+				}
+
+				//
+				// Если нас попросили повторить позже, то переходим на ожидание
+				// входящих запросов
+				//
+				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+					continue;
+
+				//
+				// В случае всех прочих ошибок попробуем снова через секунду
+				//
+				say_syserror ("accept");
+				if (fiber_sleep (1.0) < 0)
 					break;
 			}
-
-			//
-			// Если нас попросили повторить позже, то переходим на ожидание
-			// входящих запросов
-			//
-			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
-				continue;
-
-			//
-			// В случае всех прочих ошибок попробуем снова через секунду
-			//
-			say_syserror ("accept");
-			if (fiber_sleep (1.0) < 0)
-				break;
 
 			//
 			// Чистим память нити
