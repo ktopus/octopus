@@ -44,6 +44,11 @@ struct stranslate_t
 	char* name;
 
 	/**
+	 * @brief Код очереди для подключения клиентов
+	 */
+	enum PortType ptype;
+
+	/**
 	 * @brief Таблица трансляции шардов для заданного адреса
 	 */
 	struct iproto_shard_translate_t* translate;
@@ -105,10 +110,33 @@ stranslate_accept (int _fd, void* _data)
 {
 	assert (_data);
 
-	if (rcvr_primary ())
-		[rcvr_primary () accept_with_fd:_fd ctx:((struct stranslate_t*)_data)->translate];
+	struct stranslate_t* sdata = _data;
+
+	net_service_iproto_sharded* s = nil;
+	switch (sdata->ptype)
+	{
+		case PORT_TERTIARY:
+			if ((s = rcvr_tertiary ()))
+				break;
+
+		case PORT_SECONDARY:
+			if ((s = rcvr_secondary ()))
+				break;
+
+		default:
+			s = rcvr_primary ();
+			break;
+	}
+
+	if (s)
+	{
+		[s accept_with_fd:_fd ctx:sdata->translate];
+	}
 	else
-		say_error ("%s: primary service is not run", __func__);
+	{
+		say_error ("%s: can't serve client, close connection", __func__);
+		close (_fd);
+	}
 }
 
 /**
@@ -259,6 +287,43 @@ stranslate_config_reload (const char* _name)
 				}
 
 				//
+				// Проверяем код очереди для клиентов
+				//
+				{
+					int ptype = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.ptype", namelen, name), 0);
+					if ((ptype != PORT_PRIMARY) && (ptype != PORT_SECONDARY) && (ptype != PORT_TERTIARY))
+					{
+						say_error ("%s: invalid %s.%s value %i, break reloading. "
+								   " You can't translate requests with no valid port type",
+								   __func__, _name, (char*)keyname.ptr, ptype);
+						return;
+					}
+
+					//
+					// Предупреждаем о проблемной, но рабочей конфигурации
+					//
+					switch (ptype)
+					{
+						case PORT_TERTIARY:
+							if (rcvr_tertiary ())
+								break;
+
+							say_warn ("%s: tertiary port is not usable, use fallback (secondary or primary)",
+									  __func__);
+						case PORT_SECONDARY:
+							if (rcvr_secondary ())
+								break;
+
+							say_warn ("%s: secondary port is not usable, use fallback (primary)", __func__);
+						default:
+							if (rcvr_primary ())
+								break;
+
+							say_warn ("%s: primary port is not usable, no translations available", __func__);
+ 					}
+				}
+
+				//
 				// Список исходных шардов для трансляции
 				//
 				if (!onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.from", namelen, name), &r))
@@ -391,6 +456,11 @@ stranslate_config_reload (const char* _name)
 				//
 				onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r);
 				TBUF_PRINTF (&addr, "%.*s", r.len, r.str);
+
+				//
+				// Назначаем код очереди для клиентов
+				//
+				g_stranslators[n].ptype = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.ptype", namelen, name), 0);
 
 				//
 				// Список исходных шардов
