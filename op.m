@@ -2706,7 +2706,7 @@ box_select_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _dat
 	//
 	// Если установлен флаг блокировки в том числе и выборки данных
 	//
-	if ([box opstate]&BOX_OPSTATE_BLOCK_SELECT)
+	if (box->long_opstate&BOX_OPSTATE_BLOCK_SELECT)
 		iproto_raise (ERR_CODE_NODE_IS_RO, "long operation in progress, no select allowed");
 
 	//
@@ -2760,7 +2760,7 @@ box_select_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _dat
 		//
 		bool is_hash = index_type_is_hash (index->conf.type);
 		ev_tstamp start = 0.0;
-		if ((kcount > 1) || !is_hash)
+		if ((cfg.box_extended_stat != 0) && ((kcount > 1) || !is_hash))
 			start = ev_time ();
 
 		//
@@ -2779,11 +2779,14 @@ box_select_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _dat
 		box_stat_aggregate (box, SELECT_KEYS       , kcount);
 		box_stat_aggregate (box, SELECT_TUPLES     , tcount);
 		//
-		// Статистика по индексу таблицы
+		// Статистика по индексу для выборки
 		//
-		box_osp_stat_sum       (osp, BSS_SELECT_IDX0        + indexn, 1     );
-		box_osp_stat_aggregate (osp, BSS_SELECT_KEYS_IDX0   + indexn, kcount);
-		box_osp_stat_aggregate (osp, BSS_SELECT_TUPLES_IDX0 + indexn, tcount);
+		if (cfg.box_extended_stat != 0)
+		{
+			box_osp_stat_sum       (osp, BSS_SELECT_IDX0        + indexn, 1     );
+			box_osp_stat_aggregate (osp, BSS_SELECT_KEYS_IDX0   + indexn, kcount);
+			box_osp_stat_aggregate (osp, BSS_SELECT_TUPLES_IDX0 + indexn, tcount);
+		}
 		//
 		// Если был начат замер времени выполнения запроса
 		//

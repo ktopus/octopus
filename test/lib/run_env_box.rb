@@ -35,9 +35,9 @@ class RunEnvBox < RunEnv
 		cfg << <<~EOD
 			hostname = "#{hostname}"
 			peer = [
-			{ name = "p01" addr = "127.0.0.1:23013" feeder_port = 23016 },
-			{ name = "p02" addr = "127.0.0.1:23023" feeder_port = 23026 },
-			{ name = "p03" addr = "127.0.0.1:23033" feeder_port = 23036 }]
+			{ name = "p01" addr = "127.0.0.1:23013" secondary_port = 23014 feeder_port = 23016 },
+			{ name = "p02" addr = "127.0.0.1:23023" secondary_port = 23024 feeder_port = 23026 },
+			{ name = "p03" addr = "127.0.0.1:23033" secondary_port = 23034 feeder_port = 23036 }]
 		EOD
 
 		#
