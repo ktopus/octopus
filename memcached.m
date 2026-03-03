@@ -985,9 +985,10 @@ memcached_tnt2cfg (struct tnt_object* _o)
  */
 static struct MC_Config*
 memcached_config_new (const char* _addr, const char* _name, int _nlen, int _climit,
-					  int _wlimit, int _hashing, int _sharding, bool _onmaster,
-					  bool _read_only, bool _leader_only, bool _query_all, u16 _master,
-					  u16 _scount, const u16* _sids, u16 _scounte, const u16* _sidse)
+					  int _wlimit, enum PortType _ptype, int _hashing, int _sharding,
+					  bool _onmaster, bool _read_only, bool _leader_only, bool _query_all,
+					  u16 _master, u16 _scount, const u16* _sids, u16 _scounte,
+					  const u16* _sidse)
 {
 	assert (_addr);
 	assert (_name && (_nlen > 0) && (_nlen < (int)field_sizeof (struct MC_Config, name)));
@@ -1020,6 +1021,7 @@ memcached_config_new (const char* _addr, const char* _name, int _nlen, int _clim
 	config->statbase    = -1;
 	config->climit      = _climit;
 	config->wlimit      = _wlimit;
+	config->ptype       = _ptype;
 	config->hashing     = _hashing;
 	config->sharding    = _sharding;
 	config->onmaster    = _onmaster;
@@ -1069,6 +1071,9 @@ memcached_config_eq (struct MC_Config* _c1, struct MC_Config* _c2)
 		return false;
 
 	if (_c1->wlimit != _c2->wlimit)
+		return false;
+
+	if (_c1->ptype != _c2->ptype)
 		return false;
 
 	if (_c1->hashing != _c2->hashing)
@@ -1696,18 +1701,15 @@ memcached_gets_do_local (u16 _sid, bool _leader_only)
 }
 
 /**
- * @brief Разослать @iproto запрос по заданному списку шардов без ожидания
+ * @brief Разослать @iproto запрос по всем шардам мемкэша без ожидания
  *        ответов с пропуском шардов, для которых данный инстанс сам является
  *        лидером или которые расположены локально
  *
- * @param[in] _leader_only запрашивать данные только у лидеров шардов
+ * @param[in] _config конфигурация мемкэша
  * @param[in] _mbox коллектор отправленных запросов для получения и разбора
  *                  ответов
- * @param[in] _scount число идентификаторов шардов в списке
- * @param[in] _sids список идентификаторов шардов, к лидерам которых должен быть
- *                  выполнен запрос (размером @a _scount)
  * @param[in] _from список флагов для каких шардов должен отправляться запрос
- *                  (размером @a _scount)
+ *                  (размером @a _config->scount_all)
  * @param[in] _msgh шаблон заголовка запроса. По этому шаблону будет создаваться
  *                  реальный запрос. Должен быть именно заголовком без данных
  * @param[in] _iov вектор данных для запроса
@@ -1716,18 +1718,18 @@ memcached_gets_do_local (u16 _sid, bool _leader_only)
  * @return число отправленных запросов.
  */
 static u16
-memcached_broadcast (struct iproto_mbox* _mbox, bool _leader_only, u16 _scount,
-					 const u16* _sids, const u8* _from, const struct iproto* _msgh,
+memcached_broadcast (const struct MC_Config* _config, struct iproto_mbox* _mbox,
+					 const u8* _from, const struct iproto* _msgh,
 					 const struct iovec* _iov, int _iovcnt)
 {
 	assert (_mbox);
-	assert (_sids);
+	assert (_config);
 	assert (_from);
 	assert (_msgh && (_msgh->data_len == 0));
 
-	for (u16 i = 0; i < _scount; ++i)
+	for (u16 i = 0; i < _config->scount_all; ++i)
 	{
-		if (bits_is (_from, i) && !memcached_gets_do_local (_sids[i], _leader_only))
+		if (bits_is (_from, i) && !memcached_gets_do_local (_config->sids[i], _config->leader_only))
 		{
 			//
 			// Лидер заданного шарда. Если лидера нет, то это ошибка. Нужно,
@@ -1738,10 +1740,10 @@ memcached_broadcast (struct iproto_mbox* _mbox, bool _leader_only, u16 _scount,
 			// небольшим, но всё же лагом, что не гарантирует целостность
 			// данных на момент запроса
 			//
-			net_egress_iproto* leader = rcvr_leader (_sids[i]);
-			if (!leader)
+			net_egress_iproto* to = rcvr_leader_egress (_config->sids[i], _config->ptype);
+			if (!to)
 				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16
-														  " is not available", _sids[i]);
+														  " is not available", _config->sids[i]);
 
 			//
 			// На основе заданного заголовка запроса формируем запрос к нужному
@@ -1753,14 +1755,14 @@ memcached_broadcast (struct iproto_mbox* _mbox, bool _leader_only, u16 _scount,
 			// а использовать как шаблон, благо размер копеечный
 			//
 			struct iproto msg = *_msgh;
-			msg.shard_id = _sids[i];
+			msg.shard_id = _config->sids[i];
 
 			//
 			// Отправляем запрос
 			//
-			if (!net_egress_iproto_send_mbox (leader, _mbox, &msg, _iov, _iovcnt))
+			if (!net_egress_iproto_send_mbox (to, _mbox, &msg, _iov, _iovcnt))
 				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "can't send request to leader "
-														  "of shard:%"PRIu16, _sids[i]);
+														  "of shard:%"PRIu16, _config->sids[i]);
 		}
 	}
 
@@ -2925,8 +2927,9 @@ memcached_store_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _da
  * Результат полностью аналогичен функции memcached_store_local.
  */
 static u16
-memcached_store_remote (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _results[])
+memcached_store_remote (const struct MC_Config* _config, u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _results[])
 {
+	assert (_config);
 	assert (_nos);
 	assert (_results);
 
@@ -2936,8 +2939,8 @@ memcached_store_remote (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _res
 	//
 	// Соединение с лидером шарда
 	//
-	net_egress_iproto* leader = rcvr_leader (_sid);
-	if (!leader)
+	net_egress_iproto* to = rcvr_leader_egress (_sid, _config->ptype);
+	if (!to)
 		iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 
 	//
@@ -2982,7 +2985,7 @@ memcached_store_remote (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _res
 	//
 	// Отправляем запрос с ожиданием ответа или таймаута соединения
 	//
-	struct iproto_retcode* reply = (struct iproto_retcode*)net_egress_iproto_send (leader, &msg, data, nelem (data));
+	struct iproto_retcode* reply = (struct iproto_retcode*)net_egress_iproto_send (to, &msg, data, nelem (data));
 	MC_IPROTO_REPLY_CHECK (reply);
 
 	//
@@ -3013,7 +3016,7 @@ memcached_store_remote (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _res
  * @param[out] _results u8[_count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
  */
 static u16
-memcached_store_on (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _results[])
+memcached_store_on (const struct MC_Config* _config, u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _results[])
 {
 	assert (_nos);
 	assert (_results);
@@ -3046,7 +3049,7 @@ memcached_store_on (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _results
 	//
 	// Иначе пытаемся сохранить данные на лидере шарда через proxy
 	//
-	return memcached_store_remote (_sid, _ocount, _nos, _results);
+	return memcached_store_remote (_config, _sid, _ocount, _nos, _results);
 }
 
 /**
@@ -3101,17 +3104,19 @@ memcached_flushAll_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* 
  * @brief Запрос на выполнение команды FLUSH ALL на лидере заданного шарда
  */
 static int
-memcached_flushAll_remote (u16 _sid)
+memcached_flushAll_remote (const struct MC_Config* _config, u16 _sid)
 {
-	net_egress_iproto* leader = rcvr_leader (_sid);
-	if (!leader)
+	assert (_config);
+
+	net_egress_iproto* to = rcvr_leader_egress (_sid, _config->ptype);
+	if (!to)
 		iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 
 	//
 	// Здесь ответ не важен, главное, чтобы он был ERR_CODE_OK
 	//
 	struct iproto msg = {MC_REQ_FLUSH_ALL, {_sid}, 0, 0};
-	struct iproto_retcode* reply = (struct iproto_retcode*)net_egress_iproto_send (leader, &msg, NULL, 0);
+	struct iproto_retcode* reply = (struct iproto_retcode*)net_egress_iproto_send (to, &msg, NULL, 0);
 	MC_IPROTO_REPLY_CHECK (reply);
 
 	return 0;
@@ -3497,7 +3502,7 @@ memcached_balancer (va_list _ap)
 					@try
 					{
 						u8 results[ocount];
-						u16 rcount = memcached_store_on (config->sids[j], ocount, oos, results);
+						u16 rcount = memcached_store_on (config, config->sids[j], ocount, oos, results);
 						assert (rcount == ocount);
 						(void)rcount;
 						(void)results;
@@ -4065,8 +4070,7 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 		// В ответ будет возвращено число отправленных запросов, ответы на
 		// которые надо будет подождать
 		//
-		u16 sent = memcached_broadcast (&mbox, _config->leader_only, _config->scount_all,
-										_config->sids, from, &msgh, data, nelem (data));
+		u16 sent = memcached_broadcast (_config, &mbox, from, &msgh, data, nelem (data));
 		//
 		// Выше запросы были только записаны в выходные буфера, но реально в
 		// сеть отправлены не были, поэтому при переходе к выборке локальных
@@ -4250,8 +4254,7 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 		u8 from[bits_size (_config->scount_all)];
 		u16 fcount = memcached_from (_config, kcount, _keys, from);
 
-		u16 sent = memcached_broadcast (&mbox, _config->leader_only, _config->scount_all,
-										_config->sids, from, &msgh, data, nelem (data));
+		u16 sent = memcached_broadcast (_config, &mbox, from, &msgh, data, nelem (data));
 		if ((sent > 0) && (fiber_idle () < 0))
 			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all needed shards data "
 													  "(sent:%"PRIu16"/all:%"PRIu16")",
@@ -4346,7 +4349,7 @@ memcached_store (const struct MC_Config* _config, u16 _ocount, struct MC_Object*
 	// многообъектных транзакций и защиту от конкурентных модификаций одного и
 	// того же объекта несколькими клиентами
 	//
-	return memcached_store_on (_config->sids[0], _ocount, _nos, _results);
+	return memcached_store_on (_config, _config->sids[0], _ocount, _nos, _results);
 }
 
 void
@@ -5107,7 +5110,7 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 }
 
 void
-memcached_flushAll (const struct MC_Config* _config _unused_, struct MC_Param* _param, struct net_wbuf* _wbuf)
+memcached_flushAll (const struct MC_Config* _config, struct MC_Param* _param, struct net_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -5143,7 +5146,7 @@ memcached_flushAll (const struct MC_Config* _config _unused_, struct MC_Param* _
 		}
 		else
 		{
-			memcached_flushAll_remote (_param->sid);
+			memcached_flushAll_remote (_config, _param->sid);
 		}
 
 		MC_ADD_LIT (_config, _param, _wbuf, g_OK);
@@ -5365,40 +5368,59 @@ memcached_ingress_state_get (net_io* _io)
 }
 
 /**
- * @brief Функция взаимодействия с клиентом
- *
- * Данная функция запускается для заданного клиента (при этом поскольку
- * клиент может находиться в очереди на обработку только в единственном
- * экземпляре и мы останавливаем получение новых данных от клиента, то
- * по сути гарантируется что с одним клиентом в один момент времени будет
- * работать только одна нить). Данная функция разбирает полученные от
- * клиента запросы последовательно по одному и формирует ответы в соответствии
- * с порядком получения запросов. Обработанные тем или иным образом запросы
- * убираются из буфера. После окончания обработки в буфере может остаться
- * частично полученный запрос. После этого функция завершает работу и для
- * данного клиента запускается ожидание новых данных.
+ * @brief Максимально быстро проверяем наличие данных для обработки и
+ *        подключаем и настраиваем дополнительные таймауты
  */
-static void
-memcached_process (net_service* _s, net_io* _io)
+static u16
+memcached_preprocess (net_service* _s _unused_, net_io* _io)
 {
-	assert (_s);
 	assert (_io);
 
 	//
 	// Текущее состояние соединения с клиентом (либо получаем текущее либо
-	// инициализируем новое). Здесь нам нужна только настройка параметров,
-	// которую выполняет данная функция, в остальном состояние соединения
-	// с клиентом не используется
+	// инициализируем новое)
 	//
 	memcached_ingress_state_get (_io);
 
 	//
-	// Проверяем наличие данных в буфере (буфер может быть пуст если это
-	// реакция на подключение клиента и он ещё не успел прислать никаких
-	// данных)
+	// В зависимости от наличия данных отправляем соединение на постпроцессинг.
+	// То есть приём входящего соединения (без данных) будет обработан максимально
+	// быстро и воркеры без необходимости запускаться не будут
 	//
-	if (tbuf_len (net_io_rbuf (_io)) == 0)
-		return;
+	return (tbuf_len (net_io_rbuf (_io)) != 0) ? NET_SERVICE_POSTPROCESS : 0;
+}
+
+/**
+ * @brief Функция взаимодействия с клиентом
+ *
+ * Данная функция запускается для заданного клиента (при этом поскольку клиент
+ * может находиться в очереди на обработку только в единственном экземпляре и
+ * мы останавливаем получение новых данных от клиента, то по сути гарантируется
+ * что с одним клиентом в один момент времени будет работать только один воркер).
+ *
+ * Данная функция разбирает полученные от клиента запросы последовательно по
+ * одному и формирует ответы в соответствии с порядком получения запросов.
+ * Обработанные тем или иным образом запросы убираются из буфера. После
+ * окончания обработки в буфере может остаться частично полученный запрос.
+ * После этого функция завершает работу и для данного клиента запускается
+ * ожидание новых данных.
+ */
+static void
+memcached_postprocess (net_service* _s, net_io* _io)
+{
+	assert (_s);
+	assert (_io);
+	assert (tbuf_len (net_io_rbuf (_io)) != 0);
+
+	//
+	// Останавливаем приём данных от клиента чтобы пока мы обрабатываем
+	// пришедшие запросы новые данные от клиента во входной буфер не
+	// поступали и его память не перераспределялась. Это нужно чтобы
+	// оставались валидными указатели, которыми оперирует memcached_dispatch
+	// даже если в процессе обработки команды будет отдано управление на
+	// время ожидания завершения операции
+	//
+	net_io_stop (_io, EV_READ);
 
 	//
 	// Проверяем признак закрытия соединения Ctrl-D
@@ -5411,16 +5433,6 @@ memcached_process (net_service* _s, net_io* _io)
 		[_io close];
 		return;
 	}
-
-	//
-	// Останавливаем приём данных от клиента чтобы пока мы обрабатываем
-	// пришедшие запросы новые данные от клиента во входной буфер не
-	// поступали и его память не перераспределялась. Это нужно чтобы
-	// оставались валидными указатели, которыми оперирует memcached_dispatch
-	// даже если в процессе обработки команды будет отдано управление на
-	// время ожидания завершения операции
-	//
-	net_io_stop (_io, EV_READ);
 
 	//
 	// Пока соединение подключено к сервису (проверка на равно -- это так,
@@ -5468,9 +5480,10 @@ memcached_process (net_service* _s, net_io* _io)
 
 		//
 		// В остальных случаях продолжаем разбор буфера и выполнение запросов
-		// а пока, если есть данные для отправки клиенту, то запускаем её чтобы
-		// пока данная нить ждёт завершения очередной операции уже подготовленные
-		// данные отправлялись клиенту
+		//
+		// Если есть данные для отправки клиенту, то запускаем её чтобы пока
+		// данная нить ждёт завершения очередной операции уже подготовленные
+		// данные максимально быстро отправлялись клиенту
 		//
 		net_io_start (_io, EV_WRITE);
 
@@ -5798,6 +5811,14 @@ memcached_config_reload (const char* _name)
 						   __func__, _name, (char*)keyname.ptr, sharding);
 				return;
 			}
+			int ptype = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.ptype", namelen, name), PORT_PRIMARY);
+			if ((ptype != PORT_PRIMARY) && (ptype != PORT_SECONDARY) && (ptype != PORT_TERTIARY))
+			{
+				say_error ("%s: invalid %s.%s value %i, break reloading. "
+						   " You can't serve requests with no valid port type",
+						   __func__, _name, (char*)keyname.ptr, ptype);
+				return;
+			}
 			int  climit      = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.climit", namelen, name), 0);
 			bool read_only   = onlineconf_getb (_name, TBUF_PRINTF (&keyname, "%.*s.read_only", namelen, name), false);
 			bool leader_only = onlineconf_getb (_name, TBUF_PRINTF (&keyname, "%.*s.leader_only", namelen, name), false);
@@ -5806,8 +5827,8 @@ memcached_config_reload (const char* _name)
 			//
 			// Создаём конфигурацию
 			//
-			mconfigs[mconfigs_n++] = memcached_config_new (addr.ptr, name, namelen, climit, wlimit, hashing, sharding,
-														   onmaster, read_only, leader_only, query_all, master,
+			mconfigs[mconfigs_n++] = memcached_config_new (addr.ptr, name, namelen, climit, wlimit, ptype, hashing,
+														   sharding, onmaster, read_only, leader_only, query_all, master,
 														   storages_n, storages.ptr, externs_n, externs.ptr);
 			//
 			// Добавляем ссылку на конфигурацию в список автоосвобождаемых
@@ -5956,7 +5977,7 @@ memcached_config_reload (const char* _name)
 				//
 				// Привязываем к сервису обработчик запросов клиентов
 				//
-				net_service_set (mc_services[i], NULL, memcached_process);
+				net_service_set (mc_services[i], memcached_preprocess, memcached_postprocess);
 				//
 				// Привязываем к сервису конфигурацию
 				//
@@ -6000,15 +6021,13 @@ memcached_init ()
 }
 
 /**
- * @brief Перезапуск модуля
+ * @brief Регистрация обработчиков для сервиса
  */
 static void
-memcached_restart ()
+memcached_init_service (net_service_iproto_sharded* _s)
 {
-	//
-	// Перезапускаем все мемкэши из конфигурации
-	//
-	memcached_config_reload (g_MEMCACHED_NAME);
+	if (!_s)
+		return;
 
 	//
 	// Регистрируем собственные iproto обработчики для команд
@@ -6020,28 +6039,33 @@ memcached_restart ()
 	// С проверкой того, были ли уже зарегистрированы обработчики не
 	// заморачиваемся, просто регистрируем их повторно
 	//
-	if (rcvr_primary ())
-	{
-		net_service_iproto_register (rcvr_primary (), MC_REQ_FLUSH_ALL, memcached_flushAll_cb,
-									 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_SHARDED_WLOCK);
-		net_service_iproto_register (rcvr_primary (), MC_REQ_GETS, memcached_gets_cb,
-									 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (rcvr_primary (), MC_REQ_GETS_OP, memcached_gets_op_cb,
-									 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (rcvr_primary (), MC_REQ_STORE, memcached_store_cb,
-									 MC_COMMON_FLAGS);
-	}
+	net_service_iproto_register (_s, MC_REQ_FLUSH_ALL, memcached_flushAll_cb,
+								 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_SHARDED_WLOCK);
+	net_service_iproto_register (_s, MC_REQ_GETS, memcached_gets_cb,
+								 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register (_s, MC_REQ_GETS_OP, memcached_gets_op_cb,
+								 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register (_s, MC_REQ_STORE, memcached_store_cb,
+								 MC_COMMON_FLAGS);
+}
+
+/**
+ * @brief Перезапуск модуля
+ */
+static void
+memcached_restart ()
+{
+	//
+	// Перезапускаем все мемкэши из конфигурации
+	//
+	memcached_config_reload (g_MEMCACHED_NAME);
 
 	//
-	// На вторичном порту регистрируем только обработчики stats и gets*
+	// Регистрируем обработчики для всех доступных сервисов
 	//
-	if (rcvr_secondary ())
-	{
-		net_service_iproto_register (rcvr_secondary (), MC_REQ_GETS, memcached_gets_cb,
-									 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (rcvr_secondary (), MC_REQ_GETS_OP, memcached_gets_op_cb,
-									 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
-	}
+	memcached_init_service (rcvr_primary ());
+	memcached_init_service (rcvr_secondary ());
+	memcached_init_service (rcvr_tertiary ());
 }
 
 /**

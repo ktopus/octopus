@@ -14,6 +14,7 @@
 
 #include <util.h>
 #include <net_io.h>
+#include <log_io.h>
 
 /**
  * @brief Конфигурация одного распределённого мемкэша
@@ -52,6 +53,11 @@ struct MC_Config
 	 * @brief Алгоритм вычисления хэш-значения
 	 */
 	int hashing;
+
+	/**
+	 * @brief Порт для внутренних запросов
+	 */
+	enum PortType ptype;
 
 	/**
 	 * @brief Использовать ли алгоритм сумбур для вычисления индекса

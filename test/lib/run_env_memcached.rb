@@ -87,12 +87,12 @@ class RunEnvMemcached < RunEnv
 			nop_submit_delay = 0.2
 			hostname = "#{hostname}"
 			peer = [
-				{ name = "p01" addr = "127.0.0.1:23013" feeder_port = 23016 },
-				{ name = "p02" addr = "127.0.0.1:23023" feeder_port = 23026 },
-				{ name = "p03" addr = "127.0.0.1:23033" feeder_port = 23036 },
-				{ name = "p04" addr = "127.0.0.1:23043" feeder_port = 23046 },
-				{ name = "p05" addr = "127.0.0.1:23053" feeder_port = 23056 },
-				{ name = "p06" addr = "127.0.0.1:23063" feeder_port = 23066 }]
+				{ name = "p01" addr = "127.0.0.1:23013" secondary_port = 23014 feeder_port = 23016 },
+				{ name = "p02" addr = "127.0.0.1:23023" secondary_port = 23024 feeder_port = 23026 },
+				{ name = "p03" addr = "127.0.0.1:23033" secondary_port = 23034 feeder_port = 23036 },
+				{ name = "p04" addr = "127.0.0.1:23043" secondary_port = 23044 feeder_port = 23046 },
+				{ name = "p05" addr = "127.0.0.1:23053" secondary_port = 23054 feeder_port = 23056 },
+				{ name = "p06" addr = "127.0.0.1:23063" secondary_port = 23064 feeder_port = 23066 }]
 
 			#
 			# Подключаем конфигурацию мемкэша
