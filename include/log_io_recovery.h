@@ -63,6 +63,7 @@ extern bool g_rcvr_force_storage_initialization;
 /** @{*/
 net_service_iproto_sharded* rcvr_primary ();
 net_service_iproto_sharded* rcvr_secondary ();
+net_service_iproto_sharded* rcvr_tertiary ();
 /** @}*/
 
 /**
@@ -95,14 +96,20 @@ id<Shard> rcvr_shard (u16 _sid);
 struct rwlock* rcvr_lock (u16 _sid);
 
 /**
- * @brief Соединение с лидером для шарда с заданным идентификатором
+ * @brief Идентификатор лидера для данного шарда
  */
-net_egress_iproto* rcvr_leader (u16 _sid);
+u8 rcvr_leader_id (u16 _sid);
 
 /**
  * @brief Время обновления данных о соединении с лидером
  */
 ev_tstamp rcvr_leader_alive (u16 _sid);
+
+/**
+ * @brief Соединение с лидером для шарда с заданным идентификатором и
+ *        для заданной очереди
+ */
+net_egress_iproto* rcvr_leader_egress (u16 _sid, enum PortType _ptype);
 
 /**
  * @brief Статистика по проксированию запросов для шарда

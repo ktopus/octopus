@@ -15,7 +15,71 @@
  */
 #define NET_IO_FLAGS_NOREAD (1 << 2)
 
+/**
+ * @brief Тип очереди соединений для отправки данных
+ */
+typedef TAILQ_HEAD(net_io_queue, net_io) net_io_queue;
+
+/**
+ * @brief Очередь соединений, ожидающих отправки данных
+ *
+ * Если данные были накоплены в буфере для отправки клиентам в процессе
+ * обработки prepare или событий ввода/вывода то выполняем их отправку
+ * в том же цикле (или, для событий ввода/вывода, в начале следующего).
+ * Практика показывает, что это ускоряет работу клиентов, так как они
+ * максимально быстро получат результаты выполнения запросов и не будут
+ * ждать пока octopus накопит достаточно событий ввода/вывода для работы.
+ *
+ * Глобализация механизма принудительной отправки данных вызвана тем, что
+ * такая схема оказалась нужна везде и для работы с внешними клиентами в
+ * net_service и для работы как клиента в net_egress подсистеме и даже для
+ * работы с журналом в log_io_wlog. Особенно это сказывается в RAFT режиме,
+ * когда запрос клиента ждёт не только записи в журнал, но и ответа от других
+ * инстансов.
+ */
+net_io_queue g_net_io_queue = TAILQ_HEAD_INITIALIZER (g_net_io_queue);
+
+/**
+ * @name Отправка данных в prepare-фазе обработки событий сразу после
+ *       завершения более приоритетных prepare-фаз или обработки событий
+ *       ввода/вывода
+ *
+ * Здесь приём с помощью idle-ускорителя не используем, так как это не
+ * нужно. У нас цикл либо уже ускорен (для net_service_process), либо
+ * сохранение выполняется в prepare-фазе (для сохранения данных в журнал)
+ * либо мы уже подождали и выполним отправку после завершения io-фазы.
+ */
+ev_prepare g_net_io_queue_ev;
+/** @}*/
+
 @implementation net_io
+/**
+ * @brief Поместить соединение в очередь для немедленной отправки данных
+ */
+static inline void
+net_io_influ (net_io* _io)
+{
+	assert (_io);
+
+	if (!_io->m_wlink.tqe_prev && (_io->m_wbuf.bytes > 0))
+		TAILQ_INSERT_TAIL (&g_net_io_queue, _io, m_wlink);
+}
+
+/**
+ * @brief Остановка отправки данных в idle и check фазах обработки событий
+ */
+static inline void
+net_io_deflu (net_io* _io)
+{
+	assert (_io);
+
+	if (_io->m_wlink.tqe_prev)
+	{
+		TAILQ_REMOVE (&g_net_io_queue, _io, m_wlink);
+		bzero (&_io->m_wlink, sizeof (_io->m_wlink));
+	}
+}
+
 /**
  * @brief Закрытие соединения только в части net_io
  */
@@ -67,8 +131,8 @@ net_io_recv (ev_io* _ev, int _events _unused_)
 	assert (_ev->fd >= 0);
 
 	struct net_io* io = container_of (_ev, struct net_io, m_in);
-	assert (io->m_flags == NET_IO_FLAGS_FD);
 	assert (_ev->fd == io->m_fd);
+	assert (io->m_flags == NET_IO_FLAGS_FD);
 
 	//
 	// Загружаем данные во входной буфер не более чем input_buffer_size
@@ -113,8 +177,9 @@ net_io_send (ev_io* _ev, int _events _unused_)
 	assert (_ev->fd >= 0);
 
 	struct net_io* io = container_of (_ev, struct net_io, m_ou);
-	assert (io->m_flags == NET_IO_FLAGS_FD);
 	assert (_ev->fd == io->m_fd);
+	assert (io->m_flags == NET_IO_FLAGS_FD);
+	assert (io->m_wbuf.bytes > 0);
 
 	//
 	// Отправляем данные из выходного буфера
@@ -150,11 +215,39 @@ net_io_send (ev_io* _ev, int _events _unused_)
 	}
 
 	//
-	// Если отправлены все данные из буфера вывода, то останавливаем
-	// отправку данных
+	// Здесь данные либо отправились либо всё равно нужно подождать
+	// готовности сокета поэтому всегда убираем соединение из очереди
+	// немедленной отправки
 	//
-	if (io->m_wbuf.bytes == 0)
-		net_io_stop (io, EV_WRITE);
+	net_io_deflu (io);
+
+	//
+	// В зависимости от того, все ли данные отправились или нет
+	// перезапускаем или останавливаем отправку данных в io фазе
+	// обработки событий
+	//
+	if (io->m_wbuf.bytes > 0)
+		ev_io_start (&io->m_ou);
+	else
+		ev_io_stop (&io->m_ou);
+}
+
+/**
+ * @brief Отправка данных из глобальной очереди
+ */
+static void
+net_io_queue_flush ()
+{
+	//
+	// За один раз обходим всю очередь! Здесь не пытаемся сделать пошаговую
+	// отправку, нам нужно максимально быстро отправить то что накопилось не
+	// смотря на возможное превышение времени, которое тратится на цикл
+	// обработки событий
+	//
+	// Из очереди соединение удалит net_io_send
+	//
+	while (!TAILQ_EMPTY (&g_net_io_queue))
+		net_io_send (&TAILQ_FIRST (&g_net_io_queue)->m_ou, EV_WRITE);
 }
 
 -(id)
@@ -164,6 +257,7 @@ init
 
 	m_flags = 0;
 
+	bzero (&m_wlink, sizeof (m_wlink));
 	net_rbuf_init (&m_rbuf);
 	net_wbuf_init (&m_wbuf);
 
@@ -298,7 +392,14 @@ net_io_start (net_io* _io, int _events)
 			ev_io_start (&_io->m_in);
 
 		if ((_events&EV_WRITE) && (_io->m_wbuf.bytes > 0))
+		{
+			//
+			// Запускаем отправку данных в idle, check и io фазах обработки
+			// событий, что наступит раньше
+			//
+			net_io_influ (_io);
 			ev_io_start (&_io->m_ou);
+		}
 	}
 
 	//
@@ -325,9 +426,7 @@ net_io_start (net_io* _io, int _events)
 		// нас к связанному соединению
 		//
 		if (_events&EV_WRITE)
-		{
 			net_io_flush (_io);
-		}
 	}
 }
 
@@ -343,7 +442,10 @@ net_io_stop (net_io* _io, int _events)
 			ev_io_stop (&_io->m_in);
 
 		if (_events&EV_WRITE)
+		{
 			ev_io_stop (&_io->m_ou);
+			net_io_deflu (_io);
+		}
 	}
 	else if (_io->m_flags&NET_IO_FLAGS_IO)
 	{
@@ -390,11 +492,7 @@ net_io_flush (net_io* _io)
 		assert ((_io->m_fd >= 0) && (_io->m_fd == _io->m_ou.fd));
 
 		if (_io->m_wbuf.bytes > 0)
-		{
 			net_io_send (&_io->m_ou, EV_WRITE);
-			if (_io->m_wbuf.bytes > 0)
-				net_io_start (_io, EV_WRITE);
-		}
 	}
 
 	else if (_io->m_flags&NET_IO_FLAGS_IO)
@@ -480,4 +578,21 @@ net_io_is_closed (net_io* _io)
 }
 @end
 
+static void
+net_io_init ()
+{
+	ev_prepare_init (&g_net_io_queue_ev, (void*)net_io_queue_flush);
+	ev_set_priority (&g_net_io_queue_ev, EV_MINPRI);
+	ev_prepare_start (&g_net_io_queue_ev);
+}
+
+static const char* g_module_depend[] = {"net/buf", NULL};
+static struct tnt_module g_net_io_module =
+{
+	.name   = "net/io",
+	.depend = g_module_depend,
+	.init   = net_io_init
+};
+
+register_module (g_net_io_module)
 register_source ()

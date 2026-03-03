@@ -90,7 +90,7 @@ struct netmsg
  *
  * Если размер текущего пула превысил заданную величину, то ссылка на него
  * удаляется и вместо него создаётся новый. Старый пул памяти будет удалён
- * как только на него исчезнет последняя ссылка, то есть будут удалены все
+ * как только на него исчезнет последняя ссылка, то есть будут отправлены все
  * данные, которые в нём распределены.
  */
 static struct palloc_pool*
@@ -103,10 +103,9 @@ net_buf_pool_get ()
 	static struct palloc_pool* g_netmsg_pool = NULL;
 
 	//
-	// Пока константу забиваем жёстко. В дальнейшем можно будет вынести её в
-	// конфигурацию
+	// Переключение на следующий пул памяти
 	//
-	if (!g_netmsg_pool || (palloc_allocated (g_netmsg_pool) > 16*1024*1024))
+	if (!g_netmsg_pool || (palloc_allocated (g_netmsg_pool) > (size_t)((cfg.net_palloc_limit < 256) ? 256 : cfg.net_palloc_limit)*1024))
 	{
 		static struct palloc_config netmsg_cfg = { .name = "net_buf/pool" };
 

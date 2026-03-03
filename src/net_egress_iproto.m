@@ -9,7 +9,6 @@
 
 #include <iproto.h>
 #include <net.h>
-#include <net_service.h>
 #include <net_egress_iproto.h>
 
 #include <log_io_recovery.h>
@@ -213,34 +212,46 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 			bzero (&future->link_waiting, sizeof (future->link_waiting));
 
 			//
-			// Копируем ответ в буфер входящего соединения для отправки клиенту
+			// Перенаправление ответа делаем только для незакрытых соединений
 			//
-			struct iproto* msg = net_wbuf_add_dup (net_io_wbuf (future->from),
+			if (!net_io_is_closed (future->from))
+			{
+				//
+				// Копируем ответ в буфер входящего соединения для отправки клиенту
+				//
+				struct iproto* msg = net_wbuf_add_dup (net_io_wbuf (future->from),
 													   _msg, iproto_size (_msg));
 
-			//
-			// Подменяем обратно код синхронизации ответа так как это уже
-			// наш ответ на исходный запрос, а не ответ сервиса на наш
-			// запрос
-			//
-			msg->sync = future->req.sync;
-			//
-			// Если для исходного запроса была выполнена трансляция
-			// шарда, то делаем её обратно
-			//
-			// Пересылка сообщения всегда делается без бита трансляции,
-			// так что сбрасывать его не нужно. То, что шард оттранслирован
-			// известно только по биту трансляции запроса и этот бит всегда
-			// остаётся делом только данного инстанса
-			//
-			if (future->req.shard_id_translated)
-				msg->shard_id = iproto_shard_from (msg->shard_id,
-												   net_io_wbuf (future->from)->ctx);
+				//
+				// Подменяем обратно код синхронизации ответа так как это уже
+				// наш ответ на исходный запрос, а не ответ сервиса на наш
+				// запрос
+				//
+				msg->sync = future->req.sync;
+				//
+				// Если для исходного запроса была выполнена трансляция
+				// шарда, то делаем её обратно
+				//
+				// Пересылка сообщения всегда делается без бита трансляции,
+				// так что сбрасывать его не нужно. То, что шард оттранслирован
+				// известно только по биту трансляции запроса и этот бит всегда
+				// остаётся делом только данного инстанса
+				//
+				if (future->req.shard_id_translated)
+					msg->shard_id = iproto_shard_from (msg->shard_id,
+													   net_io_wbuf (future->from)->ctx);
 
-			//
-			// Запускаем отправку сообщения клиенту
-			//
-			net_io_start (future->from, EV_WRITE);
+				//
+				// Запускаем отправку сообщения клиенту
+				//
+				net_io_start (future->from, EV_WRITE);
+			}
+			else
+			{
+				say_warn ("reply for closed connection received from "
+						  "peer:%s op:0x%x sync:%u, drop it", net_io_peer (_self),
+						  _msg->msg_code, _msg->sync);
+			}
 
 			//
 			// Удаляем дескриптор, он больше не нужен
@@ -854,7 +865,7 @@ net_egress_iproto_module_init (void)
 	g_sync2future = mh_u32_init (xrealloc);
 }
 
-static const char* g_module_depend[] = {"iproto", "net/buf", NULL};
+static const char* g_module_depend[] = {"iproto", "net/io", NULL};
 static struct tnt_module g_net_egress_iproto_module =
 {
 	.name   = "net/egress/iproto",

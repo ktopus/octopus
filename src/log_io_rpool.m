@@ -310,7 +310,6 @@ rpool_stop (struct RPoolReader* _r)
 	if (_r->hot_standby)
 	{
 		assert (!fiber_is_cancelled (_r->hot_standby));
-
 		fiber_cancel (_r->hot_standby);
 	}
 

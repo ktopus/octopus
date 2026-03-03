@@ -6,6 +6,7 @@
 #ifndef __NET_SERVICE_IPROTO_SHARDED_H
 #define __NET_SERVICE_IPROTO_SHARDED_H
 
+#include <log_io.h>
 #include <net_service_iproto.h>
 
 @class net_service_iproto_sharded;
@@ -97,10 +98,17 @@
  * ещё и с поддержкой транзакций).
  */
 @interface net_service_iproto_sharded : net_service_iproto
+	{
+		/**
+		 * @brief Порт для проксирования запросов
+		 */
+		enum PortType m_ptype;
+	}
+
 	/**
 	 * @brief Конструктор
 	 */
-	-(id) init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit;
+	-(id) init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit ptype:(enum PortType)_ptype;
 
 	/**
 	 * @brief Принять входящее соединение

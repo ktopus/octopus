@@ -41,6 +41,41 @@ exc_rc (Error* _e)
 	return ERR_CODE_UNKNOWN_ERROR;
 }
 
+@implementation net_ingress_iproto_sharded
+-(id)
+init_with_fd:(int)_fd service:(net_service_iproto_sharded*)_s
+		ctx:(const struct iproto_shard_translate_t*)_ctx
+{
+	[super init_with_fd:_fd service:_s];
+
+	iproto_shards_translate_retain (net_io_wbuf (self)->ctx = _ctx);
+	return self;
+}
+
+-(id)
+init_with_io:(net_io*)_io service:(net_service_iproto_sharded*)_s
+		ctx:(const struct iproto_shard_translate_t*)_ctx
+{
+	[super init_with_io:_io service:_s];
+
+	iproto_shards_translate_retain (net_io_wbuf (self)->ctx = _ctx);
+	return self;
+}
+
+-(id)
+free
+{
+	iproto_shards_translate_release (net_io_wbuf (self)->ctx);
+	return [super free];
+}
+@end
+
+#define NET_SERVICE_IPROTO_SHARDED_PING      \
+	(NET_SERVICE_IPROTO_NONBLOCK            |\
+	 NET_SERVICE_IPROTO_SHARDED_LOCAL       |\
+	 NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE)
+
+@implementation net_service_iproto_sharded
 /**
  * @brief Надо ли сообщение перенаправлять на другой инстанс
  *
@@ -139,8 +174,9 @@ net_service_iproto_sharded_need_route (const struct net_service_iproto_d* _d,
  * работы исполнителя выбрасывается исключение.
  */
 static net_egress_iproto*
-net_service_iproto_sharded_wait4route (net_io* _io, const struct net_service_iproto_d* _d,
-										const struct iproto* _msg)
+net_service_iproto_sharded_wait4route (enum PortType _ptype, net_io* _io,
+									   const struct net_service_iproto_d* _d,
+									   const struct iproto* _msg)
 {
 	assert (fiber != sched);
 	assert (_io);
@@ -184,7 +220,7 @@ net_service_iproto_sharded_wait4route (net_io* _io, const struct net_service_ipr
 		//
 		// Есть связь с лидером, можно пересылать сообщение
 		//
-		net_egress_iproto* to = rcvr_leader (_msg->shard_id);
+		net_egress_iproto* to = rcvr_leader_egress (_msg->shard_id, _ptype);
 		if (to)
 			return to;
 
@@ -320,7 +356,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 				// Иначе если есть соединение с лидером, то пересылаем
 				// сообщение ему
 				//
-				net_egress_iproto* to = rcvr_leader (msg->shard_id);
+				net_egress_iproto* to = rcvr_leader_egress (msg->shard_id, self->m_ptype);
 				if (to)
 				{
 					msg = iproto_get (rbuf);
@@ -507,7 +543,7 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 	{
 		@try
 		{
-			net_egress_iproto* to = net_service_iproto_sharded_wait4route (_io, d, msg);
+			net_egress_iproto* to = net_service_iproto_sharded_wait4route (self->m_ptype, _io, d, msg);
 			if (to)
 			{
 				if (!net_egress_iproto_send_from (to, (net_ingress_iproto*)_io, d->name,
@@ -667,43 +703,8 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 		runlock (lock);
 }
 
-@implementation net_ingress_iproto_sharded
 -(id)
-init_with_fd:(int)_fd service:(net_service_iproto_sharded*)_s
-		ctx:(const struct iproto_shard_translate_t*)_ctx
-{
-	[super init_with_fd:_fd service:_s];
-
-	iproto_shards_translate_retain (net_io_wbuf (self)->ctx = _ctx);
-	return self;
-}
-
--(id)
-init_with_io:(net_io*)_io service:(net_service_iproto_sharded*)_s
-		ctx:(const struct iproto_shard_translate_t*)_ctx
-{
-	[super init_with_io:_io service:_s];
-
-	iproto_shards_translate_retain (net_io_wbuf (self)->ctx = _ctx);
-	return self;
-}
-
--(id)
-free
-{
-	iproto_shards_translate_release (net_io_wbuf (self)->ctx);
-	return [super free];
-}
-@end
-
-#define NET_SERVICE_IPROTO_SHARDED_PING      \
-	(NET_SERVICE_IPROTO_NONBLOCK            |\
-	 NET_SERVICE_IPROTO_SHARDED_LOCAL       |\
-	 NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE)
-
-@implementation net_service_iproto_sharded
--(id)
-init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit
+init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit ptype:(enum PortType)_ptype
 {
 	[super init_with_addr:_addr clients:_climit workers:_wlimit];
 	net_service_set (self, net_service_iproto_sharded_preprocess,
@@ -713,6 +714,9 @@ init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit
 	//
 	net_service_iproto_register (self, MSG_PING, net_service_iproto_ping,
 								 NET_SERVICE_IPROTO_SHARDED_PING);
+
+	m_ptype = _ptype;
+
 	return self;
 }
 

@@ -1674,9 +1674,44 @@ peer_addr_of_cfg (const struct octopus_cfg* _cfg, const char* _name, enum PortTy
 		}
 
 		//
+		// Если задано соединение с вторичным портом
+		//
+		if (_ptype == PORT_SECONDARY)
+		{
+			//
+			// Если вторичный порт для конкретного инстанса явно задан в
+			// конфигурации то подменяем порт. Иначе вернём PRIMARY_PORT
+			//
+			if (c->secondary_port > 0)
+				sin.sin_port = htons ((u16)c->secondary_port);
+			else
+				say_warn ("%s: no secondary port defined of %s peer, fallback "
+						  "to primary", __func__, c->name);
+		}
+		else if (_ptype == PORT_TERTIARY)
+		{
+			//
+			// Если третичный порт для конкретного инстанса явно задан в
+			// конфигурации то подменяем порт. Иначе вернём SECONDARY_PORT,
+			// а если и его нет, то PRIMARY_PORT
+			//
+			if (c->tertiary_port > 0)
+				sin.sin_port = htons ((u16)c->tertiary_port);
+			else
+			{
+				say_warn ("%s: no tertiary port defined of %s peer, fallback "
+						  "to secondary", __func__, c->name);
+				if (c->secondary_port > 0)
+					sin.sin_port = htons ((u16)c->secondary_port);
+				else
+					say_warn ("%s: no secondary port defined of %s peer, fallback "
+							  "to primary", __func__, c->name);
+			}
+		}
+		//
 		// Если задано соединение с feeder'ом
 		//
-		if (_ptype == PORT_FEEDER)
+		else if (_ptype == PORT_FEEDER)
 		{
 			//
 			// Если порт feeder'а для конкретного инстанса явно задан в конфигурации

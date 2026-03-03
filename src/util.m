@@ -1,35 +1,11 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2014 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2014 Yuriy Vostrikov
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+/**
+ * @file
+ * @brief Всевозможные вспомогательные типы и функции, которые нужны очень
+ *        широко
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  */
-
-#import <util.h>
-#import <fiber.h>
-#import <octopus_ev.h>
-#import <say.h>
-#import <cfg/defs.h>
-#import <objc.h>
+#include <config.h>
 
 #include <ctype.h>
 #include <stdarg.h>
@@ -46,12 +22,20 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 
+#include <objc.h>
+#include <fiber.h>
+#include <say.h>
+
+#include <cfg/defs.h>
+#include <cfg/octopus.h>
+#include <log_io_recovery.h>
+
+#include <util.h>
+
 #ifdef HAVE_LIBELF
 # include <libelf.h>
 # include <gelf.h>
 #endif
-
-#include <log_io_recovery.h>
 
 extern ev_io keepalive_ev;
 extern int keepalive_pipe[2];
@@ -594,6 +578,9 @@ title (const char* _fmt, ...)
 #if CFG_secondary_addr
 		cat (buf, sizeof (buf), " sec:", cfg.secondary_addr, "");
 #endif
+#if CFG_tertiary_addr
+		cat (buf, sizeof (buf), " ter:", cfg.tertiary_addr, "");
+#endif
 #if CFG_wal_feeder_bind_addr
 		cat (buf, sizeof (buf), " feed:", cfg.wal_feeder_bind_addr, "");
 #endif
@@ -1055,6 +1042,12 @@ buf2prn (int _len, const u8* _data, char* _out)
 	*p = '\0';
 
 	return out;
+}
+
+ev_tstamp
+leader_timeout ()
+{
+	return cfg.nop_hb_treshold + 1.5*cfg.nop_hb_delay;
 }
 
 register_source ()

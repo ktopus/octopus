@@ -802,7 +802,6 @@ reader_local_cache_size (WLogReaderLocal* _self)
 init
 {
 	[super init];
-
 	return self;
 }
 

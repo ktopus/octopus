@@ -946,7 +946,7 @@ udp_acceptor (va_list _ap)
 // это надо
 //
 static const char* g_module_depend[] = {"iproto",
-										"net/buf",
+										"net/io",
 										"net/egress/iproto",
 										"net/service",
 										"net/service/iproto",

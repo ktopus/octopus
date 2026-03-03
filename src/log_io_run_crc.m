@@ -64,10 +64,13 @@ run_crc_verify (struct run_crc_log* _run_crc_log, u16 _sid, u64 _ssn, u32 _run_c
 	// Если соотсветствующая запись не найдена, то проверка невозможна и
 	// считаем её пройденной успешно
 	//
+	// При массовом сохранении данных в журнале это вполне реальная история
+	// из-за короткой истории :-)
+	//
 	if (!h)
 	{
-		say_debug ("%s: shard:%"PRIu16" crc history too short for ssn:%"PRIu64,
-				   __func__, _sid, _ssn);
+		say_info ("%s: shard:%"PRIu16" crc history too short for ssn:%"PRIu64,
+				  __func__, _sid, _ssn);
 		return true;
 	}
 
