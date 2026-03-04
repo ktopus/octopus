@@ -519,8 +519,8 @@ title (const char* _fmt, ...)
 		cat (buf, sizeof (buf), "as:", rcvr_mode_a (rcvr_mode ()), " ");
 
 	//
-	// Для главного процесса выводим имя хоста и список модулей, которые можно
-	// использовать для создания шардов
+	// Для главного процесса выводим имя хоста и список дополнительно
+	// собранных модулей
 	//
 	int modules_count = 0;
 	if (master_pid == getpid ())
@@ -528,7 +528,7 @@ title (const char* _fmt, ...)
 		cat (buf, sizeof (buf), "", "mods:", "");
 		foreach_module (m)
 		{
-			if (m->name && m->create)
+			if (m->name && m->version)
 			{
 				if (modules_count > 0)
 					cat (buf, sizeof(buf), "", ",", "");
