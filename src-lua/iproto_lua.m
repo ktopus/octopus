@@ -266,12 +266,13 @@ luaO_iproto_egress_connect (struct luaO_iproto_egress* _e, const char* _addr)
 	if (_addr && (strcasecmp (_addr, "__primary.local") == 0))
 		_addr = cfg.primary_addr;
 #if CFG_secondary_addr
-	else
-#endif
-#endif
-#if CFG_secondary_addr
-	if (_addr && (strcasecmp (_addr, "__secondary.local") == 0))
+	else if (_addr && (strcasecmp (_addr, "__secondary.local") == 0))
 		_addr = cfg.secondary_addr;
+#endif
+#if CFG_tertiary_addr
+	else if (_addr && (strcasecmp (_addr, "__tertiary.local") == 0))
+		_addr = cfg.tertiary_addr;
+#endif
 #endif
 
 	//
