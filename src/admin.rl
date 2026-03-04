@@ -693,6 +693,12 @@ admin_dispatch (net_service* _s, net_io* _io)
 		}
 
 		//
+		// Если нет данных для ответа, то сообщаем об ошибке
+		//
+		if (tbuf_len (&out) == 0)
+			msg (&out, "warn", "empty output, check command typing");
+
+		//
 		// Копируем ответ на запрос в выходной буфер
 		//
 		net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, tbuf_len (&out));
