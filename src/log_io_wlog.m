@@ -700,10 +700,16 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 	signal (SIGPIPE, SIG_IGN);
 
 	//
-	// Отколючаем реакцию на сигнал SIGUSR1, этот сигнал должен обрабатываться
+	// Отключаем реакцию на сигнал SIGUSR1, этот сигнал должен обрабатываться
 	// только родительским процессом
 	//
 	signal (SIGUSR1, SIG_IGN);
+
+	//
+	// Отключаем реакцию на сигнал SIGUSR2, этот сигнал должен обрабатываться
+	// только родительским процессом
+	//
+	signal (SIGUSR2, SIG_IGN);
 
 	//
 	// Пока не возникнут специальные условия для завершения процесса
@@ -798,6 +804,13 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 		// Обновляем текущее время
 		//
 		ev_now_update ();
+
+		//
+		// Засекаем время начала сброса пакета записей на диск
+		//
+#if CFG_warn_wal_time
+		ev_tstamp a = ev_time ();
+#endif
 
 		//
 		// Всего обработано записей
@@ -919,9 +932,6 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 			continue;
 
 		//
-		// Сбрасываем все записи, добавленные в журнал, на диск, если есть что
-		// сбрасывать
-		//
 		// Общее число подтверждённых записей равно количеству сброшенных на
 		// диск и количеству записей с @a scn == 0, которые всегда являются
 		// подтверждёнными, так как при их обработке не может возникнуть
@@ -931,6 +941,21 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 		if ((rows_appended - rows_appended_sys) > 0)
 			rows_confirmed += (_wlog_confirm (wlog) - lsn);
 		assert (rows_appended >= rows_confirmed);
+
+#if CFG_warn_loop_time
+		//
+		// Засекаем время завершения сброса пакета записей на диск
+		//
+		ev_tstamp b = ev_time ();
+
+		//
+		// Время сброса пакета записей на диск
+		//
+		double dtime = b - a;
+		if (cfg.warn_wal_time < dtime)
+			say_warn ("%s: too long wal disk write (%.3f sec) of rows:%"PRIu32"",
+					  __func__, dtime, (rows_confirmed - rows_appended_sys));
+#endif
 
 		//
 		// Что-то пошло не так и часть записей не удалось зафиксировать на диске
