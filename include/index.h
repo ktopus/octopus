@@ -184,7 +184,7 @@ struct index_conf {
 	 * значению может быть получен только последовательным проходом по
 	 * всем предшестующим значениям.
 	 */
-	char fill_order[MAX_INDEX_CARDINALITY];
+	u8 fill_order[MAX_INDEX_CARDINALITY];
 
 	/**
 	 * @brief Описание полей ключа
