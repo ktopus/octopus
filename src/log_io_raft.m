@@ -1144,10 +1144,10 @@ raft_wlog_remove (u16 _sid)
 		struct wlog_pack pack;
 		[rcvr_wlog () pack_prepare:&pack];
 		[rcvr_wlog () pack_append:&pack row:control_row (_sid, wlog_scn|TAG_TYPE_SYS,
-														 0, NULL, fiber->pool)];
+														 0, NULL, fiber->pool) len:0 data:NULL];
 		[rcvr_wlog () pack_append:&pack row:control_row (SHARD_ID_UNDEFINED,
 														 wlog_cut|TAG_TYPE_SYS, 0,
-														 NULL, fiber->pool)];
+														 NULL, fiber->pool) len:0 data:NULL];
 		const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
 
 		//
@@ -1190,18 +1190,7 @@ raft_wlog_row (const struct row_v14* _row, const struct iovec* _iov, int _cnt)
 {
 	assert (rcvr_wlog ());
 	assert (_row);
-	assert ((_row->len > 0) || ((_cnt > 0) && _iov && (_iov[0].iov_len > 0)));
-
-	//
-	// Копируем на стек заголовок записи, так как если нам были переданы
-	// дополнительные данные, то заголовок записи придётся модифицировать
-	//
-	struct row_v14 row = *_row;
-	//
-	// Обнуляем размер записи в заголовке, присоединим данные исходной записи
-	// как дополнительные, чтобы не заниматься их копированием туда сюда
-	//
-	row.len = 0;
+	assert ((_cnt == 0) || _iov);
 
 	//
 	// Резервируем место в очереди на запись данных в журнал
@@ -1209,22 +1198,9 @@ raft_wlog_row (const struct row_v14* _row, const struct iovec* _iov, int _cnt)
 	struct wlog_pack pack;
 	[rcvr_wlog () pack_prepare:&pack];
 	//
-	// Присоединяем заголовок записи к пакету
+	// Присоединяем запись с данными к пакету
 	//
-	[rcvr_wlog () pack_append:&pack row:&row];
-	//
-	// Если есть, то присоединяем данные исходной записи
-	//
-	if (_row->len > 0)
-		[rcvr_wlog () pack_append:&pack len:_row->len data:_row->data];
-	//
-	// Присоединяем все дополнительные данные
-	//
-	for (int i = 0; i < _cnt; ++i)
-	{
-		if (_iov[i].iov_len > 0)
-			[rcvr_wlog () pack_append:&pack len:_iov[i].iov_len data:_iov[i].iov_base];
-	}
+	[rcvr_wlog () pack_append:&pack row:_row cnt:_cnt iov:_iov];
 
 	//
 	// Отправляем запись на сохранение и ждём ответа о результате или
@@ -1662,7 +1638,7 @@ raft_wlog_queue_worker (va_list _ap)
 		// количества
 		//
 		u32 row_count = 0;
-		for (; !TAILQ_EMPTY (&self->m_wlog_queue) && (row_count < WLOG_PACK_MAX); ++row_count)
+		for (; !TAILQ_EMPTY (&self->m_wlog_queue); ++row_count)
 		{
 			//
 			// Извлекаем очередную запись из очереди
@@ -1681,7 +1657,7 @@ raft_wlog_queue_worker (va_list _ap)
 			// он будет скопирован в буфер журнала
 			//
 			struct row_v14 row;
-			memset (&row, 0, sizeof (row));
+			bzero (&row, sizeof (row));
 			row.shard_id = self->m_id;
 			row.scn      = le->scn;
 			row.ssn      = le->ssn;
@@ -1689,21 +1665,21 @@ raft_wlog_queue_worker (va_list _ap)
 			row.tm       = le->tm;
 
 			//
-			// Упаковываем заголовок записи в пакет
+			// Данные записи
 			//
-			[rcvr_wlog () pack_append:&pack row:&row];
+			struct iovec iov[] =
+				{
+					{&le->prev_term, sizeof (le->prev_term)},
+					{&le->term     , sizeof (le->term)     },
+					{le->data      , le->len               }
+				};
 
 			//
-			// Добавляем термы
+			// Упаковываем запись в пакет. Если это была последняя запись,
+			// которую можно было добавить в пакет, то завершаем цикл
 			//
-			[rcvr_wlog () pack_append:&pack len:sizeof (le->prev_term) data:&le->prev_term];
-			[rcvr_wlog () pack_append:&pack len:sizeof (le->term)      data:&le->term     ];
-
-			//
-			// Если есть, то присоединяем данные записи
-			//
-			if (le->len > 0)
-				[rcvr_wlog () pack_append:&pack len:le->len data:le->data];
+			if ([rcvr_wlog () pack_append:&pack row:&row cnt:nelem (iov) iov:iov] == 0)
+				break;
 		}
 
 		//

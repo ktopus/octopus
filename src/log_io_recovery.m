@@ -540,7 +540,7 @@ rcvr_wlog_cut ()
 	{
 		struct wlog_pack pack;
 		[g_wlog pack_prepare:&pack];
-		[g_wlog pack_append:&pack row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_TYPE_SYS, 0, NULL, fiber->pool)];
+		[g_wlog pack_append:&pack row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_TYPE_SYS, 0, NULL, fiber->pool) len:0 data:NULL];
 		const struct wlog_reply* reply = [g_wlog pack_submit:&pack];
 		if (!reply || (reply->row_count != 1))
 		{
@@ -2652,15 +2652,14 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 		if ((lsn == rcvr_wstate ()->lsn) && (nop_count == 0) && (ev_now () > nop_hb_deadline))
 		{
 			struct row_v14 row;
-			memset (&row, 0, sizeof (row));
+			bzero (&row, sizeof (row));
 			row.shard_id = SHARD_ID_UNDEFINED;
 			row.tag      = nop|TAG_TYPE_XLOG;
 			row.tm       = ev_now ();
 
 			struct wlog_pack pack;
 			[rcvr_wlog () pack_prepare:&pack];
-			[rcvr_wlog () pack_append:&pack row:&row];
-			[rcvr_wlog () pack_append:&pack len:sizeof (NO_DATA) data:&NO_DATA];
+			[rcvr_wlog () pack_append:&pack row:&row len:sizeof (NO_DATA) data:&NO_DATA];
 			const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
 
 			//

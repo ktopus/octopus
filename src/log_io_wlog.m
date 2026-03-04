@@ -1036,16 +1036,16 @@ exit:
 #ifndef NDEBUG
 #define assert_pack_append_row(_pack, _row) \
 	{ \
-		struct wlog_pack* __pack = (_pack); \
-		struct row_v14*   __row  = (_row); \
+		struct wlog_pack*     __pack = (_pack); \
+		const struct row_v14* __row  = (_row); \
 	\
 		assert_row (__row); \
-		assert (__pack && __pack->request && (__pack->row != __row)); \
+		assert (__pack && __pack->request); \
 		assert (__pack->request->row_count < WLOG_PACK_MAX); \
-		assert (!__pack->row || (__pack->shard_id == _row->shard_id) || (_row->shard_id == SHARD_ID_UNDEFINED)); \
-		assert (!__pack->row || \
-					((__pack->row->tag&TAG_TYPE_MASK) != TAG_TYPE_SYS) || \
-					((__row->tag&TAG_TYPE_MASK) == TAG_TYPE_SYS)); \
+		assert ((__pack->shard_id == SHARD_ID_UNDEFINED) || (__pack->shard_id == __row->shard_id) || (__row->shard_id == SHARD_ID_UNDEFINED)); \
+		assert (((__row->tag&TAG_TYPE_MASK) != TAG_TYPE_SYS) || \
+					((__row->tag == (wlog_cut|TAG_TYPE_SYS)) && (__row->shard_id == SHARD_ID_UNDEFINED)) || \
+					((__row->tag == (wlog_scn|TAG_TYPE_SYS)) && (__row->shard_id != SHARD_ID_UNDEFINED))); \
 		assert (__pack->fiber == fiber); \
 	}
 #else
@@ -1093,8 +1093,8 @@ exit:
 	-(u32) mode;
 	-(const struct wlog_state*) wstate;
 	-(void) pack_prepare:(struct wlog_pack*)_pack;
-	-(u32) pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row;
-	-(void) pack_append:(struct wlog_pack*)_pack len:(size_t)_len data:(const void*)_data;
+	-(u32) pack_append:(struct wlog_pack*)_pack row:(const struct row_v14*)_row len:(size_t)_len data:(const void*)_data;
+	-(u32) pack_append:(struct wlog_pack*)_pack row:(const struct row_v14*)_row cnt:(size_t)_cnt iov:(const struct iovec*)_iov;
 	-(const struct wlog_reply*) pack_submit:(struct wlog_pack*)_pack;
 	/** @}*/
 @end
@@ -1158,7 +1158,6 @@ pack_prepare:(struct wlog_pack*)_pack
 	_pack->epoch    = _pack->request->epoch;
 	_pack->fiber    = fiber;
 	_pack->shard_id = SHARD_ID_UNDEFINED;
-	_pack->row      = NULL;
 
 	//
 	// Инициализируем ответ
@@ -1170,41 +1169,30 @@ pack_prepare:(struct wlog_pack*)_pack
 }
 
 -(u32)
-pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
+pack_append:(struct wlog_pack*)_pack row:(const struct row_v14*)_row len:(size_t)_len data:(const void*)_data
 {
 	assert_pack_append_row (_pack, _row);
 	assert (_pack->request == &m_request);
+	assert ((_len == 0) || _data);
+	(void)_data;
 
 	//
 	// Добавляем запись в пакет
 	//
 	if (_row->shard_id != SHARD_ID_UNDEFINED)
 		_pack->shard_id = _row->shard_id;
-	_pack->row = _row;
-	_pack->request->packet_len += sizeof (*_row) + _row->len;
+	_pack->request->packet_len += sizeof (*_row) + _row->len + _len;
 	_pack->request->row_count  += 1;
 
 	//
-	// Эмулируем работу XLog14::append_row но только без расчёта контрольных
-	// сумм, поскольку при сохранении записей эти контрольные суммы всё равно
-	// до процесса, который вызвал их сохранение, не доходят (они все остаются
-	// на уровне процесса записи)
+	// Эмулируем работу журнала
 	//
 	if ((_row->tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG)
-		_row->lsn = ++m_wstate.lsn;
+		m_reply.lsn = ++m_wstate.lsn;
 	else if ((_row->tag&TAG_TYPE_MASK) == TAG_TYPE_SNAP)
-		_row->lsn = m_wstate.lsn;
+		m_reply.lsn = m_wstate.lsn;
 	else
-		_row->lsn = 0;
-	_row->data_crc = 0;
-	_row->head_crc = 0;
-
-	//
-	// Коррекцию результата делаем здесь, поскольку всё равно это муляж
-	// реального процесса записи в журнал и сбоев быть не может, а хранить
-	// какие-то промежуточные данные не хочется
-	//
-	m_reply.lsn = _row->lsn;
+		m_reply.lsn = 0;
 	if (_row->shard_id != SHARD_ID_UNDEFINED)
 		m_wstate.scn[_row->shard_id] = m_reply.scn = _row->scn;
 	m_reply.ssn = _row->ssn;
@@ -1212,19 +1200,41 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 	return WLOG_PACK_MAX - _pack->request->row_count;
 }
 
--(void)
-pack_append:(struct wlog_pack*)_pack len:(size_t)_len data:(const void*)_data
+-(u32)
+pack_append:(struct wlog_pack*)_pack row:(const struct row_v14*)_row cnt:(size_t)_cnt iov:(const struct iovec*)_iov
 {
-	assert (_pack);
+	assert_pack_append_row (_pack, _row);
 	assert (_pack->request == &m_request);
-	assert (_pack->request->row_count > 0);
-	assert (_pack->row);
-	assert (_pack->fiber == fiber);
+	assert ((_cnt == 0) || _iov);
 
-	(void)_data;
+	//
+	// Добавляем запись в пакет
+	//
+	if (_row->shard_id != SHARD_ID_UNDEFINED)
+		_pack->shard_id = _row->shard_id;
+	_pack->request->packet_len += sizeof (*_row) + _row->len;
+	_pack->request->row_count  += 1;
 
-	_pack->request->packet_len += _len;
-	_pack->row->len            += _len;
+	//
+	// Добавляем дополнительные данные
+	//
+	for (size_t c = 0; c < _cnt; ++c)
+		_pack->request->packet_len += _iov[c].iov_len;
+
+	//
+	// Эмулируем работу журнала
+	//
+	if ((_row->tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG)
+		m_reply.lsn = ++m_wstate.lsn;
+	else if ((_row->tag&TAG_TYPE_MASK) == TAG_TYPE_SNAP)
+		m_reply.lsn = m_wstate.lsn;
+	else
+		m_reply.lsn = 0;
+	if (_row->shard_id != SHARD_ID_UNDEFINED)
+		m_wstate.scn[_row->shard_id] = m_reply.scn = _row->scn;
+	m_reply.ssn = _row->ssn;
+
+	return WLOG_PACK_MAX - _pack->request->row_count;
 }
 
 -(const struct wlog_reply*)
@@ -1233,7 +1243,6 @@ pack_submit:(struct wlog_pack*)_pack
 	assert (_pack);
 	assert (_pack->request == &m_request);
 	assert (_pack->request->row_count > 0);
-	assert (_pack->row);
 	assert (_pack->fiber == fiber);
 
 	//
@@ -1242,7 +1251,6 @@ pack_submit:(struct wlog_pack*)_pack
 	m_reply.row_count = _pack->request->row_count;
 
 	_pack->fiber = nil;
-	_pack->row   = NULL;
 	return &m_reply;
 }
 @end
@@ -1303,8 +1311,8 @@ pack_submit:(struct wlog_pack*)_pack
 	-(u32) mode;
 	-(const struct wlog_state*) wstate;
 	-(void) pack_prepare:(struct wlog_pack*)_pack;
-	-(u32) pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row;
-	-(void) pack_append:(struct wlog_pack*)_pack len:(size_t)_len data:(const void*)_data;
+	-(u32) pack_append:(struct wlog_pack*)_pack row:(const struct row_v14*)_row len:(size_t)_len data:(const void*)_data;
+	-(u32) pack_append:(struct wlog_pack*)_pack row:(const struct row_v14*)_row cnt:(size_t)_cnt iov:(const struct iovec*)_iov;
 	-(const struct wlog_reply*) pack_submit:(struct wlog_pack*)_pack;
 	/** @}*/
 @end
@@ -1611,18 +1619,18 @@ pack_prepare:(struct wlog_pack*)_pack
 	_pack->epoch    = _pack->request->epoch;
 	_pack->fiber    = fiber;
 	_pack->shard_id = SHARD_ID_UNDEFINED;
-	_pack->row      = NULL;
 }
 
 -(u32)
-pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
+pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row len:(size_t)_len data:(const void*)_data
 {
 	assert_pack_append_row (_pack, _row);
+	assert ((_len == 0) || _data);
 
 	//
 	// Полный размер добавляемой записи
 	//
-	int len = sizeof (*_row) + _row->len;
+	size_t len = sizeof (*_row) + _row->len;
 
 	//
 	// Добавляем запись в пакет
@@ -1642,7 +1650,16 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 	// данных к записи и нужно будет корректировать её длину непосредственно
 	// в буфере
 	//
-	_pack->row = net_wbuf_add_dup (net_io_wbuf (self), _row, len);
+	struct row_v14* row = net_wbuf_add_dup (net_io_wbuf (self), _row, len);
+	//
+	// Если есть то добавляем данные
+	//
+	if (_len > 0)
+	{
+		_pack->request->packet_len += _len;
+		row->len                   += _len;
+		net_wbuf_add_dup (net_io_wbuf (self), _data, _len);
+	}
 
 	//
 	// Оставшееся число доступных для добавления в пакет записей
@@ -1650,26 +1667,50 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 	return WLOG_PACK_MAX - _pack->request->row_count;
 }
 
--(void)
-pack_append:(struct wlog_pack*)_pack len:(size_t) _len data:(const void*) _data
+-(u32)
+pack_append:(struct wlog_pack*)_pack row:(const struct row_v14*)_row cnt:(size_t)_cnt iov:(const struct iovec*)_iov
 {
-	assert (_pack);
-	assert (_pack->request);
-	assert (_pack->request->row_count > 0);
-	assert (_pack->row);
-	assert (_pack->fiber == fiber);
+	assert_pack_append_row (_pack, _row);
+	assert ((_cnt == 0) || _iov);
 
 	//
-	// Присоединяем данные к ранее добавленной записи
+	// Полный размер добавляемой записи
 	//
-	_pack->request->packet_len += _len;
-	_pack->row->len            += _len;
+	size_t len = sizeof (*_row) + _row->len;
 
 	//
-	// Добавляем данные в буфер с копированием по тем же соображениям, что
-	// и при добавлении записи
+	// Добавляем запись в пакет
 	//
-	net_wbuf_add_dup (net_io_wbuf (self), _data, _len);
+	if (_row->shard_id != SHARD_ID_UNDEFINED)
+		_pack->shard_id = _row->shard_id;
+	_pack->request->packet_len += len;
+	_pack->request->row_count  += 1;
+
+	//
+	// Добавляем запись в буфер. Здесь нужно аллоцировать память именно
+	// в буфере, а не пользоваться net_add_iov, так как если при отправке
+	// данных придётся ждать готовности сокета и отдать управление, то
+	// исходная запись может быть удалена из памяти, которая перезапишется
+	// и в итоге в следующий раз будет отправлен мусор
+	//
+	struct row_v14* row = net_wbuf_add_dup (net_io_wbuf (self), _row, len);
+	//
+	// ... и данные
+	//
+	for (size_t c = 0; c < _cnt; ++c)
+	{
+		if (_iov[c].iov_len > 0)
+		{
+			_pack->request->packet_len += _iov[c].iov_len;
+			row->len                   += _iov[c].iov_len;
+			net_wbuf_add_dup (net_io_wbuf (self), _iov[c].iov_base, _iov[c].iov_len);
+		}
+	}
+
+	//
+	// Оставшееся число доступных для добавления в пакет записей
+	//
+	return WLOG_PACK_MAX - _pack->request->row_count;
 }
 
 -(const struct wlog_reply*)
@@ -1696,23 +1737,12 @@ pack_submit:(struct wlog_pack*)_pack
 	// сохранение записей могут и прервать, это нормально)
 	//
 	struct wlog_reply* reply = fiber_yield ();
-	if (will_say (DEBUG2))
-	{
-		if (!reply)
-			say_debug2 ("%s: WLOG writer cancelled epoch:%"PRIu64" for req[%"PRIu16"]: scn:%"PRIu64", ssn:%"PRIu64,
-						__func__, _pack->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn);
-		else if (_pack->epoch != reply->epoch)
-			say_debug2 ("%s: WLOG writer returned error status epoch:%"PRIu64"/%"PRIu64" for req[%"PRIu16"]: "
-						"scn:%"PRIu64", ssn:%"PRIu64"/%"PRIu64" lsn:%"PRIu64, __func__, _pack->epoch,
-						reply->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn, reply->ssn, reply->lsn);
-	}
 
 	//
 	// Пакет полностью обработан, его можно удалить из очереди и очистить
 	//
 	TAILQ_REMOVE (&m_queue, _pack, link);
 	_pack->fiber = nil;
-	_pack->row   = 0;
 
 	return reply;
 }
