@@ -600,11 +600,11 @@ _wlog_commit_row (_WLog* _wlog, struct wlog_reply* _reply, const struct row_v14*
 	switch (_row->tag)
 	{
 		//
-		// Команда сброса значения @a scn шарда
+		// Команда установки scn шарда в заданное значение
 		//
 		case wlog_scn|TAG_TYPE_SYS:
 			assert (scn);
-			*scn = _row->scn;
+			_reply->scn = *scn = _row->scn;
 			break;
 
 		//
@@ -621,17 +621,13 @@ _wlog_commit_row (_WLog* _wlog, struct wlog_reply* _reply, const struct row_v14*
 		default:
 			assert (!_wlog_is_sys (_row));
 			if (scn)
-				*scn = _row->scn;
+			{
+				_reply->scn = *scn = _row->scn;
+				_reply->ssn = _row->ssn;
+			}
+			_reply->lsn = _row->lsn;
 			break;
 	}
-
-	//
-	// Устанавливаем параметры ответа
-	//
-	_reply->lsn = _row->lsn;
-	if (scn)
-		_reply->scn = *scn;
-	_reply->ssn = _row->ssn;
 }
 
 /**
@@ -1191,8 +1187,6 @@ pack_append:(struct wlog_pack*)_pack row:(const struct row_v14*)_row len:(size_t
 		m_reply.lsn = ++m_wstate.lsn;
 	else if ((_row->tag&TAG_TYPE_MASK) == TAG_TYPE_SNAP)
 		m_reply.lsn = m_wstate.lsn;
-	else
-		m_reply.lsn = 0;
 	if (_row->shard_id != SHARD_ID_UNDEFINED)
 		m_wstate.scn[_row->shard_id] = m_reply.scn = _row->scn;
 	m_reply.ssn = _row->ssn;
@@ -1228,8 +1222,6 @@ pack_append:(struct wlog_pack*)_pack row:(const struct row_v14*)_row cnt:(size_t
 		m_reply.lsn = ++m_wstate.lsn;
 	else if ((_row->tag&TAG_TYPE_MASK) == TAG_TYPE_SNAP)
 		m_reply.lsn = m_wstate.lsn;
-	else
-		m_reply.lsn = 0;
 	if (_row->shard_id != SHARD_ID_UNDEFINED)
 		m_wstate.scn[_row->shard_id] = m_reply.scn = _row->scn;
 	m_reply.ssn = _row->ssn;
