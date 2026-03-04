@@ -953,7 +953,7 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 		//
 		double dtime = b - a;
 		if (cfg.warn_wal_time < dtime)
-			say_warn ("%s: too long wal disk write (%.3f sec) of rows:%"PRIu32"",
+			say_warn ("%s: too long wal write (%.3f sec) of rows:%"PRIu32"",
 					  __func__, dtime, (rows_confirmed - rows_appended_sys));
 #endif
 
