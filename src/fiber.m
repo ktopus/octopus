@@ -434,15 +434,15 @@ fiber_wake (struct Fiber* _f, void* _arg)
 		//
 		if (fiber_flags (_f)&FIBER_FLAGS_WAKEUP_FORCE)
 		{
-			say_warn ("%s: fiber '%s' flags %"PRIu32" in wake queue allready, rewrite",
+			say_warn ("%s: fiber '%s' flags %"PRIu32" in wake queue allready, rewrite arg",
 					  __func__, _f->name, _f->flags);
 		}
 		//
-		// Иначе сигнал игнорируем, только выводим предупреждение для анализа
+		// Иначе сигнал игнорируем, только выводим сообщение для анализа
 		//
 		else
 		{
-			say_warn ("%s: fiber '%s' flags %"PRIu32" in wake queue allready, ignored",
+			say_info ("%s: fiber '%s' flags %"PRIu32" in wake queue allready, ignored",
 					   __func__, _f->name, _f->flags);
 			return false;
 		}

@@ -4685,7 +4685,7 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data)
 	//
 	else
 	{
-		say_warn ("%s: shard:%"PRIu16" can't submit record, fallback into "
+		say_error ("%s: shard:%"PRIu16" can't submit record, fallback into "
 				  "follower role", __func__, _self->m_id);
 
 		raft_as_follower (_self, MAX (_self->m_term, new_term), ssn, RAFT_RESTART_ALL);

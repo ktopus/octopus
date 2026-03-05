@@ -2419,16 +2419,17 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 		assert (w && ((fiber == SLIST_FIRST (&g_nop_hb_workers)) || (w == &timeout)));
 
 		//
-		// Удаляем себя из списка свободных исполнителей
-		//
-		fiber_wremove (&g_nop_hb_workers, fiber);
-
-		//
 		// В любом случае останавливаем таймер простоя. После записи NOP HB
 		// он должен быть перезапущен, так как данный исполнитель был
 		// использован
 		//
 		ev_timer_stop (&timeout);
+		fiber_wake_cancel (fiber);
+
+		//
+		// Удаляем себя из списка свободных исполнителей
+		//
+		fiber_wremove (&g_nop_hb_workers, fiber);
 
 		//
 		// Если исполнитель явно остановлен, то завершаем работу

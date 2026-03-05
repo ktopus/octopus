@@ -366,15 +366,16 @@ net_service_worker (va_list _ap)
 				(fiber == SLIST_FIRST (&self->m_workers)));
 
 		//
-		// Удаляем себя из списка свободных исполнителей
-		//
-		fiber_wremove (&self->m_workers, fiber);
-
-		//
 		// В любом случае останавливаем таймер простоя. Его нужно
 		// запускать заново, так как исполнитель был использован
 		//
 		ev_timer_stop (&timeout);
+		fiber_wake_cancel (fiber);
+
+		//
+		// Удаляем себя из списка свободных исполнителей
+		//
+		fiber_wremove (&self->m_workers, fiber);
 
 		//
 		// Если исполнитель явно остановлен, то завершаем работу
