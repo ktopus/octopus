@@ -1638,7 +1638,7 @@ raft_wlog_queue_worker (va_list _ap)
 		// количества
 		//
 		u32 row_count = 0;
-		for (; !TAILQ_EMPTY (&self->m_wlog_queue); ++row_count)
+		while (!TAILQ_EMPTY (&self->m_wlog_queue) && ((int)row_count < cfg.log_pack_limit))
 		{
 			//
 			// Извлекаем очередную запись из очереди
@@ -1651,6 +1651,7 @@ raft_wlog_queue_worker (va_list _ap)
 			// И перекладываем её во внутреннюю очередь пакета
 			//
 			TAILQ_INSERT_TAIL (&pack_queue, le, wlink);
+			++row_count;
 
 			//
 			// Создаём заголовок записи прямо на стеке, при помещении в пакет
@@ -7797,12 +7798,12 @@ run:(u8)_peer
 	if (!m_wlog_queue_workers[0] && ([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDBLOCK))
 	{
 		say_info ("%s: shard:%"PRIu16" start %d wlog queue workers", __func__,
-				  m_id, nelem (m_wlog_queue_workers));
-		for (int i = 0; i < nelem (m_wlog_queue_workers); ++i)
+				  m_id, cfg.log_wal_limit);
+		for (int i = 0; i < cfg.log_wal_limit; ++i)
 		{
-			m_wlog_queue_workers[i] = fiber_create ("raft/wlog_queue_submit", raft_wlog_queue_worker, self);
+			m_wlog_queue_workers[i] = fiber_create ("raft/wlog_queue_worker", raft_wlog_queue_worker, self);
 			if (!m_wlog_queue_workers[i])
-				panic ("%s: can't create raft/wlog_queue_submit", __func__);
+				panic ("%s: can't create raft/wlog_queue_worker", __func__);
 		}
 	}
 
@@ -8079,6 +8080,39 @@ raft_init_service (net_service_iproto_sharded* _s)
 }
 
 /**
+ * @brief Проверка новой конфигурации
+ */
+static int
+raft_config_check (struct octopus_cfg* _new)
+{
+	assert (_new);
+
+	int errors = 0;
+
+	//
+	// Количество воркеров для записи лога шарда в журнал
+	//
+	if ((_new->log_wal_limit < 1) || (_new->log_wal_limit > MAX_LOG_WAL_LIMIT))
+	{
+		say_error ("%s: log_wal_limit must be between [1, %d]",
+				   __func__, MAX_LOG_WAL_LIMIT);
+		++errors;
+	}
+
+	//
+	// Размер пакета для записи лога шарда в журнал
+	//
+	if ((_new->log_pack_limit < 1) || (_new->log_pack_limit > WLOG_PACK_MAX))
+	{
+		say_error ("%s: log_pack_limit must be between [1, %d]",
+				   __func__, WLOG_PACK_MAX);
+		++errors;
+	}
+
+	return (errors > 0) ? -1 : 0;
+}
+
+/**
  * @brief Инициализация модуля
  */
 static void
@@ -8089,8 +8123,9 @@ raft_module_init (void)
 
 static struct tnt_module g_raft_module =
 {
-	.name = "raft",
-	.init = raft_module_init,
+	.name         = "raft",
+	.init         = raft_module_init,
+	.check_config = raft_config_check,
 };
 
 register_module (g_raft_module)

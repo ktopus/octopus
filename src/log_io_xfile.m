@@ -346,6 +346,11 @@ xf_flush (XFile* _xf, bool _sync)
 			return -1;
 		}
 #endif
+
+		//
+		// Говорим ядру, что данные в кэше больше не нужны
+		//
+		xf_fadvise (_xf, xf_tell (_xf));
 	}
 
 	return 0;
