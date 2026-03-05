@@ -41,6 +41,7 @@ iproto_mbox_put (struct iproto_mbox* _mbox, struct iproto_future* _f)
 {
 	assert (_mbox);
 	assert (_f);
+	assert (_mbox == _f->mbox);
 	assert (!_f->link.tqe_prev);
 
 	mbox_put (_mbox, _f, link);

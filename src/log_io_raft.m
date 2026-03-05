@@ -1278,7 +1278,7 @@ raft_getSelf (const struct iproto* _msg)
 //
 static Raft* raft_init_with_sop (Raft* _self, const struct ShardOp* _sop);
 static void raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _data);
-static void raft_as_follower (Raft* _self, u64 _term, int _restart);
+static void raft_as_follower (Raft* _self, u64 _term, u64 _ssn, int _restart);
 static void raft_watch (va_list _ap);
 
 /**
@@ -1532,7 +1532,7 @@ raft_deadline_tail_update (Raft* _self)
 	int i = [_self peer_idx:cfg_hostname_id ()];
 	if (i < 0)
 		i = _self->m_peers_count;
-	_self->m_deadline_tail = 0.5*cfg.nop_hb_delay/(i + 1);
+	_self->m_deadline_tail = (0.5*cfg.nop_hb_delay/_self->m_peers_count)*(i + 1);
 }
 
 /**
@@ -1540,7 +1540,7 @@ raft_deadline_tail_update (Raft* _self)
  *
  * Это время обновляется при любой активности лидера/кандидата.
  */
-static void
+static inline void
 raft_deadline_update (Raft* _self)
 {
 	assert (_self);
@@ -2247,15 +2247,28 @@ raft_reconnect (Raft* _self, bool _reconn)
 /**
  * @brief Прервать нити, ожидающие завешения операций над записями лога
  *
+ * @param[in] _ssn запись, которая вызвала отмену операций. Отменяются все
+ *                 записи после неё или все незакоммиченные записи если
+ *                 @a _ssn равен 0
+ *
+ * Ситуация когда начинается откат не с начала пачки запросов, ожидающих
+ * подтверждения, а с её середины связана с тем, что когда истекает таймаут
+ * для всей пачки на сбор кворума (а он у всех вставших в одно и то же время
+ * на ожидание одинаковый) порядок вызова по таймерам не гарантирован и
+ * прерываться ожидающие нити могут начать в любом порядке. Поэтому аккуратно
+ * отменяем только те нити, которые находятся до отменяемой по таймеру.
+ * Остальные нити отменятся позже, когда им самим придёт отмена.
+ *
  * К таким нитям относятся нити обработки входящих запросов, нити параллелизации
  * загрузки данных через ShardLocker и нить сохранения контрольной суммы. Данные
  * нити могут висеть как на ожидании сохранения записей в журнале, так и на
  * ожидании ответа от других инстансов при сборе кворума.
  */
 static void
-raft_waiters_break (Raft* _self)
+raft_waiters_break (Raft* _self, u64 _ssn)
 {
 	assert (_self);
+	assert ((_ssn == 0) || (_ssn > _self->m_committed->ssn));
 
 	//
 	// Прерываем все нити, которые ждали завершения каких-либо операций над
@@ -2280,7 +2293,10 @@ raft_waiters_break (Raft* _self)
 		// Проходим только до закоммиченной записи, так как до неё никаких
 		// нитей, ждущих завершения операция над записями, быть не должно
 		//
-		if (le->ssn <= _self->m_committed->ssn)
+		// Поскольку le->ssn не может быть равно 0, то специально _ssn на
+		// ноль здесь не проверяем
+		//
+		if ((_ssn >= le->ssn) || (le->ssn <= _self->m_committed->ssn))
 			break;
 
 		//
@@ -2631,13 +2647,15 @@ raft_as_candidate (Raft* _self, u64 _term)
  * работы или с невалидной конфигурацией. При это всё необходимое будет
  * корректно запущено.
  *
+ * @param[in] _ssn запись, которая запросила переход в режим фолловера
+ *
  * @note Данный метод может вызываться несколько раз подряд и даже рекурсивно!
  *
  * FIXME: ещё раз проверить места вызовов на согласованность кода и продумать
  *        логику остановки/запуска служебных нитей.
  */
 static void
-raft_as_follower (Raft* _self, u64 _term, int _restart)
+raft_as_follower (Raft* _self, u64 _term, u64 _ssn, int _restart)
 {
 	assert (_self);
 	assert (_self->m_role_recursion >= 0);
@@ -2686,7 +2704,7 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		// в роли фолловера)
 		//
 		if (from_role != _self->m_role)
-			raft_waiters_break (_self);
+			raft_waiters_break (_self, _ssn);
 
 		//
 		// Если переходим в новый выборный срок
@@ -3656,7 +3674,7 @@ raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _
 					if (is_a_leader)
 						raft_as_leader (_self);
 					else
-						raft_as_follower (_self, _self->m_term, RAFT_RESTART_ALL);
+						raft_as_follower (_self, _self->m_term, 0, RAFT_RESTART_ALL);
 
 					//
 					// Если инстанс сменил роль, то ещё раз вызываем объект состояния
@@ -4565,7 +4583,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
  * лидером.
  */
 static u64
-raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64* _new_term)
+raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data)
 {
 	assert (fiber != sched);
 	assert (_self);
@@ -4637,7 +4655,8 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64
 	//
 	// Отправляем запись на сохранение и подтверждение
 	//
-	bool approved = raft_log_entry_approve (_self, le, _new_term);
+	u64 new_term = 0;
+	bool approved = raft_log_entry_approve (_self, le, &new_term);
 
 	//
 	// Устанавливаем необходимость генерации подтверждающего NOP через
@@ -4654,7 +4673,23 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64
 	// шарда
 	//
 	if (approved)
+	{
 		rcvr_shard_tm (_self->m_id, le->tm);
+	}
+	//
+	// Если запись подтвердить не удалось, то переходим в режим фолловера.
+	// При этом в обратном порядке отменяются только записи, которые следуют
+	// до текущей, потом она сама после возврата из данной процедуры, а
+	// затем уже предшествующие но уже в зависимости от результата их
+	// выполнения (может отменятся а может и подтвердятся)
+	//
+	else
+	{
+		say_warn ("%s: shard:%"PRIu16" can't submit record, fallback into "
+				  "follower role", __func__, _self->m_id);
+
+		raft_as_follower (_self, MAX (_self->m_term, new_term), ssn, RAFT_RESTART_ALL);
+	}
 
 	//
 	// Возвращаем результат сохранения и подтверждения записи
@@ -4670,7 +4705,7 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64
  * может быть удалён в процессе её выполнения.
  */
 static u64
-raft_submit_sop (Raft* _self, struct ShardOp* _sop, u64* _new_term)
+raft_submit_sop (Raft* _self, struct ShardOp* _sop)
 {
 	assert (_sop && (_sop->peers_crc == 0));
 	//
@@ -4746,7 +4781,7 @@ raft_submit_sop (Raft* _self, struct ShardOp* _sop, u64* _new_term)
 	// вещь вообще достаточно редкая, то не стоит и огород городить
 	//
 	return raft_submit (_self, LOG_ENTRY_FLAG_AUTO_APPLY, shard_alter|TAG_TYPE_XLOG,
-						sop_size (_sop), _sop, _new_term);
+						sop_size (_sop), _sop);
 }
 
 /**
@@ -5002,6 +5037,7 @@ raft_watch (va_list _ap)
 	assert (self);
 	assert (self->m_role == SHARD_ROLE_FOLLOWER);
 	assert (!self->m_watch);
+	assert (self->m_deadline_tail > 0.0);
 
 	//
 	// Захватываем собственную ссылку на шард, чтобы его не удалили пока нить
@@ -5144,27 +5180,6 @@ raft_watch (va_list _ap)
 		}
 
 		//
-		// Из-за того, что выполняется синхронизация лога и запись конфигурации,
-		// весь последующий код критический и его надо выполнять в режиме
-		// исключительной блокировки шарда от параллельных запросов иначе
-		// можем получить месиво в логе
-		//
-		// Поскольку в force_leader мы снимаем данную нить с ожидания выше
-		// с помощью fiber_resume, то либо нас снимут раньше, либо, если мы
-		// дошли сюда, то уже и не снимут. Так что никаких спец действий делать
-		// не надо, всё и так работает
-		//
-		// Если в процессе попыток захватить блокировку нить была остановлена,
-		// то прерываем работу нити освобождая блокировку
-		//
-		wlock (rcvr_lock (self->m_id));
-		if (fiber_is_cancelled (fiber))
-		{
-			wunlock (rcvr_lock (self->m_id));
-			break;
-		}
-
-		//
 		// Проверяем размер лога (заодно здесь он может быть сокращён и почищен
 		// от записей, которые не удалось сохранить в журнале). Если он больше
 		// или равен лимиту, то данный инстанс стать лидером шарда не может, так
@@ -5181,7 +5196,6 @@ raft_watch (va_list _ap)
 					  "skip vote", __func__, self->m_id, self->m_log_size, cfg.log_size_limit);
 
 			raft_deadline_update (self);
-			wunlock (rcvr_lock (self->m_id));
 			continue;
 		}
 
@@ -5204,7 +5218,6 @@ raft_watch (va_list _ap)
 					  __func__, self->m_id);
 
 			raft_deadline_update (self);
-			wunlock (rcvr_lock (self->m_id));
 			continue;
 		}
 
@@ -5229,7 +5242,6 @@ raft_watch (va_list _ap)
 						   __func__, self->m_id, state);
 
 				raft_deadline_update (self);
-				wunlock (rcvr_lock (self->m_id));
 				continue;
 			}
 		}
@@ -5241,6 +5253,11 @@ raft_watch (va_list _ap)
 		//
 		// Логика практически такая же как и при собственно голосовании, поэтому
 		// подробные комментарии смотри там
+		//
+		// Этот запрос делается вне блокировки шарда на запись, так как это
+		// просто предварительное решение ничего не меняющее в состоянии
+		// шарда и при ожидании здесь ничего не должно мешать отвечать на
+		// входящие запросы
 		//
 		// Данное предварительное голосования за саму необходимость проводить
 		// перевыборы хорошо защищает от двух ситуаций:
@@ -5301,15 +5318,10 @@ raft_watch (va_list _ap)
 			int quorum = self->m_peers_count/2 + 1;
 
 			//
-			// Максимальный выборный срок ответивших инстансов
-			//
-			u64 max_term = 0;
-
-			//
 			// Предварительно запрашиваем необходимость перевыборов
 			//
 			if (votes < quorum)
-				votes = raft_request_votes (self, votes, quorum, true, &max_term);
+				votes = raft_request_votes (self, votes, quorum, true, NULL);
 
 			//
 			// Если число голосов за перевыборы недостаточно или кто-то из
@@ -5317,16 +5329,14 @@ raft_watch (va_list _ap)
 			// в режим фолловера в том же (!!!) выборном сроке. То есть при
 			// отсутствии кворума за перевыборы выборный срок не растёт
 			//
-			if ((votes < quorum) || (self->m_term < max_term))
+			if (votes < quorum)
 			{
 				say_info ("%s: shard:%"PRIu16" prevote quorum is not reached v/q:%"PRIu8"/%"PRIu8
-						  " or got new term:%"PRIu64" (current term:%"PRIu64"), fallback "
-						  "into follower role in the same term", __func__, self->m_id,
-						  votes, quorum, max_term, self->m_term);
+						  ", fallback into follower role in the same term:%"PRIu64, __func__,
+						  self->m_id, votes, quorum, self->m_term);
 
-				raft_as_follower (self, self->m_term, RAFT_RESTART_ALL);
+				raft_as_follower (self, self->m_term, 0, RAFT_RESTART_ALL);
 				raft_deadline_update (self);
-				wunlock (rcvr_lock (self->m_id));
 				continue;
 			}
 
@@ -5341,6 +5351,27 @@ raft_watch (va_list _ap)
 		// Сбрасываем флаг принудительного голосования
 		//
 		force = false;
+
+		//
+		// Из-за того, что выполняется синхронизация лога и запись конфигурации,
+		// весь последующий код критический и его надо выполнять в режиме
+		// исключительной блокировки шарда от параллельных запросов иначе
+		// можем получить месиво в логе
+		//
+		// Поскольку в force_leader мы снимаем данную нить с ожидания выше
+		// с помощью fiber_resume, то либо нас снимут раньше, либо, если мы
+		// дошли сюда, то уже и не снимут. Так что никаких спец действий делать
+		// не надо, всё и так работает
+		//
+		// Если в процессе попыток захватить блокировку нить была остановлена,
+		// то прерываем работу нити освобождая блокировку
+		//
+		wlock (rcvr_lock (self->m_id));
+		if (fiber_is_cancelled (fiber))
+		{
+			wunlock (rcvr_lock (self->m_id));
+			break;
+		}
 
 		//
 		// Если лидер не подтвердил свои полномочия в заданный срок или нас
@@ -5392,7 +5423,7 @@ raft_watch (va_list _ap)
 			// как при ошибке
 			//
 			case -1:
-				raft_as_follower (self, self->m_term, RAFT_RESTART_ALL);
+				raft_as_follower (self, self->m_term, 0, RAFT_RESTART_ALL);
 				raft_deadline_update (self);
 				wunlock (rcvr_lock (self->m_id));
 				continue;
@@ -5496,7 +5527,7 @@ raft_watch (va_list _ap)
 						  "into follower role", __func__, self->m_id, votes, quorum,
 						  max_term, self->m_term);
 
-				raft_as_follower (self, MAX (self->m_term, max_term), RAFT_RESTART_ALL);
+				raft_as_follower (self, MAX (self->m_term, max_term), 0, RAFT_RESTART_ALL);
 				raft_deadline_update (self);
 				wunlock (rcvr_lock (self->m_id));
 				continue;
@@ -5593,7 +5624,7 @@ raft_watch (va_list _ap)
 						say_error ("%s: shard:%"PRIu16" can't persist commit record "
 								   "with ssn:%"PRIu64, __func__, self->m_id, self->m_committed->ssn);
 
-					raft_as_follower (self, MAX (self->m_term, new_term), RAFT_RESTART_ALL);
+					raft_as_follower (self, MAX (self->m_term, new_term), 0, RAFT_RESTART_ALL);
 					raft_deadline_update (self);
 					wunlock (rcvr_lock (self->m_id));
 					continue;
@@ -5698,20 +5729,10 @@ raft_watch (va_list _ap)
 		// же ошибка, так что отдельную обработку не делаем
 		//
 		{
-			u64 new_term = 0;
-			if (!raft_submit_sop (self, sop_dup (sop, 0, fiber->pool), &new_term))
+			if (!raft_submit_sop (self, sop_dup (sop, 0, fiber->pool)))
 			{
 				say_error ("%s: shard:%"PRIu16" can't submit new sop, fallback into "
 						   "last commited configuration", __func__, self->m_id);
-
-				//
-				// Если необходимо, то переходим в новый выборный срок
-				//
-				// Здесь могут быть другие причины отказа в подтверждении
-				// конфигурации и new_term может остаться нулевым
-				//
-				if (self->m_term < new_term)
-					raft_set_term (self, new_term);
 
 				//
 				// Запускаемся в режиме последней подтверждённой конфигурации
@@ -5894,6 +5915,10 @@ raft_prevote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data 
 	struct Raft*          self = raft_getSelf (_msg);
 	struct raft_msg_vote* msg  = MSG_CAST (struct raft_msg_vote, _msg);
 
+	say_debug ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64
+			   " (local term:%"PRIu64")", __func__, self->m_id,
+			   cfg_peer_name (msg->header.peer), msg->header.term, self->m_term);
+
 	//
 	// Проверяем запрос на соответствие нашему состоянию
 	//
@@ -5972,6 +5997,10 @@ raft_vote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _un
 	struct Raft*          self = raft_getSelf (_msg);
 	struct raft_msg_vote* msg  = MSG_CAST (struct raft_msg_vote, _msg);
 
+	say_debug ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64
+			   " (local term:%"PRIu64")", __func__, self->m_id,
+			   cfg_peer_name (msg->header.peer), msg->header.term, self->m_term);
+
 	//
 	// Проверяем запрос на соответствие нашему состоянию
 	//
@@ -6020,7 +6049,7 @@ raft_vote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _un
 		// то никакие соединения кроме слежения за лидером здесь не запускаем
 		//
 		if (self->m_term < msg->header.term)
-			raft_as_follower (self, msg->header.term, RAFT_RESTART_NOTHING);
+			raft_as_follower (self, msg->header.term, 0, RAFT_RESTART_NOTHING);
 
 		//
 		// Если мы уже проголосовали то наш голос не меняется
@@ -6121,8 +6150,8 @@ raft_vote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _un
 	// Поскольку данный запрос выполняется не часто то для разборок с
 	// проблемами голосования выводим результат
 	//
-	say_info ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64" "
-			  "(local term:%"PRIu64") vote:%"PRIi8, __func__, self->m_id,
+	say_info ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64
+			  " (local term:%"PRIu64") vote:%"PRIi8, __func__, self->m_id,
 			  cfg_peer_name (msg->header.peer), msg->header.term, self->m_term,
 			  state);
 
@@ -6164,7 +6193,7 @@ raft_append_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _
 		// приславшего запись
 		//
 		if (self->m_term < msg->header.term)
-			raft_as_follower (self, msg->header.term, RAFT_RESTART_ALL);
+			raft_as_follower (self, msg->header.term, 0, RAFT_RESTART_ALL);
 
 		//
 		// Добавляем запись в журнал, с установкой флага автоматического
@@ -6835,7 +6864,7 @@ stop
 	//
 	// Прерываем все нити сохранения данных в лог и обработки запросов
 	//
-	raft_waiters_break (self);
+	raft_waiters_break (self, 0);
 
 	//
 	// Останавливаем нить загрузки
@@ -7529,20 +7558,7 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 	// положительном ответе о подтверждении сохранения записи на минимально
 	// необходимом числе инстансов шарда
 	//
-	u64 new_term = 0;
-	u64 ssn = raft_submit (self, 0, _tag, _len, _data, &new_term);
-	//
-	// Если запись засабмитить не удалось, то переходим в режим фолловера
-	// и завершаем работу метода
-	//
-	if (!ssn)
-	{
-		say_warn ("%s: shard:%"PRIu16" can't submit record, fallback into "
-				  "follower role", __func__, m_id);
-
-		raft_as_follower (self, MAX (m_term, new_term), RAFT_RESTART_ALL);
-		return 0;
-	}
+	u64 ssn = raft_submit (self, 0, _tag, _len, _data);
 
 	//
 	// Если сабмит удался, то пересчитываем контрольную сумму журнала. Здесь
@@ -7550,15 +7566,18 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 	// данного метода не вызывается, за применение записи к состоянию шарда
 	// отвечает вызывающий код
 	//
-	raft_run_crc_update (self, ssn, _tag, _len, _data);
-	if ((cfg.run_crc_count > 0) && (cfg.run_crc_delay > 0))
+	if (ssn > 0)
 	{
-		//
-		// Контрольная сумма сбрасывается не чаще заданного в конфигурации
-		// периода времени и заданного количества записей
-		//
-		if (!m_run_crc_submit && (++m_run_crc_submit_count > (u32)cfg.run_crc_count) && (cfg.run_crc_delay < (ev_now () - m_run_crc_submit_ts)))
-			fiber_create ("raft/run_crc_submit", raft_run_crc_submit, self, ssn, m_run_crc, (u32)0);
+		raft_run_crc_update (self, ssn, _tag, _len, _data);
+		if ((cfg.run_crc_count > 0) && (cfg.run_crc_delay > 0))
+		{
+			//
+			// Контрольная сумма сбрасывается не чаще заданного в конфигурации
+			// периода времени и заданного количества записей
+			//
+			if (!m_run_crc_submit && (++m_run_crc_submit_count > (u32)cfg.run_crc_count) && (cfg.run_crc_delay < (ev_now () - m_run_crc_submit_ts)))
+				fiber_create ("raft/run_crc_submit", raft_run_crc_submit, self, ssn, m_run_crc, (u32)0);
+		}
 	}
 
 	return ssn;
@@ -7576,19 +7595,7 @@ submit_sop:(struct ShardOp*)_sop
 	//
 	// Выполняем сабмит конфигурации в журнал
 	//
-	u64 new_term = 0;
-	u64 ssn = raft_submit_sop (self, _sop, &new_term);
-	//
-	// Если запись засабмитить не удалось, то переходим в режим фолловера
-	// и завершаем работу метода
-	//
-	if (!ssn)
-	{
-		say_warn ("%s: shard:%"PRIu16" can't submit new sop, fallback into "
-				  "follower role", __func__, m_id);
-
-		raft_as_follower (self, MAX (m_term, new_term), RAFT_RESTART_ALL);
-	}
+	u64 ssn = raft_submit_sop (self, _sop);
 
 	[self release];
 	return ssn;
@@ -7600,7 +7607,7 @@ force_follower
 	assert (raft_is_inited (self));
 	assert (m_role == SHARD_ROLE_LEADER);
 
-	raft_as_follower (self, m_term, RAFT_RESTART_ALL);
+	raft_as_follower (self, m_term, 0, RAFT_RESTART_ALL);
 }
 
 -(void)
@@ -7944,7 +7951,7 @@ run:(u8)_peer
 				//
 				// Переходим в режим фолловера без запуска каких-либо нитей
 				//
-				raft_as_follower (self, m_term, RAFT_RESTART_NOTHING);
+				raft_as_follower (self, m_term, 0, RAFT_RESTART_NOTHING);
 
 				//
 				// Проверка и настройка состояния шарда

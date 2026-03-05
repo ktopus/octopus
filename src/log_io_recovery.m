@@ -2267,7 +2267,7 @@ rcvr_leader_check ()
 				if (route->leader_alive < deadline)
 				{
 					say_info ("%s: shard:%"PRIu16" no leader UDP/HB since %f",
-							  __func__, i, deadline);
+							  __func__, i, route->leader_alive);
 					rcvr_leader_close (i);
 				}
 				//

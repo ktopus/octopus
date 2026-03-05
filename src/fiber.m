@@ -1895,7 +1895,7 @@ void
 wunlock (struct rwlock* _lock)
 {
 	assert (_lock);
-	assert (_lock->exclusive);
+	assert (_lock->exclusive == fiber);
 
 	//
 	// Освобождаем исключительную блокировку
