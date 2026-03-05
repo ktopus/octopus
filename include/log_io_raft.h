@@ -36,7 +36,7 @@ typedef TAILQ_HEAD(log_queue, log_entry) log_queue;
 /**
  * @brief Максимальное число воркеров для записи лога шарда в журнал
  */
-#define MAX_LOG_WAL_LIMIT 8
+#define MAX_LOG_WAL_LIMIT 4
 
 /**
  * @brief Класс, реализующий POR/RAFT-алгоритмы репликации данных между
