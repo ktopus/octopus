@@ -7778,7 +7778,7 @@ run
 -(void)
 run:(u8)_peer
 {
-	say_info ("%s: run shard:%"PRIu16" from peer:%s", __func__, m_id,
+	say_info ("%s: shard:%"PRIu16" run from peer:%s", __func__, m_id,
 			  (_peer > 0) ? cfg_peer_name (_peer) : "self");
 
 	//
