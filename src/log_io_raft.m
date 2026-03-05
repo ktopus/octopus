@@ -7889,15 +7889,28 @@ run:(u8)_peer
 				// В случае валидного состояния
 				//
 				case SHARD_STATE_VALID_D:
-					//
-					// Если мы являемся фолловером, то возможно нужно перейти
-					// в режим лидера, так как нас перезапускают при изменении
-					// ситуации. Лидер и кандидат уже запущены и работают,
-					// повторный перезапуск для них не нужен
-					//
-					if (m_role == SHARD_ROLE_FOLLOWER)
-						[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_TYPE_SYS,
-													   0, NULL, fiber->pool) source:nil];
+					switch (m_role)
+					{
+						//
+						// Если мы являемся фолловером, то возможно нужно перейти
+						// в режим лидера, так как нас перезапускают при изменении
+						// ситуации
+						//
+						case SHARD_ROLE_FOLLOWER:
+							[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_TYPE_SYS,
+														   0, NULL, fiber->pool) source:nil];
+							break;
+						//
+						// Для лидера и кандадата требуется обновить установленные
+						// соединения (возможно поменялся iproto_ptype)
+						//
+						case SHARD_ROLE_CANDIDATE:
+							raft_as_candidate (self, self->m_term);
+							break;
+						case SHARD_ROLE_LEADER:
+							raft_as_leader (self);
+							break;
+					}
 					break;
 
 				//
