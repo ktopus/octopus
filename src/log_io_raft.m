@@ -1278,7 +1278,7 @@ raft_getSelf (const struct iproto* _msg)
 //
 static Raft* raft_init_with_sop (Raft* _self, const struct ShardOp* _sop);
 static void raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _data);
-static void raft_as_follower (Raft* _self, u64 _term, u64 _ssn, int _restart);
+static void raft_as_follower (Raft* _self, u64 _term, int _restart);
 static void raft_watch (va_list _ap);
 
 /**
@@ -2655,7 +2655,7 @@ raft_as_candidate (Raft* _self, u64 _term)
  *        логику остановки/запуска служебных нитей.
  */
 static void
-raft_as_follower (Raft* _self, u64 _term, u64 _ssn, int _restart)
+raft_as_follower (Raft* _self, u64 _term, int _restart)
 {
 	assert (_self);
 	assert (_self->m_role_recursion >= 0);
@@ -2695,16 +2695,6 @@ raft_as_follower (Raft* _self, u64 _term, u64 _ssn, int _restart)
 		// уже назначен
 		//
 		_self->m_role = SHARD_ROLE_FOLLOWER;
-
-		//
-		// Если выполняется переход из роли лидера/кандидата, то останавливаем
-		// все нити сохранения данных в лог, так как для ролей лидера/кандидата
-		// и фолловера они выполняют разные функции (добавление данных через
-		// submit в роли лидера/кандидата или добавление данных через recover_row
-		// в роли фолловера)
-		//
-		if (from_role != _self->m_role)
-			raft_waiters_break (_self, _ssn);
 
 		//
 		// Если переходим в новый выборный срок
@@ -3674,7 +3664,7 @@ raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _
 					if (is_a_leader)
 						raft_as_leader (_self);
 					else
-						raft_as_follower (_self, _self->m_term, 0, RAFT_RESTART_ALL);
+						raft_as_follower (_self, _self->m_term, RAFT_RESTART_ALL);
 
 					//
 					// Если инстанс сменил роль, то ещё раз вызываем объект состояния
@@ -4677,18 +4667,35 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data)
 		rcvr_shard_tm (_self->m_id, le->tm);
 	}
 	//
-	// Если запись подтвердить не удалось, то переходим в режим фолловера.
-	// При этом в обратном порядке отменяются только записи, которые следуют
-	// до текущей, потом она сама после возврата из данной процедуры, а
-	// затем уже предшествующие но уже в зависимости от результата их
-	// выполнения (может отменятся а может и подтвердятся)
+	// Если запись подтвердить не удалось, то переходим в режим фолловера
 	//
 	else
 	{
 		say_error ("%s: shard:%"PRIu16" can't submit record, fallback into "
 				  "follower role", __func__, _self->m_id);
 
-		raft_as_follower (_self, MAX (_self->m_term, new_term), ssn, RAFT_RESTART_ALL);
+		//
+		// Если выполняется переход из роли лидера/кандидата, то останавливаем
+		// все нити сохранения данных в лог, так как для ролей лидера/кандидата
+		// и фолловера они выполняют разные функции (добавление данных через
+		// submit в роли лидера/кандидата или добавление данных через recover_row
+		// в роли фолловера)
+		//
+		// При этом в обратном порядке отменяются только записи, которые следуют
+		// до текущей, потом она сама после возврата из данной процедуры, а
+		// затем будут отменяться предшествующие в зависимости от результата их
+		// выполнения. Текущая отменяемая запись на них не влияет.
+		//
+		// При этом поскольку для всех отменённых записей их уже никто не ждёт,
+		// то можно спокойно каждый раз пробегать снова с конца лога до новой
+		// текущей записи. Повторных отмен не будет
+		//
+		raft_waiters_break (_self, ssn);
+
+		//
+		// Переходим в режим фолловера в максимальном выборном сроке
+		//
+		raft_as_follower (_self, MAX (_self->m_term, new_term), RAFT_RESTART_ALL);
 	}
 
 	//
@@ -5335,7 +5342,7 @@ raft_watch (va_list _ap)
 						  ", fallback into follower role in the same term:%"PRIu64, __func__,
 						  self->m_id, votes, quorum, self->m_term);
 
-				raft_as_follower (self, self->m_term, 0, RAFT_RESTART_ALL);
+				raft_as_follower (self, self->m_term, RAFT_RESTART_ALL);
 				raft_deadline_update (self);
 				continue;
 			}
@@ -5423,7 +5430,7 @@ raft_watch (va_list _ap)
 			// как при ошибке
 			//
 			case -1:
-				raft_as_follower (self, self->m_term, 0, RAFT_RESTART_ALL);
+				raft_as_follower (self, self->m_term, RAFT_RESTART_ALL);
 				raft_deadline_update (self);
 				wunlock (rcvr_lock (self->m_id));
 				continue;
@@ -5527,7 +5534,7 @@ raft_watch (va_list _ap)
 						  "into follower role", __func__, self->m_id, votes, quorum,
 						  max_term, self->m_term);
 
-				raft_as_follower (self, MAX (self->m_term, max_term), 0, RAFT_RESTART_ALL);
+				raft_as_follower (self, MAX (self->m_term, max_term), RAFT_RESTART_ALL);
 				raft_deadline_update (self);
 				wunlock (rcvr_lock (self->m_id));
 				continue;
@@ -5624,7 +5631,7 @@ raft_watch (va_list _ap)
 						say_error ("%s: shard:%"PRIu16" can't persist commit record "
 								   "with ssn:%"PRIu64, __func__, self->m_id, self->m_committed->ssn);
 
-					raft_as_follower (self, MAX (self->m_term, new_term), 0, RAFT_RESTART_ALL);
+					raft_as_follower (self, MAX (self->m_term, new_term), RAFT_RESTART_ALL);
 					raft_deadline_update (self);
 					wunlock (rcvr_lock (self->m_id));
 					continue;
@@ -5906,8 +5913,12 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
  *
  * Если большинство проголосует за перевыборы то запросивший начнёт их
  * проводить. Если кворум не набирается по причине того, что для большинства
- * лидер ещё активен или они не доступны, то голосование проводится не будет
- * и кандидат вернётся обратно к роли фолловера не меняя выборного срока.
+ * лидер ещё активен или они не доступны или имеют более длинные логи, то
+ * голосование проводится не будет и кандидат вернётся обратно к роли фолловера
+ * не меняя выборного срока с переходом в конец очереди на голосование.
+ *
+ * Так что если инстанс получил кворум на предварительном этапе голосования,
+ * то у него есть все шансы его выиграть.
  */
 static void
 raft_prevote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _unused_)
@@ -5952,7 +5963,20 @@ raft_prevote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data 
 			// от него специального уведомления)
 			//
 			if (!rcvr_leader_id (self->m_id) || (rcvr_leader_alive (self->m_id) < deadline))
-				state = 1;
+			{
+				//
+				// Последняя запись в нашем логе (не важно, закоммиченная или нет)
+				//
+				struct log_entry* last_le = TAILQ_LAST (&self->m_log, log_queue);
+
+				//
+				// Проверяем, что кандидат, запросивший голосование, является
+				// лучшим лидером чем мы сами. Это нужно, чтобы он не начал
+				// голосование если мы имеем лучший шанс выиграть
+				//
+				if ((last_le->term < msg->last_term) || ((last_le->term == msg->last_term) && (last_le->ssn <= msg->last_ssn)))
+					state = 1;
+			}
 		}
 	}
 
@@ -6049,7 +6073,7 @@ raft_vote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _un
 		// то никакие соединения кроме слежения за лидером здесь не запускаем
 		//
 		if (self->m_term < msg->header.term)
-			raft_as_follower (self, msg->header.term, 0, RAFT_RESTART_NOTHING);
+			raft_as_follower (self, msg->header.term, RAFT_RESTART_NOTHING);
 
 		//
 		// Если мы уже проголосовали то наш голос не меняется
@@ -6193,7 +6217,7 @@ raft_append_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _
 		// приславшего запись
 		//
 		if (self->m_term < msg->header.term)
-			raft_as_follower (self, msg->header.term, 0, RAFT_RESTART_ALL);
+			raft_as_follower (self, msg->header.term, RAFT_RESTART_ALL);
 
 		//
 		// Добавляем запись в журнал, с установкой флага автоматического
@@ -7607,7 +7631,7 @@ force_follower
 	assert (raft_is_inited (self));
 	assert (m_role == SHARD_ROLE_LEADER);
 
-	raft_as_follower (self, m_term, 0, RAFT_RESTART_ALL);
+	raft_as_follower (self, m_term, RAFT_RESTART_ALL);
 }
 
 -(void)
@@ -7951,7 +7975,7 @@ run:(u8)_peer
 				//
 				// Переходим в режим фолловера без запуска каких-либо нитей
 				//
-				raft_as_follower (self, m_term, 0, RAFT_RESTART_NOTHING);
+				raft_as_follower (self, m_term, RAFT_RESTART_NOTHING);
 
 				//
 				// Проверка и настройка состояния шарда
