@@ -504,8 +504,8 @@ rpool_hot_standby (va_list _ap)
 														0, NULL, fiber->pool) source:reader];
 		}
 
-		say_debug ("%s: loading from [%s] done (state:%"PRIu16")", __func__,
-				   peer, [reader state]);
+		say_info ("%s: loading from [%s] done (state:%"PRIu16")", __func__,
+				  peer, [reader state]);
 	}
 
 	assert (r->hot_standby == fiber);
