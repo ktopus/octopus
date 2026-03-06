@@ -306,6 +306,7 @@ Modules enabled........$octopus_modules
 Clients enabled........$octopus_clients
 
 Objective C compiler...$CC
+C++ compiler...........$CXX
 CFLAGS.................$CFLAGS
 CPPFLAGS...............$CPPFLAGS
 LIBS...................$LIBS
