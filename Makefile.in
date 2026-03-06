@@ -112,7 +112,7 @@ $(filter-out $(no-extra-warns),$(obj)): XCFLAGS += $(WCFLAGS)
 %.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(E) "CXX	$@"
-	$(Q)$(CXX) $(XCPPFLAGS) $(XCFLAGS) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+	$(Q)$(CXX) $(XCPPFLAGS) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 ifeq (1,$(HAVE_RAGEL))
 %.m: %.rl
