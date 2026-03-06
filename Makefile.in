@@ -109,6 +109,11 @@ $(filter-out $(no-extra-warns),$(obj)): XCFLAGS += $(WCFLAGS)
 	$(E) "CC	$@"
 	$(Q)$(CC) $(XCPPFLAGS) $(XCFLAGS) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
+%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(E) "CXX	$@"
+	$(Q)$(CXX) $(XCPPFLAGS) $(XCFLAGS) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
 ifeq (1,$(HAVE_RAGEL))
 %.m: %.rl
 	@mkdir -p $(dir $@)
