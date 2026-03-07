@@ -791,13 +791,13 @@ get_sync ()
 static void
 usage (const char* _argv[])
 {
-	std::cerr << "usage: " << _argv[0] << " <addr> <port> <connect num> <request num> <cmd> <args>" << std::endl;
-	std::cerr << "\taddi: <PID> (0 - auto) <RID> (0 - auto) <QID> <MID> (0 - auto) <ATS> (0 - auto) data" << std::endl;
-	std::cerr << "\tgeta: <QID> [count]" << std::endl;
-	std::cerr << "\tgetd: <QID> [count]" << std::endl;
-	std::cerr << "\tdeli: <QID> <MID>[, ...]" << std::endl;
-	std::cerr << "\tgeti: <QID> <MID>[, ...]" << std::endl;
-	std::cerr << "\tstat: <QID>" << std::endl;
+	std::cerr << "usage: " << _argv[0] << " <addr> <port> <connect num> <request num> <cmd>" << std::endl;
+	std::cerr << "\taddi <PID> (0 - auto) <RID> (0 - auto) <QID> <MID> (0 - auto) <ATS> (0 - now) data" << std::endl;
+	std::cerr << "\tgeta <QID> [count]" << std::endl;
+	std::cerr << "\tgetd <QID> [count]" << std::endl;
+	std::cerr << "\tdeli <QID> <MID>[, ...]" << std::endl;
+	std::cerr << "\tgeti <QID> <MID>[, ...]" << std::endl;
+	std::cerr << "\tstat <QID>" << std::endl;
 }
 
 /**
