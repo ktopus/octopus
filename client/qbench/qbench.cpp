@@ -695,6 +695,22 @@ tbuf<_A>::reset (u32 _size)
 }
 
 /**
+ * @brief Проверка что аргумент является целым числом
+ */
+static bool
+checknum (const char* _a)
+{
+	assert (_a);
+
+	for (int a = 0; a < strlen (_a); ++a)
+	{
+		if (!std::isdigit (_a[a], std::locale ()))
+			return false;
+	}
+	return true;
+}
+
+/**
  * @brief Код ошибки в виде описания
  */
 static const char*
@@ -900,6 +916,8 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 			{
 				static std::hash<std::thread::id> hasher;
 
+				if ((g_current_request == 1) && !checknum (_argv[argi]))
+					std::cerr << "PID is not a number: " << _argv[argi] << std::endl;
 				u32 pid = atoi (_argv[argi++]);
 				if (pid == 0)
 					pid = hasher (std::this_thread::get_id ());
@@ -912,6 +930,8 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 			{
 				static std::atomic<u32> next_rid = 0;
 
+				if ((g_current_request == 1) && !checknum (_argv[argi]))
+					std::cerr << "RID is not a number: " << _argv[argi] << std::endl;
 				u32 rid = atoi (_argv[argi++]);
 				if (rid == 0)
 					rid = next_rid++;
@@ -921,16 +941,22 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			// QID
 			//
+			if ((g_current_request == 1) && !checknum (_argv[argi]))
+				std::cerr << "QID is not a number: " << _argv[argi] << std::endl;
 			_b.write<u16> (atoi (_argv[argi++]));
 
 			//
 			// MID
 			//
+			if ((g_current_request == 1) && !checknum (_argv[argi]))
+				std::cerr << "MID is not a number: " << _argv[argi] << std::endl;
 			_b.write<u64> (strtoull (_argv[argi++], NULL, 10));
 
 			//
 			// ATS
 			//
+			if ((g_current_request == 1) && !checknum (_argv[argi]))
+				std::cerr << "ATS is not a number: " << _argv[argi] << std::endl;
 			_b.write<u32> (atoi (_argv[argi++]));
 
 			//
@@ -958,15 +984,23 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			// QID
 			//
+			if ((g_current_request == 1) && !checknum (_argv[argi]))
+				std::cerr << "QID is not a number: " << _argv[argi] << std::endl;
 			_b.write<u16> (atoi (_argv[argi++]));
 
 			//
 			// count
 			//
 			if (argi < _argc)
+			{
+				if ((g_current_request == 1) && !checknum (_argv[argi]))
+					std::cerr << "count is not a number: " << _argv[argi] << std::endl;
 				_b.write<u32> (atoi (_argv[argi++]));
+			}
 			else
+			{
 				_b.write<u32> (0);
+			}
 			break;
 
 		case DELETE_ITEMS:
@@ -974,6 +1008,8 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			// QID
 			//
+			if ((g_current_request == 1) && !checknum (_argv[argi]))
+				std::cerr << "QID is not a number: " << _argv[argi] << std::endl;
 			_b.write<u16> (atoi (_argv[argi++]));
 
 			//
@@ -985,7 +1021,11 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 			// MIDs
 			//
 			while (argi < _argc)
+			{
+				if ((g_current_request == 1) && !checknum (_argv[argi]))
+					std::cerr << "MID is not a number: " << _argv[argi] << std::endl;
 				_b.write<u64> (strtoull (_argv[argi++], NULL, 10));
+			}
 			break;
 
 		case QUEUE_STAT:
@@ -997,11 +1037,14 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			// QID
 			//
+			if ((g_current_request == 1) && !checknum (_argv[argi]))
+				std::cerr << "QID is not a number: " << _argv[argi] << std::endl;
 			_b.write<u16> (atoi (_argv[argi++]));
 			break;
 
 		default:
 			std::cerr << "unknown CMD = " << _cmd << std::endl;
+			break;
 	}
 
 	//
@@ -1419,17 +1462,32 @@ main (int _argc, const char* _argv[])
 		std::cerr << "inet_pton error for " << _argv[1] << std::endl;
 		return -1;
 	}
+	if (!checknum (_argv[2]))
+	{
+		std::cerr << "port is not a number: " << _argv[2] << std::endl;
+		return -1;
+	}
 	saddr.sin_port = htons (atoi (_argv[2]));
 
 	//
 	// Декодируем количество соединений
 	//
+	if (!checknum (_argv[3]))
+	{
+		std::cerr << "connections is not a number: " << _argv[3] << std::endl;
+		return -1;
+	}
 	int cnum = atoi (_argv[3]);
 	std::cout << "connect num = " << cnum << std::endl;
 
 	//
 	// Декодируем количество запросов
 	//
+	if (!checknum (_argv[4]))
+	{
+		std::cerr << "requests is not a number: " << _argv[4] << std::endl;
+		return -1;
+	}
 	int rnum = atoi (_argv[4]);
 	std::cout << "request num = " << rnum << std::endl;
 
