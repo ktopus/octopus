@@ -29,11 +29,26 @@ typedef int16_t  i16;
 typedef int32_t  i32;
 typedef int64_t  i64;
 
+/**
+ * @name Одиночные команды
+ */
+/** @{*/
 const u32 ADD_ITEM     = 20;
 const u32 GET_ACTIVE   = 21;
 const u32 DELETE_ITEMS = 22;
 const u32 GET_ITEMS    = 28;
 const u32 QUEUE_STAT   = 36;
+/** @}*/
+
+/**
+ * @name Сценарии
+ */
+/** @{*/
+/**
+ * @brief Получить заданное число активных сообщений и удалить их
+ */
+const u32 GET_ACTIVE_DELETE = 128;
+/** @}*/
 
 const u8 QUEUED_LOGIC_ERROR           = 1;
 const u8 QUEUED_WRONG_ITEM            = 2;
@@ -760,12 +775,13 @@ get_sync ()
 static void
 usage (const char* _argv[])
 {
-	std::cerr << "usage: " << _argv[0] << " <IPadress> <Port> <Connect num> <Request num> <Cmd>" << std::endl;
-	std::cerr << "\tadd_item (Cmd=20): <PID> (0 - auto) <RID> (0 - auto) <QID> <MID> (0 - auto) <ATS> (0 - auto) data" << std::endl;
-	std::cerr << "\tget_active (Cmd=21): <QID> [count]" << std::endl;
-	std::cerr << "\tdelete_items (Cmd=22): <QID> <MID>[, ...]" << std::endl;
-	std::cerr << "\tget_items (Cmd=28): <QID> <MID>[, ...]" << std::endl;
-	std::cerr << "\tqueue_stats (Cmd=36): <QID>" << std::endl;
+	std::cerr << "usage: " << _argv[0] << " <addr> <port> <connect num> <request num> <cmd> <args>" << std::endl;
+	std::cerr << "\taddi: <PID> (0 - auto) <RID> (0 - auto) <QID> <MID> (0 - auto) <ATS> (0 - auto) data" << std::endl;
+	std::cerr << "\tgeta: <QID> [count]" << std::endl;
+	std::cerr << "\tgetd: <QID> [count]" << std::endl;
+	std::cerr << "\tdeli: <QID> <MID>[, ...]" << std::endl;
+	std::cerr << "\tgeti: <QID> <MID>[, ...]" << std::endl;
+	std::cerr << "\tstat: <QID>" << std::endl;
 }
 
 /**
@@ -788,29 +804,43 @@ check_args (int _argc, const char* _argv[])
 	if (_argc < 6)
 		return -1;
 
-	int cmd = atoi (_argv[5]);
-	switch (cmd)
+	int cmd = -1;
+	if (strcasecmp (_argv[5], "addi") == 0)
 	{
-		case ADD_ITEM:
-			if ((_argc != 11) && (_argc != 12))
-				return -1;
-			break;
+		cmd = ADD_ITEM;
+		if ((_argc != 11) && (_argc != 12))
+			return -1;
+	}
+	else if (strcasecmp (_argv[5], "geta") == 0)
+	{
+		cmd = GET_ACTIVE;
+		if ((_argc != 7) && (_argc != 8))
+			return -1;
 
-		case GET_ACTIVE:
-			if ((_argc != 7) && (_argc != 8))
-				return -1;
-			break;
+	}
+	else if (strcasecmp (_argv[5], "getd") == 0)
+	{
+		cmd = GET_ACTIVE_DELETE;
+		if ((_argc != 7) && (_argc != 8))
+			return -1;
 
-		case DELETE_ITEMS:
-		case GET_ITEMS:
-			if (_argc < 8)
-				return -1;
-			break;
-
-		case QUEUE_STAT:
-			if (_argc != 7)
-				return -1;
-			break;
+	}
+	else if (strcasecmp (_argv[5], "deli") == 0)
+	{
+		cmd = DELETE_ITEMS;
+		if (_argc < 8)
+			return -1;
+	}
+	else if (strcasecmp (_argv[5], "geti") == 0)
+	{
+		cmd = GET_ITEMS;
+		if (_argc < 8)
+			return -1;
+	}
+	else if (strcasecmp (_argv[5], "stat") == 0)
+	{
+		if (_argc != 7)
+			return -1;
 	}
 
 	return cmd;
@@ -830,7 +860,20 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 	//
 	// msg_code+shard_id_full (u32)
 	//
-	_b.write<u32> (_cmd);
+	switch (_cmd)
+	{
+		case ADD_ITEM:
+		case GET_ACTIVE:
+		case DELETE_ITEMS:
+		case GET_ITEMS:
+		case QUEUE_STAT:
+			_b.write<u32> (_cmd);
+			break;
+
+		case GET_ACTIVE_DELETE:
+			_b.write<u32> (GET_ACTIVE);
+			break;
+	}
 
 	//
 	// data_len (u32). Здесь только резервируем место. Запоминаем
@@ -911,6 +954,7 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 			break;
 
 		case GET_ACTIVE:
+		case GET_ACTIVE_DELETE:
 			//
 			// QID
 			//
@@ -978,14 +1022,43 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
  * и обработан ответ с использованием того же буфера.
  */
 static bool
-decode_reply (int _fd, int _argc, const char* _argv[], tbuf<>& _b, std::ostream* _os)
+decode_reply (int _fd, int _argc, const char* _argv[], u32 _cmd, tbuf<>& _b, std::ostream* _os)
 {
 	try
 	{
 		//
 		// msg_code+shard_id_full (u32)
 		//
-		auto cmd = _b.read<u32> ();
+		auto msg = _b.read<u32> ();
+		switch (_cmd)
+		{
+			case ADD_ITEM:
+			case GET_ACTIVE:
+			case DELETE_ITEMS:
+			case GET_ITEMS:
+			case QUEUE_STAT:
+				if (msg != _cmd)
+				{
+					if (_os)
+						*_os << "mismatch reply: " << msg << " with CMD:" << _cmd << std::endl;
+					return false;
+				}
+				break;
+
+			case GET_ACTIVE_DELETE:
+				switch (msg)
+				{
+					case GET_ACTIVE:
+					case DELETE_ITEMS:
+						break;
+
+					default:
+						if (_os)
+							*_os << "mismatch reply: " << msg << " with CMD:" << _cmd << std::endl;
+						return false;
+				}
+				break;
+		}
 
 		//
 		// data_len (u32)
@@ -1040,7 +1113,7 @@ decode_reply (int _fd, int _argc, const char* _argv[], tbuf<>& _b, std::ostream*
 		//
 		// Декодируем данные ответа в зависимости от команды
 		//
-		switch (cmd)
+		switch (_cmd)
 		{
 			case ADD_ITEM:
 			{
@@ -1050,7 +1123,7 @@ decode_reply (int _fd, int _argc, const char* _argv[], tbuf<>& _b, std::ostream*
 				break;
 			}
 
-			case GET_ACTIVE:
+			case GET_ACTIVE_DELETE:
 				if (_b.len () >= sizeof (u32))
 				{
 					auto count = _b.read<u32> ();
@@ -1131,7 +1204,7 @@ decode_reply (int _fd, int _argc, const char* _argv[], tbuf<>& _b, std::ostream*
 					//
 					if (_os)
 						*_os << "recv: ";
-					if (!decode_reply (_fd, _argc, _argv, b, _os))
+					if (!decode_reply (_fd, _argc, _argv, _cmd, b, _os))
 						return false;
 				}
 				break;
@@ -1139,6 +1212,7 @@ decode_reply (int _fd, int _argc, const char* _argv[], tbuf<>& _b, std::ostream*
 			case DELETE_ITEMS:
 				break;
 
+			case GET_ACTIVE:
 			case GET_ITEMS:
 				if (_b.len () >= sizeof (u32))
 				{
@@ -1173,7 +1247,7 @@ decode_reply (int _fd, int _argc, const char* _argv[], tbuf<>& _b, std::ostream*
 
 			default:
 				if (_os)
-					*_os << "unknown CMD = " << cmd << std::endl;
+					*_os << "unknown CMD = " << _cmd << std::endl;
 		}
 
 		//
@@ -1296,7 +1370,7 @@ do_requests (const struct sockaddr_in& _saddr, int _cnum, int _rnum, u32 _cmd,
 		//
 		if (os)
 			*os << "recv: ";
-		if (!decode_reply (sockfd, _argc, _argv, b, os))
+		if (!decode_reply (sockfd, _argc, _argv, _cmd, b, os))
 			break;
 
 		//
