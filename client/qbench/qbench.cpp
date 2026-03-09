@@ -36,7 +36,10 @@ typedef int64_t  i64;
 const u32 ADD_ITEM     = 20;
 const u32 GET_ACTIVE   = 21;
 const u32 DELETE_ITEMS = 22;
+const u32 UPDATE_ITEMS = 24;
 const u32 GET_ITEMS    = 28;
+const u32 FULL_UPDATE  = 30;
+const u32 ADD_DATA     = 34;
 const u32 QUEUE_STAT   = 36;
 /** @}*/
 
@@ -48,8 +51,21 @@ const u32 QUEUE_STAT   = 36;
  * @brief Получить заданное число активных сообщений и удалить их
  */
 const u32 GET_ACTIVE_DELETE = 128;
+/**
+ * @brief Получить заданное число активных сообщений и обовить их время
+ */
+const u32 GET_ACTIVE_UPDATE = 129;
+/**
+ * @brief Получить заданное число активных сообщений и обовить их время
+ *        и данные
+ */
+const u32 GET_ACTIVE_FULL_UPDATE = 130;
 /** @}*/
 
+/**
+ * @name Коды ошибок
+ */
+/** @{*/
 const u8 QUEUED_LOGIC_ERROR           = 1;
 const u8 QUEUED_WRONG_ITEM            = 2;
 const u8 QUEUED_MEM_ALLOCATION_FAILED = 3;
@@ -62,6 +78,7 @@ const u8 QUEUED_BAD_REQUEST_LENGTH    = 11;
 const u8 QUEUED_NO_ACTIVE_ITEMS           = 5;
 const u8 QUEUED_INSUFFICIENT_ACTIVE_COUNT = 6;
 const u8 QUEUED_WRONG_ID                  = 7;
+/** @}*/
 
 /**
  * @brief Глобальный счётчик общего числа выполненных запросов
@@ -792,12 +809,19 @@ static void
 usage (const char* _argv[])
 {
 	std::cerr << "usage: " << _argv[0] << " <addr> <port> <connect num> <request num> <cmd>" << std::endl;
-	std::cerr << "\taddi <PID> (0 - auto) <RID> (0 - auto) <QID> <MID> (0 - auto) <ATS> (0 - now) data" << std::endl;
-	std::cerr << "\tgeta <QID> [count]" << std::endl;
-	std::cerr << "\tgetd <QID> [count]" << std::endl;
-	std::cerr << "\tdeli <QID> <MID>[, ...]" << std::endl;
-	std::cerr << "\tgeti <QID> <MID>[, ...]" << std::endl;
-	std::cerr << "\tstat <QID>" << std::endl;
+	std::cerr << "\tsingle:" << std::endl;
+	std::cerr << "\t\taddi <PID> (0 - auto) <RID> (0 - auto) <QID> <MID> (0 - auto) <ATS> (0 - now) [<data>]" << std::endl;
+	std::cerr << "\t\tgeta <QID> [count]" << std::endl;
+	std::cerr << "\t\tdeli <QID> <MID>[ ...]" << std::endl;
+	std::cerr << "\t\tupdi <QID> <ATS> (0 - now) <MID>[ ...]" << std::endl;
+	std::cerr << "\t\tgeti <QID> <MID>[ ...]" << std::endl;
+	std::cerr << "\t\tfupd <QID> <ATS> (0 - now) <<MID> [<data>]>[ ...]" << std::endl;
+	std::cerr << "\t\taddd <QID> <MID> <data>" << std::endl;
+	std::cerr << "\t\tstat <QID>" << std::endl;
+	std::cerr << "\tsequences:" << std::endl;
+	std::cerr << "\t\tgeta+deli <QID> [count]" << std::endl;
+	std::cerr << "\t\tgeta+updi <QID> [count [<ATS> (0 - now)]]" << std::endl;
+	std::cerr << "\t\tgeta+fupd <QID> [count [<ATS> (0 - now) [<data>]]]" << std::endl;
 }
 
 /**
@@ -812,7 +836,10 @@ tbuf_iproto_full (const tbuf<>& _b)
 }
 
 /**
- * @brief Проверить параметры командной строки
+ * @brief Проверить параметры командной строки и преобразовать текстовое
+ *        представление команды в код
+ *
+ * FIXME: откорректировать проверку числа аргументов для новых команд
  */
 static int
 check_args (int _argc, const char* _argv[])
@@ -834,17 +861,16 @@ check_args (int _argc, const char* _argv[])
 			return -1;
 
 	}
-	else if (strcasecmp (_argv[5], "getd") == 0)
-	{
-		cmd = GET_ACTIVE_DELETE;
-		if ((_argc != 7) && (_argc != 8))
-			return -1;
-
-	}
 	else if (strcasecmp (_argv[5], "deli") == 0)
 	{
 		cmd = DELETE_ITEMS;
 		if (_argc < 8)
+			return -1;
+	}
+	else if (strcasecmp (_argv[5], "updi") == 0)
+	{
+		cmd = UPDATE_ITEMS;
+		if (_argc < 9)
 			return -1;
 	}
 	else if (strcasecmp (_argv[5], "geti") == 0)
@@ -853,10 +879,43 @@ check_args (int _argc, const char* _argv[])
 		if (_argc < 8)
 			return -1;
 	}
+	else if (strcasecmp (_argv[5], "fupd") == 0)
+	{
+		cmd = FULL_UPDATE;
+		if (_argc < 9)
+			return -1;
+	}
+	else if (strcasecmp (_argv[5], "addd") == 0)
+	{
+		cmd = ADD_DATA;
+		if (_argc < 0)
+			return -1;
+	}
 	else if (strcasecmp (_argv[5], "stat") == 0)
 	{
 		if (_argc != 7)
 			return -1;
+	}
+	else if (strcasecmp (_argv[5], "geta+deli") == 0)
+	{
+		cmd = GET_ACTIVE_DELETE;
+		if ((_argc != 7) && (_argc != 8))
+			return -1;
+
+	}
+	else if (strcasecmp (_argv[5], "geta+updi") == 0)
+	{
+		cmd = GET_ACTIVE_UPDATE;
+		if ((_argc != 7) && (_argc != 8) && (_argc != 9))
+			return -1;
+
+	}
+	else if (strcasecmp (_argv[5], "geta+fupd") == 0)
+	{
+		cmd = GET_ACTIVE_FULL_UPDATE;
+		if ((_argc != 7) && (_argc != 8) && (_argc != 9) && (_argc != 10))
+			return -1;
+
 	}
 
 	return cmd;
@@ -866,29 +925,32 @@ check_args (int _argc, const char* _argv[])
  * @brief Кодирование запроса из параметров командной строки
  */
 static ssize_t
-write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
+write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 {
-	//
-	// Индекс первого ранее неразобранного аргумента
-	//
-	int argi = 0;
-
 	//
 	// msg_code+shard_id_full (u32)
 	//
-	switch (_cmd)
+	if (_b)
 	{
-		case ADD_ITEM:
-		case GET_ACTIVE:
-		case DELETE_ITEMS:
-		case GET_ITEMS:
-		case QUEUE_STAT:
-			_b.write<u32> (_cmd);
-			break;
+		switch (_cmd)
+		{
+			case ADD_ITEM:
+			case GET_ACTIVE:
+			case DELETE_ITEMS:
+			case UPDATE_ITEMS:
+			case GET_ITEMS:
+			case FULL_UPDATE:
+			case ADD_DATA:
+			case QUEUE_STAT:
+				_b->write<u32> (_cmd);
+				break;
 
-		case GET_ACTIVE_DELETE:
-			_b.write<u32> (GET_ACTIVE);
-			break;
+			case GET_ACTIVE_DELETE:
+			case GET_ACTIVE_UPDATE:
+			case GET_ACTIVE_FULL_UPDATE:
+				_b->write<u32> (GET_ACTIVE);
+				break;
+		}
 	}
 
 	//
@@ -897,12 +959,15 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 	// данных, так как память в буфере может перераспределяться и
 	// смещаться в процессе последующих операций записи
 	//
-	auto plen = _b.at (_b.write_bytes (sizeof (u32)));
+	u32 plen = 0;
+	if (_b)
+		plen = _b->at (_b->write_bytes (sizeof (u32)));
 
 	//
 	// sync (u32)
 	//
-	_b.write<u32> (get_sync ());
+	if (_b)
+		_b->write<u32> (get_sync ());
 
 	//
 	// Пишем данные запроса
@@ -914,92 +979,76 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 			// PID
 			//
 			{
-				static std::hash<std::thread::id> hasher;
-
-				if ((g_current_request == 1) && !checknum (_argv[argi]))
-					std::cerr << "PID is not a number: " << _argv[argi] << std::endl;
-				u32 pid = atoi (_argv[argi++]);
-				if (pid == 0)
-					pid = hasher (std::this_thread::get_id ());
-				_b.write<u32> (pid);
+				if (!_b && !checknum (_argv[0]))
+					throw std::runtime_error (std::string ("PID is not a number: ") + _argv[0]);
+				if (_b)
+				{
+					static std::hash<std::thread::id> hasher;
+					u32 pid = atoi (_argv[0]);
+					if (pid == 0)
+						pid = hasher (std::this_thread::get_id ());
+					_b->write<u32> (pid);
+				}
 			}
 
 			//
 			// RID
 			//
 			{
-				static std::atomic<u32> next_rid = 0;
-
-				if ((g_current_request == 1) && !checknum (_argv[argi]))
-					std::cerr << "RID is not a number: " << _argv[argi] << std::endl;
-				u32 rid = atoi (_argv[argi++]);
-				if (rid == 0)
-					rid = next_rid++;
-				_b.write<u32> (rid);
+				if (!_b && !checknum (_argv[1]))
+					throw std::runtime_error (std::string ("RID is not a number: ") + _argv[1]);
+				if (_b)
+				{
+					static std::atomic<u32> next_rid = 0;
+					u32 rid = atoi (_argv[1]);
+					if (rid == 0)
+						rid = next_rid++;
+					_b->write<u32> (rid);
+				}
 			}
 
 			//
 			// QID
 			//
-			if ((g_current_request == 1) && !checknum (_argv[argi]))
-				std::cerr << "QID is not a number: " << _argv[argi] << std::endl;
-			_b.write<u16> (atoi (_argv[argi++]));
+			if (!_b && !checknum (_argv[2]))
+				throw std::runtime_error (std::string ("QID is not a number: ") + _argv[2]);
+			if (_b)
+				_b->write<u16> (atoi (_argv[2]));
 
 			//
 			// MID
 			//
-			if ((g_current_request == 1) && !checknum (_argv[argi]))
-				std::cerr << "MID is not a number: " << _argv[argi] << std::endl;
-			_b.write<u64> (strtoull (_argv[argi++], NULL, 10));
+			if (!_b && !checknum (_argv[3]))
+				throw std::runtime_error (std::string ("MID is not a number: ") + _argv[3]);
+			if (_b)
+				_b->write<u64> (strtoull (_argv[3], NULL, 10));
 
 			//
 			// ATS
 			//
-			if ((g_current_request == 1) && !checknum (_argv[argi]))
-				std::cerr << "ATS is not a number: " << _argv[argi] << std::endl;
-			_b.write<u32> (atoi (_argv[argi++]));
+			if (!_b && !checknum (_argv[4]))
+				throw std::runtime_error (std::string ("ATS is not a number: ") + _argv[4]);
+			if (_b)
+				_b->write<u32> (atoi (_argv[4]));
 
 			//
 			// Запись дополнительных данных сообщения
 			//
+			if (_b)
 			{
 				//
 				// Длина пишется всегда
 				//
 				u16 len = 0;
-				if (argi < _argc)
-					len = strlen (_argv[argi]);
-				_b.write<u16> (len);
+				if (_argc == 6)
+					len = strlen (_argv[5]);
+				_b->write<u16> (len);
 
 				//
 				// Данные
 				//
 				if (len > 0)
-					_b.write_bytes (len, _argv[argi]);
-			}
-			break;
-
-		case GET_ACTIVE:
-		case GET_ACTIVE_DELETE:
-			//
-			// QID
-			//
-			if ((g_current_request == 1) && !checknum (_argv[argi]))
-				std::cerr << "QID is not a number: " << _argv[argi] << std::endl;
-			_b.write<u16> (atoi (_argv[argi++]));
-
-			//
-			// count
-			//
-			if (argi < _argc)
-			{
-				if ((g_current_request == 1) && !checknum (_argv[argi]))
-					std::cerr << "count is not a number: " << _argv[argi] << std::endl;
-				_b.write<u32> (atoi (_argv[argi++]));
-			}
-			else
-			{
-				_b.write<u32> (0);
+					_b->write_bytes (len, _argv[5]);
 			}
 			break;
 
@@ -1008,23 +1057,26 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			// QID
 			//
-			if ((g_current_request == 1) && !checknum (_argv[argi]))
-				std::cerr << "QID is not a number: " << _argv[argi] << std::endl;
-			_b.write<u16> (atoi (_argv[argi++]));
+			if (!_b && !checknum (_argv[0]))
+				throw std::runtime_error (std::string ("QID is not a number: ") + _argv[0]);
+			if (_b)
+				_b->write<u16> (atoi (_argv[0]));
 
 			//
 			// count
 			//
-			_b.write<u32> (_argc - argi);
+			if (_b)
+				_b->write<u32> (_argc - 1);
 
 			//
 			// MIDs
 			//
-			while (argi < _argc)
+			for (int a = 1; a < _argc; ++a)
 			{
-				if ((g_current_request == 1) && !checknum (_argv[argi]))
-					std::cerr << "MID is not a number: " << _argv[argi] << std::endl;
-				_b.write<u64> (strtoull (_argv[argi++], NULL, 10));
+				if (!_b && !checknum (_argv[a]))
+					throw std::runtime_error (std::string ("MID is not a number: ") + _argv[a]);
+				if (_b)
+					_b->write<u64> (strtoull (_argv[a], NULL, 10));
 			}
 			break;
 
@@ -1032,30 +1084,60 @@ write_req (tbuf<>& _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			// version
 			//
-			_b.write<u8> (1);
+			if (_b)
+				_b->write<u8> (1);
 
 			//
 			// QID
 			//
-			if ((g_current_request == 1) && !checknum (_argv[argi]))
-				std::cerr << "QID is not a number: " << _argv[argi] << std::endl;
-			_b.write<u16> (atoi (_argv[argi++]));
+			if (!_b && !checknum (_argv[0]))
+				throw std::runtime_error (std::string ("QID is not a number: ") + _argv[0]);
+			if (_b)
+				_b->write<u16> (atoi (_argv[0]));
+			break;
+
+		case GET_ACTIVE:
+		case GET_ACTIVE_DELETE:
+			//
+			// QID
+			//
+			if (!_b && !checknum (_argv[0]))
+				throw std::runtime_error (std::string ("QID is not a number: ") + _argv[0]);
+			if (_b)
+				_b->write<u16> (atoi (_argv[0]));
+
+			//
+			// count
+			//
+			if (_argc > 1)
+			{
+				if (!_b && !checknum (_argv[1]))
+					throw std::runtime_error (std::string ("count is not a number: ") + _argv[1]);
+				if (_b)
+					_b->write<u32> (atoi (_argv[1]));
+			}
+			else
+			{
+				if (_b)
+					_b->write<u32> (0);
+			}
 			break;
 
 		default:
-			std::cerr << "unknown CMD = " << _cmd << std::endl;
+			throw std::runtime_error (std::string ("Unimplemented command: ") + std::to_string (_cmd));
 			break;
 	}
 
 	//
 	// Итоговый размер данных запроса
 	//
-	*_b.at<u32> (plen) = _b.len () - (3*sizeof (u32));
+	if (_b)
+		*(_b->at<u32> (plen)) = _b->len () - (3*sizeof (u32));
 
 	//
 	// Полный размер запроса
 	//
-	return _b.len ();
+	return _b ? _b->len () : -1;
 }
 
 /**
@@ -1360,7 +1442,7 @@ do_requests (const struct sockaddr_in& _saddr, int _cnum, int _rnum, u32 _cmd,
 		//
 		// Кодируем запрос
 		//
-		ssize_t n = write_req (b, _cmd, _argc, _argv);
+		ssize_t n = write_req (&b, _cmd, _argc, _argv);
 		if (n <= 0)
 			break;
 		if (os)
@@ -1441,103 +1523,116 @@ do_requests (const struct sockaddr_in& _saddr, int _cnum, int _rnum, u32 _cmd,
 int
 main (int _argc, const char* _argv[])
 {
-	//
-	// Проверяем аргументы и декодируем команду
-	//
-	int cmd = check_args (_argc, _argv);
-	if (cmd < 0)
+	try
 	{
-		usage (_argv);
-		return -1;
+		//
+		// Проверяем аргументы и декодируем команду
+		//
+		int cmd = check_args (_argc, _argv);
+		if (cmd < 0)
+		{
+			usage (_argv);
+			return -1;
+		}
+
+		//
+		// Проверяем и преобразуем адрес сервера
+		//
+		struct sockaddr_in saddr;
+		memset (&saddr, 0, sizeof (saddr));
+		saddr.sin_family = AF_INET;
+		if (inet_pton (AF_INET, _argv[1], &saddr.sin_addr) <= 0 )
+		{
+			std::cerr << "inet_pton error for " << _argv[1] << std::endl;
+			return -1;
+		}
+		if (!checknum (_argv[2]))
+		{
+			std::cerr << "port is not a number: " << _argv[2] << std::endl;
+			return -1;
+		}
+		saddr.sin_port = htons (atoi (_argv[2]));
+
+		//
+		// Декодируем количество соединений
+		//
+		if (!checknum (_argv[3]))
+		{
+			std::cerr << "connections is not a number: " << _argv[3] << std::endl;
+			return -1;
+		}
+		int cnum = atoi (_argv[3]);
+		std::cout << "connect num = " << cnum << std::endl;
+
+		//
+		// Декодируем количество запросов
+		//
+		if (!checknum (_argv[4]))
+		{
+			std::cerr << "requests is not a number: " << _argv[4] << std::endl;
+			return -1;
+		}
+		int rnum = atoi (_argv[4]);
+		std::cout << "request num = " << rnum << std::endl;
+
+		//
+		// Проверяем агрументы команды
+		//
+		write_req (NULL, cmd, _argc - 6, _argv + 6);
+
+		//
+		// Засекаем время начала выполнения задач
+		//
+		auto beg = std::chrono::high_resolution_clock::now ();
+
+		//
+		// Запускаем задачи выполнения запросов
+		//
+		std::vector<std::future<StatValue<>>> rs;
+		for (int c = 0; c < cnum; ++c)
+			rs.push_back (std::async (do_requests, saddr, cnum, rnum,
+										cmd, _argc - 6, _argv + 6));
+
+		//
+		// Ожидаем завершения задач и считаем общую статистику
+		//
+		StatValue stat;
+		for (auto r = rs.begin (); r != rs.end (); ++r)
+			stat += r->get ();
+
+		//
+		// Засекаем время завершения выполнения задач
+		//
+		auto end = std::chrono::high_resolution_clock::now ();
+
+		//
+		// Статистика по времени выполнения запросов
+		//
+		std::cout << "reqs: " << stat.count () << " ("
+						"avg: " << stat.avg ()    << "ms "
+						"dev: " << stat.stddev () << "ms "
+						"min: " << stat.min ()    << "ms "
+						"max: " << stat.max ()    << "ms)" << std::endl;
+
+		//
+		// Общее время выполнения
+		//
+		std::chrono::duration<double> d = end - beg;
+		auto hour = std::chrono::duration_cast<std::chrono::hours> (d);
+		auto mins = std::chrono::duration_cast<std::chrono::minutes> (d - hour);
+		auto secs = std::chrono::duration_cast<std::chrono::seconds> (d - hour - mins);
+		auto mscs = std::chrono::duration_cast<std::chrono::milliseconds> (d - hour - mins - secs);
+
+		std::cout << "time: "
+			<< std::setfill ('0') << std::setw (2) << hour.count () << ':'
+			<< std::setfill ('0') << std::setw (2) << mins.count () << ':'
+			<< std::setfill ('0') << std::setw (2) << secs.count () << '.'
+			<< std::setfill ('0') << std::setw (2) << mscs.count () << std::endl;
+	}
+	catch (const std::exception& ex)
+	{
+		std::cerr << "Error: " << ex.what () << std::endl;
 	}
 
-	//
-	// Проверяем и преобразуем адрес сервера
-	//
-	struct sockaddr_in saddr;
-	memset (&saddr, 0, sizeof (saddr));
-	saddr.sin_family = AF_INET;
-	if (inet_pton (AF_INET, _argv[1], &saddr.sin_addr) <= 0 )
-	{
-		std::cerr << "inet_pton error for " << _argv[1] << std::endl;
-		return -1;
-	}
-	if (!checknum (_argv[2]))
-	{
-		std::cerr << "port is not a number: " << _argv[2] << std::endl;
-		return -1;
-	}
-	saddr.sin_port = htons (atoi (_argv[2]));
-
-	//
-	// Декодируем количество соединений
-	//
-	if (!checknum (_argv[3]))
-	{
-		std::cerr << "connections is not a number: " << _argv[3] << std::endl;
-		return -1;
-	}
-	int cnum = atoi (_argv[3]);
-	std::cout << "connect num = " << cnum << std::endl;
-
-	//
-	// Декодируем количество запросов
-	//
-	if (!checknum (_argv[4]))
-	{
-		std::cerr << "requests is not a number: " << _argv[4] << std::endl;
-		return -1;
-	}
-	int rnum = atoi (_argv[4]);
-	std::cout << "request num = " << rnum << std::endl;
-
-	//
-	// Засекаем время начала выполнения задач
-	//
-	auto beg = std::chrono::high_resolution_clock::now ();
-
-	//
-	// Запускаем задачи выполнения запросов
-	//
-	std::vector<std::future<StatValue<>>> rs;
-	for (int c = 0; c < cnum; ++c)
-		rs.push_back (std::async (do_requests, saddr, cnum, rnum,
-									cmd, _argc - 6, _argv + 6));
-
-	//
-	// Ожидаем завершения задач и считаем общую статистику
-	//
-	StatValue stat;
-	for (auto r = rs.begin (); r != rs.end (); ++r)
-		stat += r->get ();
-
-	//
-	// Засекаем время завершения выполнения задач
-	//
-	auto end = std::chrono::high_resolution_clock::now ();
-
-	//
-	// Статистика по времени выполнения запросов
-	//
-	std::cout << "reqs: " << stat.count () << " ("
-					"avg: " << stat.avg ()    << "ms "
-					"dev: " << stat.stddev () << "ms "
-					"min: " << stat.min ()    << "ms "
-					"max: " << stat.max ()    << "ms)" << std::endl;
-
-	//
-	// Общее время выполнения
-	//
-	std::chrono::duration<double> d = end - beg;
-	auto hour = std::chrono::duration_cast<std::chrono::hours> (d);
-	auto mins = std::chrono::duration_cast<std::chrono::minutes> (d - hour);
-	auto secs = std::chrono::duration_cast<std::chrono::seconds> (d - hour - mins);
-	auto mscs = std::chrono::duration_cast<std::chrono::milliseconds> (d - hour - mins - secs);
-
-	std::cout << "time: "
-		<< std::setfill ('0') << std::setw (2) << hour.count () << ':'
-		<< std::setfill ('0') << std::setw (2) << mins.count () << ':'
-		<< std::setfill ('0') << std::setw (2) << secs.count () << '.'
-		<< std::setfill ('0') << std::setw (2) << mscs.count () << std::endl;
 	return 0;
 }
