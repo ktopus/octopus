@@ -1183,6 +1183,34 @@ decode_reply (int _fd, int _argc, const char* _argv[], u32 _cmd, tbuf<>& _b, std
 						return false;
 				}
 				break;
+
+			case GET_ACTIVE_UPDATE:
+				switch (msg)
+				{
+					case GET_ACTIVE:
+					case UPDATE_ITEMS:
+						break;
+
+					default:
+						if (_os)
+							*_os << "mismatch reply: " << msg << " with CMD:" << _cmd << std::endl;
+						return false;
+				}
+				break;
+
+			case GET_ACTIVE_FULL_UPDATE:
+				switch (msg)
+				{
+					case GET_ACTIVE:
+					case FULL_UPDATE:
+						break;
+
+					default:
+						if (_os)
+							*_os << "mismatch reply: " << msg << " with CMD:" << _cmd << std::endl;
+						return false;
+				}
+				break;
 		}
 
 		//
@@ -1245,6 +1273,45 @@ decode_reply (int _fd, int _argc, const char* _argv[], u32 _cmd, tbuf<>& _b, std
 				auto mid = _b.read<u64> ();
 				if (_os)
 					*_os << mid << std::endl;
+				break;
+			}
+
+			case DELETE_ITEMS:
+			case UPDATE_ITEMS:
+			case FULL_UPDATE:
+			case ADD_DATA:
+				break;
+
+			case GET_ACTIVE:
+			case GET_ITEMS:
+				if (_b.len () >= sizeof (u32))
+				{
+					auto count = _b.read<u32> ();
+
+					if (_os)
+						*_os << "count = " << count << std::endl;
+					for (u32 i = 0; i < count; ++i)
+					{
+						auto mid = _b.read<u64> ();
+						auto len = _b.read<u16> ();
+						auto buf = _b.read_bytes (len);
+
+						if (_os)
+							*_os << mid << ' ' << std::string_view ((char*)buf, len) << std::endl;
+					}
+				}
+				break;
+
+			case QUEUE_STAT:
+			{
+				auto mcount = _b.read<u32> ();
+				auto active = _b.read<u32> ();
+				auto locked = _b.read<u32> ();
+
+				if (_os)
+					*_os << "mcount = " << mcount << "; "
+							"active = " << active << "; "
+							"locked = " << locked << std::endl;
 				break;
 			}
 
@@ -1334,45 +1401,10 @@ decode_reply (int _fd, int _argc, const char* _argv[], u32 _cmd, tbuf<>& _b, std
 				}
 				break;
 
-			case DELETE_ITEMS:
-				break;
-
-			case GET_ACTIVE:
-			case GET_ITEMS:
-				if (_b.len () >= sizeof (u32))
-				{
-					auto count = _b.read<u32> ();
-
-					if (_os)
-						*_os << "count = " << count << std::endl;
-					for (u32 i = 0; i < count; ++i)
-					{
-						auto mid = _b.read<u64> ();
-						auto len = _b.read<u16> ();
-						auto buf = _b.read_bytes (len);
-
-						if (_os)
-							*_os << mid << ' ' << std::string_view ((char*)buf, len) << std::endl;
-					}
-				}
-				break;
-
-			case QUEUE_STAT:
-			{
-				auto mcount = _b.read<u32> ();
-				auto active = _b.read<u32> ();
-				auto locked = _b.read<u32> ();
-
-				if (_os)
-					*_os << "mcount = " << mcount << "; "
-							"active = " << active << "; "
-							"locked = " << locked << std::endl;
-				break;
-			}
-
 			default:
 				if (_os)
 					*_os << "unknown CMD = " << _cmd << std::endl;
+				break;
 		}
 
 		//
