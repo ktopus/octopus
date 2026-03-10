@@ -715,12 +715,30 @@ tbuf<_A>::reset (u32 _size)
  * @brief Проверка что аргумент является целым числом
  */
 static bool
-checknum (const char* _a)
+checknum (const char* _a, bool _noneg = true)
 {
 	assert (_a);
 
 	for (int a = 0; a < strlen (_a); ++a)
 	{
+		if (a == 0)
+		{
+			if (_a[a] == '+')
+			{
+				if (strlen (_a) < 2)
+					return false;
+				continue;
+			}
+			if (_a[a] == '-')
+			{
+				if (_noneg)
+					return false;
+				if (strlen (_a) < 2)
+					return false;
+				continue;
+			}
+		}
+
 		if (!std::isdigit (_a[a], std::locale ()))
 			return false;
 	}
@@ -813,9 +831,9 @@ usage (const char* _argv[])
 	std::cerr << "\t\taddi <PID> (0 - auto) <RID> (0 - auto) <QID> <MID> (0 - auto) <ATS> (0 - now) [<data>]" << std::endl;
 	std::cerr << "\t\tgeta <QID> [count]" << std::endl;
 	std::cerr << "\t\tdeli <QID> <MID>[ ...]" << std::endl;
-	std::cerr << "\t\tupdi <QID> <ATS> (0 - now) <MID>[ ...]" << std::endl;
+	std::cerr << "\t\tupdi <QID> <ATS> <ATS type> (0 - ATS (0 - now), 1 - now+ATS, 2 - now-ATS) <MID>[ ...]" << std::endl;
 	std::cerr << "\t\tgeti <QID> <MID>[ ...]" << std::endl;
-	std::cerr << "\t\tfupd <QID> <ATS> (0 - now) <<MID> [<data>]>[ ...]" << std::endl;
+	std::cerr << "\t\tfupd <QID> <ATS> (0 - now, -1 - don't update TS) <<MID> [<data>]>[ ...]" << std::endl;
 	std::cerr << "\t\taddd <QID> <MID> <data>" << std::endl;
 	std::cerr << "\t\tstat <QID>" << std::endl;
 	std::cerr << "\tsequences:" << std::endl;
@@ -868,7 +886,7 @@ check_args (int _argc, const char* _argv[])
 	else if (strcasecmp (_argv[5], "updi") == 0)
 	{
 		cmd = UPDATE_ITEMS;
-		if (_argc < 9)
+		if (_argc < 10)
 			return -1;
 	}
 	else if (strcasecmp (_argv[5], "geti") == 0)
@@ -922,7 +940,7 @@ check_args (int _argc, const char* _argv[])
 /**
  * @brief Кодирование запроса из параметров командной строки
  *
- * При задании параметра @a _b NULL работает как проверка валидности
+ * При задании параметра @a _b == NULL работает как проверка валидности
  * параметров для команды.
  */
 static ssize_t
@@ -981,7 +999,7 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			{
 				if (!_b && !checknum (_argv[0]))
-					throw std::runtime_error (std::string ("PID is not a number: ") + _argv[0]);
+					throw std::runtime_error (std::string ("PID is not a nonnegative number: ") + _argv[0]);
 				if (_b)
 				{
 					static std::hash<std::thread::id> hasher;
@@ -997,7 +1015,7 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			{
 				if (!_b && !checknum (_argv[1]))
-					throw std::runtime_error (std::string ("RID is not a number: ") + _argv[1]);
+					throw std::runtime_error (std::string ("RID is not a nonnegative number: ") + _argv[1]);
 				if (_b)
 				{
 					static std::atomic<u32> next_rid = 0;
@@ -1012,7 +1030,7 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			// QID
 			//
 			if (!_b && !checknum (_argv[2]))
-				throw std::runtime_error (std::string ("QID is not a number: ") + _argv[2]);
+				throw std::runtime_error (std::string ("QID is not a nonnegative number: ") + _argv[2]);
 			if (_b)
 				_b->write<u16> (atoi (_argv[2]));
 
@@ -1020,7 +1038,7 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			// MID
 			//
 			if (!_b && !checknum (_argv[3]))
-				throw std::runtime_error (std::string ("MID is not a number: ") + _argv[3]);
+				throw std::runtime_error (std::string ("MID is not a nonnegative number: ") + _argv[3]);
 			if (_b)
 				_b->write<u64> (strtoull (_argv[3], NULL, 10));
 
@@ -1028,7 +1046,7 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			// ATS
 			//
 			if (!_b && !checknum (_argv[4]))
-				throw std::runtime_error (std::string ("ATS is not a number: ") + _argv[4]);
+				throw std::runtime_error (std::string ("ATS is not a nonnegative number: ") + _argv[4]);
 			if (_b)
 				_b->write<u32> (atoi (_argv[4]));
 
@@ -1059,7 +1077,7 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			// QID
 			//
 			if (!_b && !checknum (_argv[0]))
-				throw std::runtime_error (std::string ("QID is not a number: ") + _argv[0]);
+				throw std::runtime_error (std::string ("QID is not a nonnegative number: ") + _argv[0]);
 			if (_b)
 				_b->write<u16> (atoi (_argv[0]));
 
@@ -1075,7 +1093,7 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			for (int a = 1; a < _argc; ++a)
 			{
 				if (!_b && !checknum (_argv[a]))
-					throw std::runtime_error (std::string ("MID is not a number: ") + _argv[a]);
+					throw std::runtime_error (std::string ("MID is not a nonnegative number: ") + _argv[a]);
 				if (_b)
 					_b->write<u64> (strtoull (_argv[a], NULL, 10));
 			}
@@ -1086,33 +1104,47 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			// QID
 			//
 			if (!_b && !checknum (_argv[0]))
-				throw std::runtime_error (std::string ("QID is not a number: ") + _argv[0]);
+				throw std::runtime_error (std::string ("QID is not a nonnegative number: ") + _argv[0]);
 			if (_b)
 				_b->write<u16> (atoi (_argv[0]));
 
 			//
 			// ATS
 			//
-			if (!_b && !checknum (_argv[0]))
-				throw std::runtime_error (std::string ("ATS is not a number: ") + _argv[0]);
+			if (!_b && !checknum (_argv[1]))
+				throw std::runtime_error (std::string ("ATS is not a nonnegative number: ") + _argv[1]);
 			if (_b)
 				_b->write<u32> (atoi (_argv[1]));
 
-			//
-			// count
-			//
-			if (_b)
-				_b->write<u32> (_argc - 2);
-
-			//
-			// MIDs
-			//
-			for (int a = 2; a < _argc; ++a)
 			{
-				if (!_b && !checknum (_argv[a]))
-					throw std::runtime_error (std::string ("MID is not a number: ") + _argv[a]);
+				//
+				// type of ATS
+				//
+				if (!_b && !checknum (_argv[2]))
+					throw std::runtime_error (std::string ("type is not a nonnegative number: ") + _argv[2]);
+				u8 type = atoi (_argv[2]);
+				if (!_b && (type != 0) && (type != 1) && (type != 2))
+					throw std::runtime_error (std::string ("type is not a 0, 1 or 2: ") + _argv[2]);
+
+				//
+				// count
+				//
 				if (_b)
-					_b->write<u64> (strtoull (_argv[a], NULL, 10));
+					_b->write<u32> (_argc - 3);
+
+				//
+				// MIDs
+				//
+				for (int a = 3; a < _argc; ++a)
+				{
+					if (!_b && !checknum (_argv[a]))
+						throw std::runtime_error (std::string ("MID is not a nonnegative number: ") + _argv[a]);
+					if (_b)
+						_b->write<u64> (strtoull (_argv[a], NULL, 10));
+				}
+
+				if (_b && (type > 0))
+					_b->write<u8> (type);
 			}
 			break;
 
@@ -1127,7 +1159,7 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			// QID
 			//
 			if (!_b && !checknum (_argv[0]))
-				throw std::runtime_error (std::string ("QID is not a number: ") + _argv[0]);
+				throw std::runtime_error (std::string ("QID is not a nonnegative number: ") + _argv[0]);
 			if (_b)
 				_b->write<u16> (atoi (_argv[0]));
 			break;
@@ -1138,7 +1170,7 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			// QID
 			//
 			if (!_b && !checknum (_argv[0]))
-				throw std::runtime_error (std::string ("QID is not a number: ") + _argv[0]);
+				throw std::runtime_error (std::string ("QID is not a nonnegative number: ") + _argv[0]);
 			if (_b)
 				_b->write<u16> (atoi (_argv[0]));
 
@@ -1148,7 +1180,7 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			if (_argc > 1)
 			{
 				if (!_b && !checknum (_argv[1]))
-					throw std::runtime_error (std::string ("count is not a number: ") + _argv[1]);
+					throw std::runtime_error (std::string ("count is not a nonnegative number: ") + _argv[1]);
 				if (_b)
 					_b->write<u32> (atoi (_argv[1]));
 			}
@@ -1619,7 +1651,7 @@ main (int _argc, const char* _argv[])
 		}
 		if (!checknum (_argv[2]))
 		{
-			std::cerr << "port is not a number: " << _argv[2] << std::endl;
+			std::cerr << "port is not a nonnegative number: " << _argv[2] << std::endl;
 			return -1;
 		}
 		saddr.sin_port = htons (atoi (_argv[2]));
@@ -1629,7 +1661,7 @@ main (int _argc, const char* _argv[])
 		//
 		if (!checknum (_argv[3]))
 		{
-			std::cerr << "connections is not a number: " << _argv[3] << std::endl;
+			std::cerr << "connections is not a nonnegative number: " << _argv[3] << std::endl;
 			return -1;
 		}
 		int cnum = atoi (_argv[3]);
@@ -1640,7 +1672,7 @@ main (int _argc, const char* _argv[])
 		//
 		if (!checknum (_argv[4]))
 		{
-			std::cerr << "requests is not a number: " << _argv[4] << std::endl;
+			std::cerr << "requests is not a nonnegative number: " << _argv[4] << std::endl;
 			return -1;
 		}
 		int rnum = atoi (_argv[4]);
