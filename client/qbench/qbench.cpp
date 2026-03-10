@@ -838,8 +838,6 @@ tbuf_iproto_full (const tbuf<>& _b)
 /**
  * @brief Проверить параметры командной строки и преобразовать текстовое
  *        представление команды в код
- *
- * FIXME: откорректировать проверку числа аргументов для новых команд
  */
 static int
 check_args (int _argc, const char* _argv[])
@@ -923,6 +921,9 @@ check_args (int _argc, const char* _argv[])
 
 /**
  * @brief Кодирование запроса из параметров командной строки
+ *
+ * При задании параметра @a _b NULL работает как проверка валидности
+ * параметров для команды.
  */
 static ssize_t
 write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
@@ -1080,6 +1081,41 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			}
 			break;
 
+		case UPDATE_ITEMS:
+			//
+			// QID
+			//
+			if (!_b && !checknum (_argv[0]))
+				throw std::runtime_error (std::string ("QID is not a number: ") + _argv[0]);
+			if (_b)
+				_b->write<u16> (atoi (_argv[0]));
+
+			//
+			// ATS
+			//
+			if (!_b && !checknum (_argv[0]))
+				throw std::runtime_error (std::string ("ATS is not a number: ") + _argv[0]);
+			if (_b)
+				_b->write<u32> (atoi (_argv[1]));
+
+			//
+			// count
+			//
+			if (_b)
+				_b->write<u32> (_argc - 2);
+
+			//
+			// MIDs
+			//
+			for (int a = 2; a < _argc; ++a)
+			{
+				if (!_b && !checknum (_argv[a]))
+					throw std::runtime_error (std::string ("MID is not a number: ") + _argv[a]);
+				if (_b)
+					_b->write<u64> (strtoull (_argv[a], NULL, 10));
+			}
+			break;
+
 		case QUEUE_STAT:
 			//
 			// version
@@ -1160,7 +1196,10 @@ decode_reply (int _fd, int _argc, const char* _argv[], u32 _cmd, tbuf<>& _b, std
 			case ADD_ITEM:
 			case GET_ACTIVE:
 			case DELETE_ITEMS:
+			case UPDATE_ITEMS:
+			case FULL_UPDATE:
 			case GET_ITEMS:
+			case ADD_DATA:
 			case QUEUE_STAT:
 				if (msg != _cmd)
 				{
