@@ -715,7 +715,7 @@ tbuf<_A>::reset (u32 _size)
  * @brief Проверка что аргумент является целым числом
  */
 static bool
-checknum (const char* _a, bool _noneg = true)
+checkint (const char* _a, bool _noneg = true)
 {
 	assert (_a);
 
@@ -837,9 +837,9 @@ usage (const char* _argv[])
 	std::cerr << "\t\taddd <QID> <MID> <data>" << std::endl;
 	std::cerr << "\t\tstat <QID>" << std::endl;
 	std::cerr << "\tsequences:" << std::endl;
-	std::cerr << "\t\tgeta+deli <QID> [count]" << std::endl;
-	std::cerr << "\t\tgeta+updi <QID> [count [<ATS> (0 - now)]]" << std::endl;
-	std::cerr << "\t\tgeta+fupd <QID> [count [<ATS> (0 - now) [<data>]]]" << std::endl;
+	std::cerr << "\t\tgeta+deli <QID> [count (0 - auto)]" << std::endl;
+	std::cerr << "\t\tgeta+updi <QID> [count (0 - auto) [<ATS> [<ATS type> (0 - ATS (0 - now), 1 - now+ATS, 2 now-ATS)]]]" << std::endl;
+	std::cerr << "\t\tgeta+fupd <QID> [count (0 - auto) [<ATS> (0 - now, -1 - don't update TS) [<data>]]]" << std::endl;
 }
 
 /**
@@ -904,11 +904,12 @@ check_args (int _argc, const char* _argv[])
 	else if (strcasecmp (_argv[5], "addd") == 0)
 	{
 		cmd = ADD_DATA;
-		if (_argc < 0)
+		if (_argc != 9)
 			return -1;
 	}
 	else if (strcasecmp (_argv[5], "stat") == 0)
 	{
+		cmd = QUEUE_STAT;
 		if (_argc != 7)
 			return -1;
 	}
@@ -922,7 +923,7 @@ check_args (int _argc, const char* _argv[])
 	else if (strcasecmp (_argv[5], "geta+updi") == 0)
 	{
 		cmd = GET_ACTIVE_UPDATE;
-		if ((_argc != 7) && (_argc != 8) && (_argc != 9))
+		if ((_argc != 7) && (_argc != 8) && (_argc != 9) && (_argc != 10))
 			return -1;
 
 	}
@@ -998,8 +999,8 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			// PID
 			//
 			{
-				if (!_b && !checknum (_argv[0]))
-					throw std::runtime_error (std::string ("PID is not a nonnegative number: ") + _argv[0]);
+				if (!_b && !checkint (_argv[0]))
+					throw std::runtime_error (std::string ("PID is not a nonnegative integer: ") + _argv[0]);
 				if (_b)
 				{
 					static std::hash<std::thread::id> hasher;
@@ -1014,8 +1015,8 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			// RID
 			//
 			{
-				if (!_b && !checknum (_argv[1]))
-					throw std::runtime_error (std::string ("RID is not a nonnegative number: ") + _argv[1]);
+				if (!_b && !checkint (_argv[1]))
+					throw std::runtime_error (std::string ("RID is not a nonnegative integer: ") + _argv[1]);
 				if (_b)
 				{
 					static std::atomic<u32> next_rid = 0;
@@ -1029,24 +1030,24 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			// QID
 			//
-			if (!_b && !checknum (_argv[2]))
-				throw std::runtime_error (std::string ("QID is not a nonnegative number: ") + _argv[2]);
+			if (!_b && !checkint (_argv[2]))
+				throw std::runtime_error (std::string ("QID is not a nonnegative integer: ") + _argv[2]);
 			if (_b)
 				_b->write<u16> (atoi (_argv[2]));
 
 			//
 			// MID
 			//
-			if (!_b && !checknum (_argv[3]))
-				throw std::runtime_error (std::string ("MID is not a nonnegative number: ") + _argv[3]);
+			if (!_b && !checkint (_argv[3]))
+				throw std::runtime_error (std::string ("MID is not a nonnegative integer: ") + _argv[3]);
 			if (_b)
 				_b->write<u64> (strtoull (_argv[3], NULL, 10));
 
 			//
 			// ATS
 			//
-			if (!_b && !checknum (_argv[4]))
-				throw std::runtime_error (std::string ("ATS is not a nonnegative number: ") + _argv[4]);
+			if (!_b && !checkint (_argv[4]))
+				throw std::runtime_error (std::string ("ATS is not a nonnegative integer: ") + _argv[4]);
 			if (_b)
 				_b->write<u32> (atoi (_argv[4]));
 
@@ -1076,8 +1077,8 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			// QID
 			//
-			if (!_b && !checknum (_argv[0]))
-				throw std::runtime_error (std::string ("QID is not a nonnegative number: ") + _argv[0]);
+			if (!_b && !checkint (_argv[0]))
+				throw std::runtime_error (std::string ("QID is not a nonnegative integer: ") + _argv[0]);
 			if (_b)
 				_b->write<u16> (atoi (_argv[0]));
 
@@ -1092,8 +1093,8 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			for (int a = 1; a < _argc; ++a)
 			{
-				if (!_b && !checknum (_argv[a]))
-					throw std::runtime_error (std::string ("MID is not a nonnegative number: ") + _argv[a]);
+				if (!_b && !checkint (_argv[a]))
+					throw std::runtime_error (std::string ("MID is not a nonnegative integer: ") + _argv[a]);
 				if (_b)
 					_b->write<u64> (strtoull (_argv[a], NULL, 10));
 			}
@@ -1103,16 +1104,16 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			// QID
 			//
-			if (!_b && !checknum (_argv[0]))
-				throw std::runtime_error (std::string ("QID is not a nonnegative number: ") + _argv[0]);
+			if (!_b && !checkint (_argv[0]))
+				throw std::runtime_error (std::string ("QID is not a nonnegative integer: ") + _argv[0]);
 			if (_b)
 				_b->write<u16> (atoi (_argv[0]));
 
 			//
 			// ATS
 			//
-			if (!_b && !checknum (_argv[1]))
-				throw std::runtime_error (std::string ("ATS is not a nonnegative number: ") + _argv[1]);
+			if (!_b && !checkint (_argv[1]))
+				throw std::runtime_error (std::string ("ATS is not a nonnegative integer: ") + _argv[1]);
 			if (_b)
 				_b->write<u32> (atoi (_argv[1]));
 
@@ -1120,8 +1121,8 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 				//
 				// type of ATS
 				//
-				if (!_b && !checknum (_argv[2]))
-					throw std::runtime_error (std::string ("type is not a nonnegative number: ") + _argv[2]);
+				if (!_b && !checkint (_argv[2]))
+					throw std::runtime_error (std::string ("type is not a nonnegative integer: ") + _argv[2]);
 				u8 type = atoi (_argv[2]);
 				if (!_b && (type != 0) && (type != 1) && (type != 2))
 					throw std::runtime_error (std::string ("type is not a 0, 1 or 2: ") + _argv[2]);
@@ -1137,8 +1138,8 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 				//
 				for (int a = 3; a < _argc; ++a)
 				{
-					if (!_b && !checknum (_argv[a]))
-						throw std::runtime_error (std::string ("MID is not a nonnegative number: ") + _argv[a]);
+					if (!_b && !checkint (_argv[a]))
+						throw std::runtime_error (std::string ("MID is not a nonnegative integer: ") + _argv[a]);
 					if (_b)
 						_b->write<u64> (strtoull (_argv[a], NULL, 10));
 				}
@@ -1146,6 +1147,87 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 				if (_b && (type > 0))
 					_b->write<u8> (type);
 			}
+			break;
+
+		case FULL_UPDATE:
+			//
+			// QID
+			//
+			if (!_b && !checkint (_argv[0]))
+				throw std::runtime_error (std::string ("QID is not a nonnegative integer: ") + _argv[0]);
+			if (_b)
+				_b->write<u16> (atoi (_argv[0]));
+
+			//
+			// ATS (может быть равен -1)
+			//
+			{
+				if (!_b && !checkint (_argv[1], false))
+					throw std::runtime_error (std::string ("ATS is not an integer: ") + _argv[1]);
+				int ats = atoi (_argv[1]);
+				if (!_b && (ats < 0) && (ats != -1))
+					throw std::runtime_error (std::string ("ATS must be nonnegative integer or -1: ") + _argv[1]);
+				if (_b)
+					_b->write<u32> ((u32)ats);
+			}
+
+			//
+			// count
+			//
+			if (_b)
+				_b->write<u32> ((_argc - 2)/2 + (_argc - 2)%2);
+
+			//
+			// MIDs и данные
+			//
+			for (int a = 2; a < _argc; a += 2)
+			{
+				if (!_b && !checkint (_argv[a]))
+					throw std::runtime_error (std::string ("MID is not a nonnegative integer: ") + _argv[a]);
+				if (_b)
+					_b->write<u64> (strtoull (_argv[a], NULL, 10));
+
+				u16 len = 0;
+				if ((a + 1) < _argc)
+					len = strlen (_argv[a + 1]);
+				if (_b)
+					_b->write<u16> (len);
+				if (_b && (len > 0))
+					_b->write_bytes (len, _argv[a + 1]);
+			}
+			break;
+
+		case ADD_DATA:
+			//
+			// QID
+			//
+			if (!_b && !checkint (_argv[0]))
+				throw std::runtime_error (std::string ("QID is not a nonnegative integer: ") + _argv[0]);
+			if (_b)
+				_b->write<u16> (atoi (_argv[0]));
+
+			//
+			// MID
+			//
+			if (!_b && !checkint (_argv[1]))
+				throw std::runtime_error (std::string ("MID is not a nonnegative integer: ") + _argv[1]);
+			if (_b)
+				_b->write<u64> (strtoull (_argv[1], NULL, 10));
+
+			//
+			// Данные
+			//
+			{
+				u16 len = strlen (_argv[2]);
+				if (!_b && (len == 0))
+					throw std::runtime_error ("No data");
+				if (_b)
+				{
+					_b->write<u16> (len);
+					_b->write_bytes (len, _argv[2]);
+				}
+			}
+
 			break;
 
 		case QUEUE_STAT:
@@ -1158,8 +1240,8 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			// QID
 			//
-			if (!_b && !checknum (_argv[0]))
-				throw std::runtime_error (std::string ("QID is not a nonnegative number: ") + _argv[0]);
+			if (!_b && !checkint (_argv[0]))
+				throw std::runtime_error (std::string ("QID is not a nonnegative integer: ") + _argv[0]);
 			if (_b)
 				_b->write<u16> (atoi (_argv[0]));
 			break;
@@ -1169,8 +1251,8 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			// QID
 			//
-			if (!_b && !checknum (_argv[0]))
-				throw std::runtime_error (std::string ("QID is not a nonnegative number: ") + _argv[0]);
+			if (!_b && !checkint (_argv[0]))
+				throw std::runtime_error (std::string ("QID is not a nonnegative integer: ") + _argv[0]);
 			if (_b)
 				_b->write<u16> (atoi (_argv[0]));
 
@@ -1179,8 +1261,8 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			if (_argc > 1)
 			{
-				if (!_b && !checknum (_argv[1]))
-					throw std::runtime_error (std::string ("count is not a nonnegative number: ") + _argv[1]);
+				if (!_b && !checkint (_argv[1]))
+					throw std::runtime_error (std::string ("count is not a nonnegative integer: ") + _argv[1]);
 				if (_b)
 					_b->write<u32> (atoi (_argv[1]));
 			}
@@ -1188,6 +1270,95 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			{
 				if (_b)
 					_b->write<u32> (0);
+			}
+			break;
+
+		case GET_ACTIVE_UPDATE:
+			//
+			// QID
+			//
+			if (!_b && !checkint (_argv[0]))
+				throw std::runtime_error (std::string ("QID is not a nonnegative integer: ") + _argv[0]);
+			if (_b)
+				_b->write<u16> (atoi (_argv[0]));
+
+			//
+			// count
+			//
+			if (_argc > 1)
+			{
+				if (!_b && !checkint (_argv[1]))
+					throw std::runtime_error (std::string ("count is not a nonnegative integer: ") + _argv[1]);
+				if (_b)
+					_b->write<u32> (atoi (_argv[1]));
+			}
+			else
+			{
+				if (_b)
+					_b->write<u32> (0);
+			}
+
+			//
+			// Дополнительные параметры здесь только проверяем, писаться они
+			// будут в дополнительный запрос при обработке ответа на запрос
+			// GET_ACTIVE
+			//
+			// ATS
+			//
+			if ((_argc > 2) && !_b && !checkint (_argv[2]))
+				throw std::runtime_error (std::string ("ATS is not a nonnegative integer: ") + _argv[2]);
+			//
+			// type of ATS
+			//
+			if (_argc > 3)
+			{
+				if (!_b && !checkint (_argv[3]))
+					throw std::runtime_error (std::string ("type is not a nonnegative integer: ") + _argv[3]);
+				u8 type = atoi (_argv[3]);
+				if (!_b && (type != 0) && (type != 1) && (type != 2))
+					throw std::runtime_error (std::string ("type is not a 0, 1 or 2: ") + _argv[3]);
+			}
+			break;
+
+		case GET_ACTIVE_FULL_UPDATE:
+			//
+			// QID
+			//
+			if (!_b && !checkint (_argv[0]))
+				throw std::runtime_error (std::string ("QID is not a nonnegative integer: ") + _argv[0]);
+			if (_b)
+				_b->write<u16> (atoi (_argv[0]));
+
+			//
+			// count
+			//
+			if (_argc > 1)
+			{
+				if (!_b && !checkint (_argv[1]))
+					throw std::runtime_error (std::string ("count is not a nonnegative integer: ") + _argv[1]);
+				if (_b)
+					_b->write<u32> (atoi (_argv[1]));
+			}
+			else
+			{
+				if (_b)
+					_b->write<u32> (0);
+			}
+
+			//
+			// Дополнительные параметры здесь только проверяем, писаться они
+			// будут в дополнительный запрос при обработке ответа на запрос
+			// GET_ACTIVE
+			//
+			// ATS (может быть равен -1)
+			//
+			if (_argc > 2)
+			{
+				if (!_b && !checkint (_argv[2], false))
+					throw std::runtime_error (std::string ("ATS is not an integer: ") + _argv[2]);
+				int ats = atoi (_argv[2]);
+				if (!_b && (ats < 0) && (ats != -1))
+					throw std::runtime_error (std::string ("ATS must be nonnegative integer or -1: ") + _argv[2]);
 			}
 			break;
 
@@ -1209,13 +1380,41 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 }
 
 /**
+ * @brief Дождаться ответа и загрузить его в заданный буфер
+ */
+static bool
+recv_reply (int _fd, tbuf<>& _b)
+{
+	ssize_t n = 0;
+	do
+	{
+		//
+		// Из-за того, что порядок вычисления аргументов при вызове
+		// процедуры в C/C++ от конца к началу приходится сначала
+		// резервировать место под буфер и запоминать его в отдельной
+		// переменной а уже потом вызывать процедуру приёма данных
+		//
+		void* buf = _b.ensure (1024);
+		n = read (_fd, buf, _b.free ());
+		//
+		// Маркируем область памяти с принятыми данными как занятую
+		// никак её не модифицируя
+		//
+		if (n > 0)
+			_b.write_bytes (n);
+	}
+	while ((n > 0) && !tbuf_iproto_full (_b));
+	return n > 0;
+}
+
+/**
  * @brief Декодирование и вывод ответа
  *
  * При обработке ответа может быть выполнен дополнительный запрос
  * и обработан ответ с использованием того же буфера.
  */
 static bool
-decode_reply (int _fd, int _argc, const char* _argv[], u32 _cmd, tbuf<>& _b, std::ostream* _os)
+decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std::ostream* _os)
 {
 	try
 	{
@@ -1436,29 +1635,11 @@ decode_reply (int _fd, int _argc, const char* _argv[], u32 _cmd, tbuf<>& _b, std
 
 					//
 					// Принимаем ответ от сервера пока в результате приёма данных
-					// в буфере не останется свободное место
+					// в буфере не появится полный ответ
 					//
-					do
+					if (!recv_reply (_fd, b))
 					{
-						//
-						// Из-за того, что порядок вычисления аргументов при вызове
-						// процедуры в C/C++ от конца к началу приходится сначала
-						// резервировать место под буфер и запоминать его в отдельной
-						// переменной а уже потом вызывать процедуру приёма данных
-						//
-						void* buf = b.ensure (1024);
-						n = read (_fd, buf, b.free ());
-						//
-						// Маркируем область памяти с принятыми данными как занятую
-						// никак её не модифицируя
-						//
-						if (n > 0)
-							b.write_bytes (n);
-					}
-					while ((n > 0) && !tbuf_iproto_full (b));
-					if (n <= 0)
-					{
-						std::cerr << "can't receive response: " << strerror (errno) << std::endl;
+						std::cerr << "can't receive reply: " << strerror (errno) << std::endl;
 						return false;
 					}
 
@@ -1467,7 +1648,193 @@ decode_reply (int _fd, int _argc, const char* _argv[], u32 _cmd, tbuf<>& _b, std
 					//
 					if (_os)
 						*_os << "recv: ";
-					if (!decode_reply (_fd, _argc, _argv, _cmd, b, _os))
+					if (!decode_reply (_fd, _cmd, _argc, _argv, b, _os))
+						return false;
+				}
+				break;
+
+			case GET_ACTIVE_UPDATE:
+				if (_b.len () >= sizeof (u32))
+				{
+					auto count = _b.read<u32> ();
+					if (_os)
+						*_os << "count = " << count << std::endl;
+
+					//
+					// Тип ATS
+					//
+					u8 type = 0;
+					if (_argc > 3)
+						type = atoi (_argv[3]);
+
+					//
+					// Формируем запрос на обновление сообщений
+					//
+					tbuf<> b;
+					b.ensure (3*sizeof (u32) + sizeof (u16) + 2*sizeof (u32) + count*sizeof (u64) + ((type > 0) ? sizeof (u8) : 0)); // Размер сообщения с заголовком
+					b.write<u32> (UPDATE_ITEMS);
+					b.write<u32> (sizeof (u16) + 2*sizeof (u32) + count*sizeof (u64) + ((type > 0) ? sizeof (u8) : 0)); // Размер сообщения без заголовка
+					b.write<u32> (get_sync ());
+					b.write<u16> (atoi (_argv[0])); // Идентификатор очереди
+
+					//
+					// Пишем ATS
+					//
+					if (_argc > 2)
+						b.write<u32> (atoi (_argv[2]));
+					else
+						b.write<u32> (0);
+
+					//
+					// Пишем число обновляемых записей
+					//
+					b.write<u32> (count);
+
+					//
+					// Загружаем принятые сообщения
+					//
+					for (u32 i = 0; i < count; ++i)
+					{
+						auto mid = _b.read<u64> ();
+						auto len = _b.read<u16> ();
+						auto buf = _b.read_bytes (len);
+						if (_os)
+							*_os << mid << ' ' << std::string_view ((char*)buf, len) << std::endl;
+
+						//
+						// Пишем идентификаторы сообщений в запрос на обновление
+						//
+						b.write<u64> (mid);
+					}
+
+					//
+					// Тип ATS пишем в конце запроса
+					//
+					if (type > 0)
+						b.write<u8> (type);
+
+					//
+					// Отправляем запрос на обновление сообщений
+					//
+					if (_os)
+						*_os << "send: " << pbuf (std::string_view ((char*)b.ptr (), b.len ())) << std::endl;
+					ssize_t n = b.len ();
+					n = write (_fd, b.read_bytes (n), n);
+					if (n <= 0)
+					{
+						std::cerr << "can't send request: " << strerror (errno) << std::endl;
+						return false;
+					}
+
+					//
+					// Принимаем ответ от сервера пока в результате приёма данных
+					// в буфере не появится полный ответ
+					//
+					if (!recv_reply (_fd, b))
+					{
+						std::cerr << "can't receive reply: " << strerror (errno) << std::endl;
+						return false;
+					}
+
+					//
+					// Декодируем ответ
+					//
+					if (_os)
+						*_os << "recv: ";
+					if (!decode_reply (_fd, _cmd, _argc, _argv, b, _os))
+						return false;
+				}
+				break;
+
+			case GET_ACTIVE_FULL_UPDATE:
+				if (_b.len () >= sizeof (u32))
+				{
+					auto count = _b.read<u32> ();
+					if (_os)
+						*_os << "count = " << count << std::endl;
+
+					//
+					// Новые данные
+					//
+					u16 dlen = 0;
+					if (_argc > 3)
+						dlen = strlen (_argv[3]);
+
+					//
+					// Формируем запрос на обновление сообщений
+					//
+					tbuf<> b;
+					b.ensure (3*sizeof (u32) + sizeof (u16) + 2*sizeof (u32) + count*(sizeof (u64) + sizeof (u16) + dlen)); // Размер сообщения с заголовком
+					b.write<u32> (FULL_UPDATE);
+					b.write<u32> (sizeof (u16) + 2*sizeof (u32) + count*(sizeof (u64) + sizeof (u16) + dlen)); // Размер сообщения без заголовка
+					b.write<u32> (get_sync ());
+					b.write<u16> (atoi (_argv[0])); // Идентификатор очереди
+
+					//
+					// Пишем ATS
+					//
+					if (_argc > 2)
+						b.write<u32> (atoi (_argv[2]));
+					else
+						b.write<u32> (0);
+
+					//
+					// Пишем число обновляемых записей
+					//
+					b.write<u32> (count);
+
+					//
+					// Загружаем принятые сообщения
+					//
+					for (u32 i = 0; i < count; ++i)
+					{
+						auto mid = _b.read<u64> ();
+						auto len = _b.read<u16> ();
+						auto buf = _b.read_bytes (len);
+						if (_os)
+							*_os << mid << ' ' << std::string_view ((char*)buf, len) << std::endl;
+
+						//
+						// Пишем идентификатор сообщения в запрос на обновление
+						//
+						b.write<u64> (mid);
+						//
+						// Пишем данные
+						//
+						b.write<u16> (dlen);
+						if (dlen > 0)
+							b.write_bytes (dlen, _argv[3]);
+					}
+
+					//
+					// Отправляем запрос на обновление сообщений
+					//
+					if (_os)
+						*_os << "send: " << pbuf (std::string_view ((char*)b.ptr (), b.len ())) << std::endl;
+					ssize_t n = b.len ();
+					n = write (_fd, b.read_bytes (n), n);
+					if (n <= 0)
+					{
+						std::cerr << "can't send request: " << strerror (errno) << std::endl;
+						return false;
+					}
+
+					//
+					// Принимаем ответ от сервера пока в результате приёма данных
+					// в буфере не появится полный ответ
+					//
+					if (!recv_reply (_fd, b))
+					{
+						std::cerr << "can't receive reply: " << strerror (errno) << std::endl;
+						return false;
+					}
+
+					//
+					// Декодируем ответ
+					//
+					if (_os)
+						*_os << "recv: ";
+					if (!decode_reply (_fd, _cmd, _argc, _argv, b, _os))
 						return false;
 				}
 				break;
@@ -1509,16 +1876,16 @@ do_requests (const struct sockaddr_in& _saddr, int _cnum, int _rnum, u32 _cmd,
 	//
 	// Подключаемся к серверу
 	//
-	int sockfd = -1;
-	if ((sockfd = socket (AF_INET, SOCK_STREAM, IPPROTO_TCP)) < 0)
+	int fd = -1;
+	if ((fd = socket (AF_INET, SOCK_STREAM, IPPROTO_TCP)) < 0)
 	{
 		std::cerr << "socket error: " << strerror (errno) << std::endl;
 		return stat;
 	}
-	if (connect (sockfd, (struct sockaddr*)&_saddr, sizeof (_saddr)) < 0)
+	if (connect (fd, (struct sockaddr*)&_saddr, sizeof (_saddr)) < 0)
 	{
 		std::cerr << "connect error" << std::endl;
-		close (sockfd);
+		close (fd);
 		return stat;
 	}
 
@@ -1555,7 +1922,7 @@ do_requests (const struct sockaddr_in& _saddr, int _cnum, int _rnum, u32 _cmd,
 		// Засекаем время начала выполнения запроса и отправляем запрос
 		//
 		auto beg = std::chrono::high_resolution_clock::now ();
-		n = write (sockfd, b.read_bytes (n), n);
+		n = write (fd, b.read_bytes (n), n);
 		if (n <= 0)
 		{
 			std::cerr << "can't send request: " << strerror (errno) << std::endl;
@@ -1564,30 +1931,12 @@ do_requests (const struct sockaddr_in& _saddr, int _cnum, int _rnum, u32 _cmd,
 
 		//
 		// Принимаем ответ от сервера пока в результате приёма данных
-		// в буфере не останется свободное место
+		// в буфер не загрузится полный ответ
 		//
-		do
+		if (!recv_reply (fd, b))
 		{
-			//
-			// Из-за того, что порядок вычисления аргументов при вызове
-			// процедуры в C/C++ от конца к началу приходится сначала
-			// резервировать место под буфер и запоминать его в отдельной
-			// переменной а уже потом вызывать процедуру приёма данных
-			//
-			void* buf = b.ensure (1024);
-			n = read (sockfd, buf, b.free ());
-			//
-			// Маркируем область памяти с принятыми данными как занятую
-			// никак её не модифицируя
-			//
-			if (n > 0)
-				b.write_bytes (n);
-		}
-		while ((n > 0) && !tbuf_iproto_full (b));
-		if (n <= 0)
-		{
-			std::cerr << "can't receive response: " << strerror (errno) << std::endl;
-			break;
+			std::cerr << "can't receive reply: " << strerror (errno) << std::endl;
+			return false;
 		}
 
 		//
@@ -1598,7 +1947,7 @@ do_requests (const struct sockaddr_in& _saddr, int _cnum, int _rnum, u32 _cmd,
 		//
 		if (os)
 			*os << "recv: ";
-		if (!decode_reply (sockfd, _argc, _argv, _cmd, b, os))
+		if (!decode_reply (fd, _cmd, _argc, _argv, b, os))
 			break;
 
 		//
@@ -1615,7 +1964,7 @@ do_requests (const struct sockaddr_in& _saddr, int _cnum, int _rnum, u32 _cmd,
 		stat += d.count ();
 	}
 
-	close (sockfd);
+	close (fd);
 
 	//
 	// Возвращаем результат
@@ -1649,9 +1998,9 @@ main (int _argc, const char* _argv[])
 			std::cerr << "inet_pton error for " << _argv[1] << std::endl;
 			return -1;
 		}
-		if (!checknum (_argv[2]))
+		if (!checkint (_argv[2]))
 		{
-			std::cerr << "port is not a nonnegative number: " << _argv[2] << std::endl;
+			std::cerr << "port is not a nonnegative integer: " << _argv[2] << std::endl;
 			return -1;
 		}
 		saddr.sin_port = htons (atoi (_argv[2]));
@@ -1659,9 +2008,9 @@ main (int _argc, const char* _argv[])
 		//
 		// Декодируем количество соединений
 		//
-		if (!checknum (_argv[3]))
+		if (!checkint (_argv[3]))
 		{
-			std::cerr << "connections is not a nonnegative number: " << _argv[3] << std::endl;
+			std::cerr << "connections is not a nonnegative integer: " << _argv[3] << std::endl;
 			return -1;
 		}
 		int cnum = atoi (_argv[3]);
@@ -1670,9 +2019,9 @@ main (int _argc, const char* _argv[])
 		//
 		// Декодируем количество запросов
 		//
-		if (!checknum (_argv[4]))
+		if (!checkint (_argv[4]))
 		{
-			std::cerr << "requests is not a nonnegative number: " << _argv[4] << std::endl;
+			std::cerr << "request num is not a nonnegative integer: " << _argv[4] << std::endl;
 			return -1;
 		}
 		int rnum = atoi (_argv[4]);
