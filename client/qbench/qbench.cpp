@@ -861,81 +861,76 @@ static int
 check_args (int _argc, const char* _argv[])
 {
 	if (_argc < 6)
-		return -1;
+		throw std::runtime_error ("total number of args can't be less than 5");
 
-	int cmd = -1;
 	if (strcasecmp (_argv[5], "addi") == 0)
 	{
-		cmd = ADD_ITEM;
 		if ((_argc != 11) && (_argc != 12))
-			return -1;
+			throw std::runtime_error ("addi number of args must be 5 or 6");
+		return ADD_ITEM;
 	}
 	else if (strcasecmp (_argv[5], "geta") == 0)
 	{
-		cmd = GET_ACTIVE;
 		if ((_argc != 7) && (_argc != 8))
-			return -1;
-
+			throw std::runtime_error ("geta number of args must be 1 or 2");
+		return GET_ACTIVE;
 	}
 	else if (strcasecmp (_argv[5], "deli") == 0)
 	{
-		cmd = DELETE_ITEMS;
 		if (_argc < 8)
-			return -1;
+			throw std::runtime_error ("deli number of args must be equal or greater than 2");
+		return DELETE_ITEMS;
 	}
 	else if (strcasecmp (_argv[5], "updi") == 0)
 	{
-		cmd = UPDATE_ITEMS;
 		if (_argc < 10)
-			return -1;
+			throw std::runtime_error ("updi number of args must be equal or greater than 4");
+		return UPDATE_ITEMS;
 	}
 	else if (strcasecmp (_argv[5], "geti") == 0)
 	{
-		cmd = GET_ITEMS;
 		if (_argc < 8)
-			return -1;
+			throw std::runtime_error ("geti number of args must be equal or greater than 2");
+		return GET_ITEMS;
 	}
 	else if (strcasecmp (_argv[5], "fupd") == 0)
 	{
-		cmd = FULL_UPDATE;
 		if (_argc < 9)
-			return -1;
+			throw std::runtime_error ("fupd number of args must be equal or greater than 3");
+		return FULL_UPDATE;
 	}
 	else if (strcasecmp (_argv[5], "addd") == 0)
 	{
-		cmd = ADD_DATA;
 		if (_argc != 9)
-			return -1;
+			throw std::runtime_error ("addd number of args must be 3");
+		return ADD_DATA;
 	}
 	else if (strcasecmp (_argv[5], "stat") == 0)
 	{
-		cmd = QUEUE_STAT;
 		if (_argc != 7)
-			return -1;
+			throw std::runtime_error ("stat number of args must be 1");
+		return QUEUE_STAT;
 	}
 	else if (strcasecmp (_argv[5], "geta+deli") == 0)
 	{
-		cmd = GET_ACTIVE_DELETE;
 		if ((_argc != 7) && (_argc != 8))
-			return -1;
-
+			throw std::runtime_error ("geta+deli number of args must be 1 or 2");
+		return GET_ACTIVE_DELETE;
 	}
 	else if (strcasecmp (_argv[5], "geta+updi") == 0)
 	{
-		cmd = GET_ACTIVE_UPDATE;
 		if ((_argc != 7) && (_argc != 8) && (_argc != 9) && (_argc != 10))
-			return -1;
-
+			throw std::runtime_error ("geta+updi number of args must be 1, 2, 3, or 4");
+		return GET_ACTIVE_UPDATE;
 	}
 	else if (strcasecmp (_argv[5], "geta+fupd") == 0)
 	{
-		cmd = GET_ACTIVE_FULL_UPDATE;
 		if ((_argc != 7) && (_argc != 8) && (_argc != 9) && (_argc != 10))
-			return -1;
-
+			throw std::runtime_error ("geta+fupd number of args must be 1, 2, 3, or 4");
+		return GET_ACTIVE_FULL_UPDATE;
 	}
 
-	return cmd;
+	return -1;
 }
 
 /**
@@ -1987,49 +1982,40 @@ main (int _argc, const char* _argv[])
 		// Проверяем аргументы и декодируем команду
 		//
 		int cmd = check_args (_argc, _argv);
-		if (cmd < 0)
-		{
-			usage (_argv);
-			return -1;
-		}
 
 		//
-		// Проверяем и преобразуем адрес сервера
+		// Проверяем и компилируем адрес сервера
 		//
 		struct sockaddr_in saddr;
 		memset (&saddr, 0, sizeof (saddr));
 		saddr.sin_family = AF_INET;
 		if (inet_pton (AF_INET, _argv[1], &saddr.sin_addr) <= 0 )
-		{
-			std::cerr << "inet_pton error for " << _argv[1] << std::endl;
-			return -1;
-		}
+			throw std::runtime_error (std::string ("inet_pton error for ") + _argv[1]);
 		if (!checkint (_argv[2]))
-		{
-			std::cerr << "port is not a nonnegative integer: " << _argv[2] << std::endl;
-			return -1;
-		}
-		saddr.sin_port = htons (atoi (_argv[2]));
+			throw std::runtime_error (std::string ("port is not a nonnegative integer: ") + _argv[2]);
+		saddr.sin_port = htons ((u16)atoi (_argv[2]));
+
+		//
+		// Проверяем количество соединений
+		//
+		if (!checkint (_argv[3]))
+			throw std::runtime_error (std::string ("connections is not a nonnegative integer: ") + _argv[3]);
+
+		//
+		// Проверяем количество запросов
+		//
+		if (!checkint (_argv[4]))
+			throw std::runtime_error (std::string ("request num is not a nonnegative integer: ") + _argv[4]);
 
 		//
 		// Декодируем количество соединений
 		//
-		if (!checkint (_argv[3]))
-		{
-			std::cerr << "connections is not a nonnegative integer: " << _argv[3] << std::endl;
-			return -1;
-		}
 		int cnum = atoi (_argv[3]);
 		std::cout << "connect num = " << cnum << std::endl;
 
 		//
 		// Декодируем количество запросов
 		//
-		if (!checkint (_argv[4]))
-		{
-			std::cerr << "request num is not a nonnegative integer: " << _argv[4] << std::endl;
-			return -1;
-		}
 		int rnum = atoi (_argv[4]);
 		std::cout << "request num = " << rnum << std::endl;
 
@@ -2089,7 +2075,9 @@ main (int _argc, const char* _argv[])
 	}
 	catch (const std::exception& ex)
 	{
-		std::cerr << "Error: " << ex.what () << std::endl;
+		std::cerr << "Error: " << ex.what () << std::endl << std::endl;
+		usage (_argv);
+		return -1;
 	}
 
 	return 0;
