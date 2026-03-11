@@ -375,7 +375,7 @@ static void stat_cpu_usage();
 
 /* fiber for shifting seconds */
 static void
-stat_shift_all(ev_periodic *w _unused_, int revents _unused_) {
+stat_shift_all(ev_timer *w _unused_, int revents _unused_) {
 	int i;
 #ifdef CFG_graphite_addr
 	/* send at the beginning, cause we should send for previous minute */
@@ -996,12 +996,12 @@ stat_lua_callback(int base)
 }
 #endif
 
-static ev_periodic stat_shift_all_periodic;
+static ev_timer stat_shift_all_timer;
 void
 stat_init()
 {
-	ev_periodic_init(&stat_shift_all_periodic, stat_shift_all, 0.999, 1, 0);
-	ev_periodic_start(&stat_shift_all_periodic);
+	ev_timer_init(&stat_shift_all_timer, stat_shift_all, 1, 1);
+	ev_timer_start(&stat_shift_all_timer);
 	stat_cpu_usage_init();
 #if CFG_lua_path
 	luaO_require_or_panic("stat", true, NULL);

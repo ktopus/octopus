@@ -402,6 +402,7 @@ local(struct iproto_ingress_svc *io, struct iproto *msg, struct iproto_handler *
 		struct Fiber *w = SLIST_FIRST(&service->workers);
 		if (!w) {
 			stat_collect(stat_base, IPROTO_WORKER_STARVATION, 1);
+			say_warn ("%s: no workers, starvation", __func__);
 			// FIXME: need state for this
 			return 0;
 		}
@@ -497,9 +498,9 @@ out:
 static void
 service_prepare_io(struct iproto_ingress_svc *io)
 {
-	if (rbuf_len(io) >= cfg.input_low_watermark && iproto_rbuf_req(io)) {
+	if (rbuf_len(io) >= cfg.input_high_watermark && iproto_rbuf_req(io)) {
 		if (ev_now() - io->input_overflow_warn > 10) {
-			say_warn("peer %s input buffer low watermark overflow (size %i)",
+			say_warn("peer %s input buffer high watermark overflow (size %i)",
 				 net_fd_name(io->fd), rbuf_len(io));
 			io->input_overflow_warn = ev_now();
 		}
@@ -509,6 +510,7 @@ service_prepare_io(struct iproto_ingress_svc *io)
 	if (rbuf_len(io) < cfg.input_low_watermark && io->wbuf.bytes < cfg.output_low_watermark)
 		ev_io_start(&io->in);
 
+#undef IPROTO_PESSIMISTIC_WRITES
 #ifndef IPROTO_PESSIMISTIC_WRITES
 	if (io->wbuf.bytes > 0) {
 		ssize_t r = netmsg_writev(io->fd, &io->wbuf);

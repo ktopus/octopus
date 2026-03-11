@@ -98,11 +98,11 @@ static ev_io keepalive_ev = { .coro = 0 };
 extern int daemonize(int nochdir, int noclose);
 void out_warning(int v, char *format, ...);
 
-static __thread int io_collect_zeroers = 1;
+static __thread int io_collect_zeroers = 0;
 void
 zero_io_collect_interval()
 {
-	if (++io_collect_zeroers == 1)
+	if (io_collect_zeroers++ == 0)
 		ev_set_io_collect_interval(0.0);
 }
 

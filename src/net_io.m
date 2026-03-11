@@ -373,9 +373,9 @@ void
 rbuf_alloc(struct netmsg_io *io, int size)
 {
 	struct palloc_pool *pool = io->ctx->pool;
-	void *buf = palloc(pool, size * 2);
+	void *buf = palloc(pool, size);
 	io->rbuf = (struct tbuf) {
-		.free = size * 2,
+		.free = size,
 		.ptr = buf,
 		.end = buf,
 		.pool = pool
@@ -545,7 +545,7 @@ netmsg_io_read_for_cb (ev_io* _ev, int _events __attribute__((unused)))
 	if ((io->flags & NETMSG_IO_SHARED_POOL) == 0)
 		netmsg_pool_ctx_gc (io->ctx);
 
-	ssize_t r = rbuf_recv (io, 16*1024);
+	ssize_t r = rbuf_recv (io, cfg.input_buffer_size);
 	[io data_ready];
 
 	//

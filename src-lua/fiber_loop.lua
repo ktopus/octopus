@@ -34,6 +34,7 @@
 local xpcall, type, setmetatable = xpcall, type, setmetatable
 local traceback, cut_traceback = debug.traceback, cut_traceback
 local ffi = require 'ffi'
+require 'stat'
 
 fiber.loops = {}
 local loops_stat = stat.new_with_graphite('loops')
