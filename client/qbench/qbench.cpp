@@ -942,8 +942,8 @@ check_args (int _argc, const char* _argv[])
  * @brief Кодирование запроса из параметров командной строки
  *
  * При задании параметра @a _b == NULL работает как проверка валидности
- * параметров для команды.
- */
+ * параметров для команды, чтобы не делать отдельную функцию.
+                                                                                                   */
 static ssize_t
 write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 {
@@ -990,7 +990,7 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 		_b->write<u32> (get_sync ());
 
 	//
-	// Пишем данные запроса
+	// Проверяем или пишем данные запроса
 	//
 	switch (_cmd)
 	{
@@ -998,33 +998,29 @@ write_req (tbuf<>* _b, u32 _cmd, int _argc, const char* _argv[])
 			//
 			// PID
 			//
+			if (!_b && !checkint (_argv[0]))
+				throw std::runtime_error (std::string ("PID is not a nonnegative integer: ") + _argv[0]);
+			if (_b)
 			{
-				if (!_b && !checkint (_argv[0]))
-					throw std::runtime_error (std::string ("PID is not a nonnegative integer: ") + _argv[0]);
-				if (_b)
-				{
-					static std::hash<std::thread::id> hasher;
-					u32 pid = atoi (_argv[0]);
-					if (pid == 0)
-						pid = hasher (std::this_thread::get_id ());
-					_b->write<u32> (pid);
-				}
+				static std::hash<std::thread::id> hasher;
+				u32 pid = atoi (_argv[0]);
+				if (pid == 0)
+					pid = hasher (std::this_thread::get_id ());
+				_b->write<u32> (pid);
 			}
 
 			//
 			// RID
 			//
+			if (!_b && !checkint (_argv[1]))
+				throw std::runtime_error (std::string ("RID is not a nonnegative integer: ") + _argv[1]);
+			if (_b)
 			{
-				if (!_b && !checkint (_argv[1]))
-					throw std::runtime_error (std::string ("RID is not a nonnegative integer: ") + _argv[1]);
-				if (_b)
-				{
-					static std::atomic<u32> next_rid = 0;
-					u32 rid = atoi (_argv[1]);
-					if (rid == 0)
-						rid = next_rid++;
-					_b->write<u32> (rid);
-				}
+				static std::atomic<u32> next_rid = 0;
+				u32 rid = atoi (_argv[1]);
+				if (rid == 0)
+					rid = next_rid++;
+				_b->write<u32> (rid);
 			}
 
 			//
@@ -1520,16 +1516,29 @@ decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std
 					auto len = _b.len ();
 					auto buf = _b.read_bytes (len);
 					if (_os)
-						*_os << "err: " << (u32)rcode << " (" << decode_retcode (rcode) << ')'
-								<< ' ' << std::string_view ((const char*)buf, len) << std::endl;
+					{
+						*_os << "err: " << (u32)rcode << " (" << decode_retcode (rcode) << ')';
+						if (len > 0)
+							*_os << ' ' << std::string_view ((const char*)buf, len);
+						*_os << std::endl;
+					}
 				}
 				return true;
 
 			case QUEUED_NO_ACTIVE_ITEMS:
 			case QUEUED_INSUFFICIENT_ACTIVE_COUNT:
 			case QUEUED_WRONG_ID:
-				if (_os)
-					*_os << "wrn: " << (u32)rcode << " (" << decode_retcode (rcode) << ')' << std::endl;
+				{
+					auto len = _b.len ();
+					auto buf = _b.read_bytes (len);
+					if (_os)
+					{
+						*_os << "wrn: " << (u32)rcode << " (" << decode_retcode (rcode) << ')';
+						if (len > 0)
+							*_os << ' ' << std::string_view ((const char*)buf, len);
+						*_os << std::endl;
+					}
+				}
 				break;
 		}
 
@@ -1539,12 +1548,12 @@ decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std
 		switch (_cmd)
 		{
 			case ADD_ITEM:
-			{
-				auto mid = _b.read<u64> ();
-				if (_os)
-					*_os << mid << std::endl;
+				{
+					auto mid = _b.read<u64> ();
+					if (_os)
+						*_os << mid << std::endl;
+				}
 				break;
-			}
 
 			case DELETE_ITEMS:
 			case UPDATE_ITEMS:
@@ -1573,17 +1582,17 @@ decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std
 				break;
 
 			case QUEUE_STAT:
-			{
-				auto mcount = _b.read<u32> ();
-				auto active = _b.read<u32> ();
-				auto locked = _b.read<u32> ();
+				{
+					auto mcount = _b.read<u32> ();
+					auto active = _b.read<u32> ();
+					auto locked = _b.read<u32> ();
 
-				if (_os)
-					*_os << "mcount = " << mcount << "; "
-							"active = " << active << "; "
-							"locked = " << locked << std::endl;
+					if (_os)
+						*_os << "mcount = " << mcount << "; "
+								"active = " << active << "; "
+								"locked = " << locked << std::endl;
+				}
 				break;
-			}
 
 			case GET_ACTIVE_DELETE:
 				if (_b.len () >= sizeof (u32))
@@ -1668,7 +1677,7 @@ decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std
 						type = atoi (_argv[3]);
 
 					//
-					// Формируем запрос на обновление сообщений
+					// Формируем запрос на обновление/разблокировку сообщений
 					//
 					tbuf<> b;
 					b.ensure (3*sizeof (u32) + sizeof (u16) + 2*sizeof (u32) + count*sizeof (u64) + ((type > 0) ? sizeof (u8) : 0)); // Размер сообщения с заголовком
@@ -1702,7 +1711,7 @@ decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std
 							*_os << mid << ' ' << std::string_view ((char*)buf, len) << std::endl;
 
 						//
-						// Пишем идентификаторы сообщений в запрос на обновление
+						// Пишем идентификатор сообщения в запрос
 						//
 						b.write<u64> (mid);
 					}
@@ -1714,7 +1723,7 @@ decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std
 						b.write<u8> (type);
 
 					//
-					// Отправляем запрос на обновление сообщений
+					// Отправляем запрос на обновление/разблокировку сообщений
 					//
 					if (_os)
 						*_os << "send: " << pbuf (std::string_view ((char*)b.ptr (), b.len ())) << std::endl;
@@ -1727,8 +1736,7 @@ decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std
 					}
 
 					//
-					// Принимаем ответ от сервера пока в результате приёма данных
-					// в буфере не появится полный ответ
+					// Принимаем ответ от сервера
 					//
 					if (!recv_reply (_fd, b))
 					{
@@ -1761,7 +1769,7 @@ decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std
 						dlen = strlen (_argv[3]);
 
 					//
-					// Формируем запрос на обновление сообщений
+					// Формируем запрос на обновление/разблокировку сообщений
 					//
 					tbuf<> b;
 					b.ensure (3*sizeof (u32) + sizeof (u16) + 2*sizeof (u32) + count*(sizeof (u64) + sizeof (u16) + dlen)); // Размер сообщения с заголовком
@@ -1795,7 +1803,7 @@ decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std
 							*_os << mid << ' ' << std::string_view ((char*)buf, len) << std::endl;
 
 						//
-						// Пишем идентификатор сообщения в запрос на обновление
+						// Пишем идентификатор сообщения в запрос
 						//
 						b.write<u64> (mid);
 						//
@@ -1807,7 +1815,7 @@ decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std
 					}
 
 					//
-					// Отправляем запрос на обновление сообщений
+					// Отправляем запрос на обновление/разблокировку сообщений
 					//
 					if (_os)
 						*_os << "send: " << pbuf (std::string_view ((char*)b.ptr (), b.len ())) << std::endl;
@@ -1820,8 +1828,7 @@ decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std
 					}
 
 					//
-					// Принимаем ответ от сервера пока в результате приёма данных
-					// в буфере не появится полный ответ
+					// Принимаем ответ от сервера
 					//
 					if (!recv_reply (_fd, b))
 					{
@@ -1930,8 +1937,7 @@ do_requests (const struct sockaddr_in& _saddr, int _cnum, int _rnum, u32 _cmd,
 		}
 
 		//
-		// Принимаем ответ от сервера пока в результате приёма данных
-		// в буфер не загрузится полный ответ
+		// Принимаем ответ от сервера
 		//
 		if (!recv_reply (fd, b))
 		{
