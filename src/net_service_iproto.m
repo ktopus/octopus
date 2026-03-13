@@ -146,9 +146,15 @@ net_ingress_iproto_sended (net_io* _io, ssize_t _r)
 	//
 	if (wbuf->bytes > cfg.output_high_watermark)
 	{
-		say_warn ("%s: output buffer overflow %d(%d), temporarely stop "
-				  "receiving data from %s", __func__, wbuf->bytes,
-				  cfg.output_high_watermark, net_io_peer (_io));
+		//
+		// Выводим сообщение в лог только если до этого приём данных был
+		// запущен, чтобы не забивать лог бессмысленными сообщениями
+		// о возобовлении того, что и так не работает
+		//
+		if (net_io_state (_io)&EV_READ)
+			say_warn ("%s: output buffer overflow %d(%d), temporarely stop "
+					  "receiving data from %s", __func__, wbuf->bytes,
+					  cfg.output_high_watermark, net_io_peer (_io));
 		net_io_stop (_io, EV_READ);
 	}
 

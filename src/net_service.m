@@ -712,8 +712,7 @@ net_service_process (net_service* _self)
 				while ((f&NET_SERVICE_PROCESS_AGAIN) && (acount < cfg.input_again_limit));
 
 				//
-				// Выводим счётчик проходов для обработки запросов одного
-				// соединения
+				// Выводим количество запросов за цикл для одного соединения
 				//
 				stat_aggregate_static (g_statbase, NET_AGAIN, acount);
 
@@ -749,7 +748,7 @@ net_service_process (net_service* _self)
 		}
 
 		//
-		// Выводим счётчик обработанных соединений
+		// Количество соединений за цикл
 		//
 		stat_aggregate_static (g_statbase, NET_PROCESS, pcount);
 	}
