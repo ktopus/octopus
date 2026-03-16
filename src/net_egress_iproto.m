@@ -13,6 +13,16 @@
 
 #include <log_io_recovery.h>
 
+#define STAT(_)                        \
+	_(IPROTO_EGRESS_OP_TIME       , 0) \
+	_(IPROTO_EGRESS_OP_MBOX_TIME  , 1) \
+	_(IPROTO_EGRESS_OP_PROXY_TIME , 2) \
+	_(IPROTO_EGRESS_OP_ORPHAN_TIME, 3)
+
+enum net_service_iproto_stat ENUM_INITIALIZER(STAT);
+static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
+static int g_statbase = -1;
+
 /**
  * @brief Общий список всех установленных исходящих соединений
  *
@@ -170,6 +180,24 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 	}
 
 	//
+	// Длительность ожидания ответа
+	//
+	ev_tstamp dtime = ev_now () - future->tstamp;
+
+	//
+	// Общая статистика об ответах на iproto-запросы
+	//
+	stat_aggregate_static (g_statbase, IPROTO_EGRESS_OP_TIME, dtime);
+
+	//
+	// Предупреждения о превышении времени ожидания ответа на запрос
+	//
+#if CFG_warn_egress_time
+	if (dtime > cfg.warn_egress_time)
+		say_warn ("too long IPROTO_EGRESS_OP:%i %.3f sec", _msg->msg_code, dtime);
+#endif
+
+	//
 	// Диспетчеризация ответа в зависимости от типа дескриптора
 	//
 	switch (future->type)
@@ -179,6 +207,11 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 		//
 		case IPROTO_FUTURE_MBOX:
 			assert (future->mbox);
+
+			//
+			// Статистика по ответам на внутренние запросы
+			//
+			stat_aggregate_static (g_statbase, IPROTO_EGRESS_OP_MBOX_TIME, dtime);
 
 			//
 			// Удаляем запрос из списка ожидания коллектора сообщений
@@ -204,6 +237,11 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 		//
 		case IPROTO_FUTURE_INGRESS:
 			assert (future->from);
+
+			//
+			// Статистика по ответам на проксированые запросы
+			//
+			stat_aggregate_static (g_statbase, IPROTO_EGRESS_OP_PROXY_TIME, dtime);
 
 			//
 			// Удаляем запрос из списка ожидания входящего соединения
@@ -271,6 +309,14 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 		// уже недействительны
 		//
 		case IPROTO_FUTURE_ORPHAN:
+			//
+			// Статистика по ответам на запросы, которые никто не ждёт
+			//
+			stat_aggregate_static (g_statbase, IPROTO_EGRESS_OP_ORPHAN_TIME, dtime);
+
+			//
+			// Предупреждаем об ответе, который пришёл когда его уже не ждут
+			//
 			say_warn ("orphan reply from peer:%s op:0x%x sync:%u",
 					  net_io_peer (_self), _msg->msg_code, _msg->sync);
 		case IPROTO_FUTURE_BLACKHOLE:
@@ -868,6 +914,8 @@ static void
 net_egress_iproto_module_init (void)
 {
 	g_sync2future = mh_u32_init (xrealloc);
+
+	g_statbase = stat_register_static ("stat", g_stat_ops, nelem (g_stat_ops));
 }
 
 static const char* g_module_depend[] = {"iproto", "net/io", NULL};
