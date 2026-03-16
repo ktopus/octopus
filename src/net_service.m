@@ -18,8 +18,9 @@
 	_(NET_READ             , 5) \
 	_(NET_CLIENTS          , 6) \
 	_(NET_PROCESS          , 7) \
-	_(NET_PROCESS_CLOSED   , 8) \
-	_(NET_AGAIN            , 9)
+	_(NET_PROCESS_PROCSD   , 8) \
+	_(NET_PROCESS_CLOSED   , 9) \
+	_(NET_AGAIN            , 10)
 
 enum net_service_stat ENUM_INITIALIZER(STAT);
 static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
@@ -758,6 +759,7 @@ net_service_process (net_service* _self)
 		// Статистика по обработке соединений за цикл
 		//
 		stat_aggregate_static (g_statbase, NET_PROCESS       , ccount + pcount);
+		stat_aggregate_static (g_statbase, NET_PROCESS_PROCSD, pcount         );
 		stat_aggregate_static (g_statbase, NET_PROCESS_CLOSED, ccount         );
 	}
 

@@ -63,7 +63,7 @@ void object_incr_ref_lua (struct tnt_object *_o);
 void object_decr_ref_lua (struct tnt_object *_o);
 
 void object_lock (struct tnt_object* _o);
-void object_yield (struct tnt_object* _o);
+void* object_yield (struct tnt_object* _o);
 void object_unlock (struct tnt_object* _o);
 
 #ifndef OBJECT_FUN_INLINE
