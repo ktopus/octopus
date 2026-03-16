@@ -1524,15 +1524,8 @@ decode_reply (int _fd, u32 _cmd, int _argc, const char* _argv[], tbuf<>& _b, std
 			case QUEUED_INSUFFICIENT_ACTIVE_COUNT:
 			case QUEUED_WRONG_ID:
 				{
-					auto len = _b.len ();
-					auto buf = _b.read_bytes (len);
 					if (_os)
-					{
-						*_os << "wrn: " << (u32)rcode << " (" << decode_retcode (rcode) << ')';
-						if (len > 0)
-							*_os << ' ' << std::string_view ((const char*)buf, len);
-						*_os << std::endl;
-					}
+						*_os << "wrn: " << (u32)rcode << " (" << decode_retcode (rcode) << ')' << std::endl;
 				}
 				break;
 		}

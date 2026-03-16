@@ -214,6 +214,11 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 			//
 			// Перенаправление ответа делаем только для незакрытых соединений
 			//
+			// Это чисто на всякий случай, так как такого никогда не может
+			// случиться поскольку при закрытии соединения запрос будет
+			// переведён в состояние IPROTO_FUTURE_ORPHAN и будет выдано
+			// предупреждение orphan reply from peer
+			//
 			if (!net_io_is_closed (future->from))
 			{
 				//

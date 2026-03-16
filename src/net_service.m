@@ -18,7 +18,8 @@
 	_(NET_READ             , 5) \
 	_(NET_CLIENTS          , 6) \
 	_(NET_PROCESS          , 7) \
-	_(NET_AGAIN            , 8)
+	_(NET_PROCESS_CLOSED   , 8) \
+	_(NET_AGAIN            , 9)
 
 enum net_service_stat ENUM_INITIALIZER(STAT);
 static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
@@ -530,9 +531,13 @@ net_service_process (net_service* _self)
 	//
 	{
 		//
-		// Счётчик обработанных за один цикл соединений
+		// Счётчик соединений, запросы от которых обработаны за один цикл
 		//
 		int pcount = 0;
+		//
+		// Счётчик закрытых за один цикл соединений
+		//
+		int ccount = 0;
 
 		//
 		// Указатель на последнее соединение в очереди используем как метку
@@ -553,6 +558,8 @@ net_service_process (net_service* _self)
 			//
 			if (!io->m_service)
 			{
+				++ccount;
+
 				net_service_depro  (_self, io);
 				net_service_detach (_self, io);
 			}
@@ -748,11 +755,11 @@ net_service_process (net_service* _self)
 		}
 
 		//
-		// Количество соединений за цикл
+		// Статистика по обработке соединений за цикл
 		//
-		stat_aggregate_static (g_statbase, NET_PROCESS, pcount);
+		stat_aggregate_static (g_statbase, NET_PROCESS       , ccount + pcount);
+		stat_aggregate_static (g_statbase, NET_PROCESS_CLOSED, ccount         );
 	}
-
 
 	//
 	// Если очередь пуста или в ней остались только соединения, которым не
