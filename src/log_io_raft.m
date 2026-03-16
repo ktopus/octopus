@@ -5904,11 +5904,7 @@ raft_prevote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data 
 			//
 			// Дедлайн отсутствия сообщений от лидера
 			//
-			// Внимание! Это время должно быть меньше чем время, когда первый
-			//           инстанс начнёт предварительное голосование по своему
-			//           дедлайну
-			//
-			ev_tstamp deadline = ev_now () - leader_timeout () - 0.5*cfg.nop_hb_delay;
+			ev_tstamp deadline = ev_now () - leader_timeout ();
 
 			//
 			// Данный инстанс подтверждает необходимость выборов нового лидера
