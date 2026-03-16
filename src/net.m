@@ -181,10 +181,22 @@ sintoname (const struct sockaddr_in* _addr)
 			return (*p)->name;
 
 		//
-		// Адрес может указывать на порт соединения с feeder'ом
-		// инстанса. В этом случае так же возвращаем данное имя
+		// Адрес может указывать на другие порты соединения с инстансом.
+		// В этом случае так же возвращаем данное имя
 		//
-		if ((*p)->feeder_port > 0)
+		if ((*p)->secondary_port >= 0)
+		{
+			sin.sin_port = htons ((u16)(*p)->secondary_port);
+			if (memcmp (_addr, &sin, sizeof (sin)) == 0)
+				return (*p)->name;
+		}
+		if ((*p)->tertiary_port >= 0)
+		{
+			sin.sin_port = htons ((u16)(*p)->tertiary_port);
+			if (memcmp (_addr, &sin, sizeof (sin)) == 0)
+				return (*p)->name;
+		}
+		if ((*p)->feeder_port >= 0)
 		{
 			sin.sin_port = htons ((u16)(*p)->feeder_port);
 			if (memcmp (_addr, &sin, sizeof (sin)) == 0)
