@@ -448,7 +448,7 @@ stat_accum_add (struct stat_accum* _sa, const struct accum* _av)
 	}
 
 	//
-	// Добавляем данные из _v в ac
+	// Добавляем данные из _av в ac
 	//
 	accum_add (ac, _av);
 }

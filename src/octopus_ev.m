@@ -79,7 +79,7 @@ octopus_ev_invoke_pending ()
 	double dtime = b - a;
 
 #if CFG_warn_loop_time
-	if (cfg.warn_loop_time < dtime)
+	if (dtime > cfg.warn_loop_time)
 		say_warn ("%s: too long loop %.3f sec", __func__, dtime);
 #endif
 
