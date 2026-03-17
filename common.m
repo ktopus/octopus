@@ -154,7 +154,7 @@ box_stat_sum_named (struct Box* _self, const char* _name, int _n, double _v)
 }
 
 void
-box_stat_aggregate_named (struct Box* _self, const char* _name, int _n, double _v)
+box_stat_avg_named (struct Box* _self, const char* _name, int _n, double _v)
 {
 	assert (_self && (_self->statbase > -1));
 

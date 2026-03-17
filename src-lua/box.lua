@@ -99,9 +99,10 @@ __M.key = tpl.key
 local box_stat = stat.new ("lua.box")
 
 --
--- Зарегистрировать вызов функции с типом вызова и кодом ответа
+-- Зарегистрировать вызов функции с типом вызова, временем выполнения
+-- и кодом ответа
 --
-local function add_stat_exec_lua (_name, _wrap, _rcode)
+local function add_stat_exec_lua (_name, _wrap, _rcode, _dtime)
 	assert (type (_name) == "string")
 
 	if _wrap == nil then
@@ -117,10 +118,11 @@ local function add_stat_exec_lua (_name, _wrap, _rcode)
 	end
 
 	_rcode = _rcode or 0
+	_dtime = _dtime or 0.0
 	if _rcode == 0 then
-		box_stat:add1 (_wrap .. "." .. _name .. ".ok")
+		box_stat:avg (_wrap .. "." .. _name .. ".ok", _dtime)
 	else
-		box_stat:add1 (_wrap .. "." .. _name .. "." .. tostring (_rcode))
+		box_stat:avg (_wrap .. "." .. _name .. ".ok", _dtime)
 	end
 end
 
@@ -901,15 +903,15 @@ function __M_box.__entry__ (_name, _out, _req, ...)
 	_req = iproto_ptr_t (_req)
 
 	--
+	-- Засекаем время начала выполнения функции
+	--
+	local a = os.ev_time ()
+
+	--
 	-- Результаты вызова функции
 	--
 	local rcode = nil
 	local res   = nil
-
-	--
-	-- Общее число вызовов функции с заданным именем
-	--
-	box_stat:add1 (_name)
 
 	--
 	-- Получаем код функции с заданным именем
@@ -963,10 +965,20 @@ function __M_box.__entry__ (_name, _out, _req, ...)
 	end
 
 	--
-	-- Общее число завершённых вызовов функции в разрезе способов вызова
-	-- и кодов результата
+	-- Время выполнения функции
 	--
-	add_stat_exec_lua (_name, wrap, rcode)
+	local dtime = 1000.0*(os.ev_time () - a)
+
+	--
+	-- Статистика по общему времени выполнения LUA-функций
+	--
+	box_stat:avg ("cpu", dtime)
+
+	--
+	-- Общее число завершённых вызовов функции в разрезе способов вызова
+	-- и кодов результата с оценкой времени выполнения (в миллисекундах)
+	--
+	add_stat_exec_lua (_name, wrap, rcode, dtime)
 end
 
 --

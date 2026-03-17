@@ -31,7 +31,7 @@ Failed with: {code: 0x2702, message: 'fiber.sleep: can't yield control to other 
 stack traceback:
 	[C]: in function 'sleep'
 	mod/box/src-lua/box/example_proc.lua:390: in function 'proc'
-	mod/box/src-lua/box.lua:945: in function <mod/box/src-lua/box.lua:895>'}
+	mod/box/src-lua/box.lua:947: in function <mod/box/src-lua/box.lua:897>'}
 List of snaps
 =============
 00000000000000000001.snap
