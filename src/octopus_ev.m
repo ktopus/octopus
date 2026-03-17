@@ -72,6 +72,11 @@ octopus_ev_invoke_pending ()
 	ev_invoke_pending ();
 
 	//
+	// Засекаем время чистого выполнения цикла обработки событий
+	//
+	ev_tstamp b = ev_time ();
+
+	//
 	// Чистим память нити обработчика событий (sched) после завершения
 	// очередного цикла
 	//
@@ -81,17 +86,17 @@ octopus_ev_invoke_pending ()
 	//
 	// Засекаем время завершения обработки очереди событий
 	//
-	ev_tstamp b = ev_time ();
+	ev_tstamp c = ev_time ();
 
 	//
 	// Время обработки очереди событий
 	//
-	double dtime = b - a;
+	double dtime = c - a;
 
 #if CFG_warn_loop_time
 	if (dtime > cfg.warn_loop_time)
-		say_warn ("%s: too long loop %.3f sec, events %d", __func__,
-				  dtime, g_octopus_ev_invoke);
+		say_warn ("%s: too long loop %.3f (loop:%.3f gc: %.3f) sec, events %d",
+				  __func__, dtime, b - a, c - b, g_octopus_ev_invoke);
 #endif
 
 	//
