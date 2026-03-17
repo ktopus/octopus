@@ -95,7 +95,7 @@ octopus_ev_invoke_pending ()
 
 #if CFG_warn_loop_time
 	if (dtime > cfg.warn_loop_time)
-		say_warn ("%s: too long loop %.3f (loop:%.3f gc: %.3f) sec, events %d",
+		say_warn ("%s: too long loop:%.3f invoke:%.3f gc:%.3f invoked:%d",
 				  __func__, dtime, b - a, c - b, g_octopus_ev_invoke);
 #endif
 
