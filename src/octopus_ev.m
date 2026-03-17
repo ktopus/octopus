@@ -153,6 +153,29 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 
 	ev_watcher* w = _w;
 	w->cb_revents = _revents;
+
+	//
+	// Чтобы ускорить проверку отключения засечки времени обработки события
+	// запоминаем место его инициализации. Заодно это гарантирует что даже
+	// при удалении события при обработке мы сможем вывести эту строчку в
+	// лог при необходимости
+	//
+#if CFG_warn_ev_time
+	const char* cb_src = NULL;
+	if (cfg.warn_ev_time > BACKEND_MINTIME)
+		cb_src = w->cb_src;
+
+	//
+	// Засекаем время начала обработки события
+	//
+	ev_tstamp a = 0.0;
+	if (cb_src)
+		a = ev_time ();
+#endif
+
+	//
+	// Если данное событие ассоциировано с нитью
+	//
 	if (w->coro)
 	{
 		//
@@ -230,6 +253,18 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	//             область памяти, которая больше не имеет к нему никакого
 	//             отношения!
 	//
+
+	//
+	// Засекаем время завершения обработки события
+	//
+#if CFG_warn_ev_time
+	if (cb_src)
+	{
+		ev_tstamp dtime = ev_time () - a;
+		if (dtime > cfg.warn_ev_time)
+			say_warn ("%s: too long event '%s' %.3f sec", __func__, cb_src, dtime);
+	}
+#endif
 }
 
 #define EV_H <octopus_ev.h>
