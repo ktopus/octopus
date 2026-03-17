@@ -18,9 +18,9 @@
 /**
  * @brief Список констант для сбора статистики по обработке событий
  */
-#define OCTOPUS_EV_STAT(_)   \
-	_(QEV_PROCESS_TIME  , 0) \
-	_(QEV_PROCESS_INVOKE, 1)
+#define OCTOPUS_EV_STAT(_)    \
+	_(QEV_PROCESS_TIME   , 0) \
+	_(QEV_PROCESS_INVOKED, 1)
 
 /**
  * @brief Определяем константы для статических переменных
@@ -40,7 +40,7 @@ static int g_octopus_ev_statbase = -1;
 /**
  * @brief Счётчик событий, обработанных в одном цикле
  */
-static int g_octopus_ev_invoke = -1;
+static int g_octopus_ev_invoked = -1;
 
 #ifdef FIBER_EV_DEBUG
 #define EV_CB_LOG(_p, _to, _arg) fiber_ev_cb ((_p), (_to), (_arg))
@@ -57,7 +57,7 @@ octopus_ev_invoke_pending ()
 	//
 	// Сбрасываем счётчик событий
 	//
-	g_octopus_ev_invoke = 0;
+	g_octopus_ev_invoked = 0;
 
 	//
 	// Засекаем время начала обработки очереди событий после её сбора. То есть
@@ -96,7 +96,7 @@ octopus_ev_invoke_pending ()
 #if CFG_warn_loop_time
 	if (dtime > cfg.warn_loop_time)
 		say_warn ("%s: too long loop:%.3f invoke:%.3f gc:%.3f invoked:%d",
-				  __func__, dtime, b - a, c - b, g_octopus_ev_invoke);
+				  __func__, dtime, b - a, c - b, g_octopus_ev_invoked);
 #endif
 
 	//
@@ -115,7 +115,7 @@ octopus_ev_invoke_pending ()
 	// Статистика, дающая приблизительное представление о числе событий,
 	// обрабатываемых за один цикл
 	//
-	stat_aggregate_static (g_octopus_ev_statbase, QEV_PROCESS_INVOKE, g_octopus_ev_invoke);
+	stat_aggregate_static (g_octopus_ev_statbase, QEV_PROCESS_INVOKED, g_octopus_ev_invoked);
 }
 
 /**
@@ -178,7 +178,7 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	//
 	// Подсчитываем число обработанных событий
 	//
-	++g_octopus_ev_invoke;
+	++g_octopus_ev_invoked;
 
 	//
 	// Чтобы ускорить проверку отключения засечки времени обработки события
