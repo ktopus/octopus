@@ -213,7 +213,7 @@ end
 -- Одно и тоже имя всегда возвращает один и тот же объект статистики,
 -- поэтому можно не заморачиваться при перезагрузках модуля
 --
-local loops_stat = stat.new ("loops")
+local loops_stat = stat.new ("lua.loops")
 
 --
 -- Ожидание следующей итерации заданное время. В _while можно передать
@@ -325,20 +325,23 @@ local function loop_run (_self)
 			--
 			local start = os.ev_time ()
 			local ok, state_or_err, sleep = xpcall (_self.func, dbg.traceback, _self.state, _self.conf)
-			if ok then
-				loops_stat:avg (_self.name, (os.ev_time () - start)*1000)
-			end
-
 			--
 			-- Если в функции возникла ошибка
 			--
 			if not ok then
+				loops_stat:add1 (_self.name .. ".errors")
+
+				--
+				-- Сообщение об ошибке
+				--
 				_self.error = cut_traceback (state_or_err)
 				loop_say_error (_self, "error")
 			--
 			-- Иначе всё нормально
 			--
 			else
+				loops_stat:avg (_self.name, 1000.0*(os.ev_time () - start))
+
 				--
 				-- Если вызываемая функция не вернула время ожидания, то
 				-- считаем его равным секунде

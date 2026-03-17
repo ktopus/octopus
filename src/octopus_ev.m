@@ -16,11 +16,11 @@
 #include <octopus_ev.h>
 
 /**
- * @brief Список констант для определения статического списка переменных
- *        для сбора статистики по обработке событий
+ * @brief Список констант для сбора статистики по обработке событий
  */
-#define OCTOPUS_EV_STAT(_) \
-	_(QEV_PROCESS_TIME, 0)
+#define OCTOPUS_EV_STAT(_)   \
+	_(QEV_PROCESS_TIME  , 0) \
+	_(QEV_PROCESS_EVENTS, 1)
 
 /**
  * @brief Определяем константы для статических переменных
@@ -37,6 +37,11 @@ static const char* const g_octopus_ev_statnames[] = ENUM_STR_INITIALIZER (OCTOPU
  */
 static int g_octopus_ev_statbase = -1;
 
+/**
+ * @brief Счётчик событий, обработанных в одном цикле
+ */
+static int g_octopus_ev_events = -1;
+
 #ifdef FIBER_EV_DEBUG
 #define EV_CB_LOG(_p, _to, _arg) fiber_ev_cb ((_p), (_to), (_arg))
 #else
@@ -49,6 +54,11 @@ static int g_octopus_ev_statbase = -1;
 static void
 octopus_ev_invoke_pending ()
 {
+	//
+	// Сбрасываем счётчик событий
+	//
+	g_octopus_ev_events = 0;
+
 	//
 	// Засекаем время начала обработки очереди событий после её сбора. То есть
 	// это не время одного цикла ev_run, а время обработки собранной очереди
@@ -80,7 +90,8 @@ octopus_ev_invoke_pending ()
 
 #if CFG_warn_loop_time
 	if (dtime > cfg.warn_loop_time)
-		say_warn ("%s: too long loop %.3f sec", __func__, dtime);
+		say_warn ("%s: too long loop %.3f sec, events %d", __func__,
+				  dtime, g_octopus_ev_events);
 #endif
 
 	//
@@ -95,6 +106,11 @@ octopus_ev_invoke_pending ()
 	// много кто это использует (в статистике, например)
 	//
 	stat_aggregate_static (g_octopus_ev_statbase, QEV_PROCESS_TIME, 1000000.0*dtime);
+	//
+	// Статистика, дающая приблизительное представление о числе событий,
+	// обрабатываемых за один цикл
+	//
+	stat_aggregate_static (g_octopus_ev_statbase, QEV_PROCESS_EVENTS, g_octopus_ev_events);
 }
 
 /**
@@ -153,6 +169,11 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 
 	ev_watcher* w = _w;
 	w->cb_revents = _revents;
+
+	//
+	// Подсчитываем число обработанных событий
+	//
+	++g_octopus_ev_events;
 
 	//
 	// Чтобы ускорить проверку отключения засечки времени обработки события
