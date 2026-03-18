@@ -2546,7 +2546,7 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 	u64 nop_count = 0;
 
 	//
-	// Цикл срабатывает каждые nop_submit_delay секунд
+	// Цикл срабатывает каждые nop_submit_delay/2 секунд
 	//
 	for (;;)
 	{
