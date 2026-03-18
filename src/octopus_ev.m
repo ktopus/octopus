@@ -189,6 +189,7 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	//
 #if CFG_warn_ev_time
 	const char* cb_src = NULL;
+	const char* fb_src = NULL;
 	if (cfg.warn_ev_time > BACKEND_MINTIME)
 		cb_src = w->cb_src;
 
@@ -274,6 +275,17 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 		//
 		EV_CB_LOG (w->cb_src, f, _w);
 		fiber_resume (f, _w);
+
+		//
+		// Запоминаем имя нити здесь, так как в процессе выполнения обработки
+		// она могла быть завершена и связанное с ней имя могло быть удалено.
+		// В этом случае она получит имя "зомби"-нити. Сами зомби будут
+		// удаляться в отдельном обработчике, так что здесь можно считать,
+		// что полученное имя гарантировано валидно
+		//
+#if CFG_warn_ev_time
+		fb_src = f->name;
+#endif
 	}
 	else
 	{
@@ -296,7 +308,14 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	{
 		ev_tstamp dtime = ev_time () - a;
 		if (dtime > cfg.warn_ev_time)
-			say_warn ("%s: too long event '%s' %.3f sec", __func__, cb_src, dtime);
+		{
+			if (fb_src)
+				say_warn ("%s: too long event '%s'('%s') %.3f sec", __func__,
+						  cb_src, fb_src, dtime);
+			else
+				say_warn ("%s: too long event '%s' %.3f sec", __func__,
+						  cb_src, dtime);
+		}
 	}
 #endif
 }
