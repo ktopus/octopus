@@ -308,7 +308,7 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	{
 		ev_tstamp dtime = ev_time () - a;
 		if (dtime > cfg.warn_ev_time)
-			say_warn ("%s: too long event:'%s' fb:'%s' %.3f sec", __func__,
+			say_warn ("%s: too long event %s(%s) %.3f sec", __func__,
 					  cb_src, fb_src, dtime);
 	}
 #endif
