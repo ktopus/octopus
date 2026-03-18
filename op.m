@@ -2406,7 +2406,7 @@ box_submit (struct box_txn* _txn)
 	// Расширенная статистика по времени записи в журнал данных транзакций
 	//
 	if ((cfg.box_extended_stat != 0) && (submit_start != 0.0))
-		box_stat_avg_named (_txn->box, "TXN:submit", 10, (ev_time () - submit_start)*1000);
+		box_stat_avg_named (_txn->box, "TXN:submit", 10, 1000.0*(ev_time () - submit_start));
 
 	//
 	// Если данные в журнал не были записаны (здесь submit 0 это ошибка)
