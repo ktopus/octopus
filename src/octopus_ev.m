@@ -189,7 +189,7 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	//
 #if CFG_warn_ev_time
 	const char* cb_src = NULL;
-	const char* fb_src = NULL;
+	const char* fb_src = fiber->name;
 	if (cfg.warn_ev_time > BACKEND_MINTIME)
 		cb_src = w->cb_src;
 
@@ -244,8 +244,8 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 		//
 		if (w->epoch && (f->epoch != w->epoch))
 		{
-			say_error ("%s: there is an event, that associated with fiber in other epoch. "
-					   "Probable there is a bug at %s", __func__, w->cb_src);
+			say_error ("%s: there is an event, that associated with fiber '%s' in other epoch. "
+					   "Probable there is a bug at %s", __func__, f->name, w->cb_src);
 			return;
 		}
 
@@ -254,8 +254,8 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 		//
 		if (fiber_is_cancelled (f))
 		{
-			say_error ("%s: there is an event, that associated with cancelled fiber. "
-					   "Probable there is a bug at %s", __func__, w->cb_src);
+			say_error ("%s: there is an event, that associated with cancelled fiber '%s'. "
+					   "Probable there is a bug at %s", __func__, f->name, w->cb_src);
 			return;
 		}
 
@@ -265,8 +265,8 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 		//
 		if (fiber_flags (f)&FIBER_FLAGS_CRITICAL)
 		{
-			say_error ("%s: there is an event, that associated with fiber in critical phase. "
-					   "Probably there is a bug at %s", __func__, w->cb_src);
+			say_error ("%s: there is an event, that associated with fiber '%s' in critical phase. "
+					   "Probably there is a bug at %s", __func__, f->name, w->cb_src);
 			return;
 		}
 
@@ -278,9 +278,9 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 
 		//
 		// Запоминаем имя нити здесь, так как в процессе выполнения обработки
-		// она могла быть завершена и связанное с ней имя могло быть удалено.
-		// В этом случае она получит имя "зомби"-нити. Сами зомби будут
-		// удаляться в отдельном обработчике, так что здесь можно считать,
+		// она могла быть завершена и связанное с ней имя могло быть удалено
+		// из памяти. В этом случае она получит имя "зомби"-нити. Сами зомби
+		// будут удаляться в отдельном обработчике, так что здесь можно считать,
 		// что полученное имя гарантировано валидно
 		//
 #if CFG_warn_ev_time
@@ -308,14 +308,8 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	{
 		ev_tstamp dtime = ev_time () - a;
 		if (dtime > cfg.warn_ev_time)
-		{
-			if (fb_src)
-				say_warn ("%s: too long event '%s'('%s') %.3f sec", __func__,
-						  cb_src, fb_src, dtime);
-			else
-				say_warn ("%s: too long event '%s' %.3f sec", __func__,
-						  cb_src, dtime);
-		}
+			say_warn ("%s: too long event:'%s' fb:'%s' %.3f sec", __func__,
+					  cb_src, fb_src, dtime);
 	}
 #endif
 }
