@@ -13,7 +13,7 @@ stack traceback:
 	[C]: in function 'error'
 	mod/box/src-lua/box.lua:673: in function 'append_value'
 	mod/box/src-lua/box.lua:728: in function 'append'
-	mod/box/src-lua/box.lua:964: in function <mod/box/src-lua/box.lua:897>'}
+	mod/box/src-lua/box.lua:968: in function <mod/box/src-lua/box.lua:901>'}
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Ощибка упаковки данных, сделанные изменения не должны быть сохранены !
 ! в журнале                                                            !
