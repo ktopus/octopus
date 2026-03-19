@@ -757,7 +757,7 @@ tcp_acceptor (va_list _ap)
 				int optval = 1;
 				if (ioctl (cfd, FIONBIO, &optval) < 0)
 				{
-					say_syserror ("ioctl");
+					say_syserror ("ioctl FIONBIO");
 					close (cfd);
 					continue;
 				}
