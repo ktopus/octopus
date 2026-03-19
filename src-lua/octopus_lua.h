@@ -120,7 +120,7 @@ lua_State* luaO_getL ();
 void luaO_checkctx (lua_State* _L, const char* _fname);
 
 /**
- * @brief Вывод трассировки для виртуальной LUA-машины
+ * @brief Функция трассировки для виртуальной LUA-машины
  */
 int luaO_traceback (lua_State* _L);
 
