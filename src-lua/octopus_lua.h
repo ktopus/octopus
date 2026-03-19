@@ -81,7 +81,7 @@
  * С возвратом указателей на внутренние C-данные (типа struct iproto*) всё
  * проще и можно обойтись без хаков: возвращаем указатель как lua_pushlightuserdata
  * и кастуем его в LUA обёртке функции к нужному типу с помощью ffi.cast (type, ptr).
- * Пример можно посмотреть в iproto.lua:luaO_iproto_egress_op:send.
+ * Пример можно посмотреть в iproto.lua:__egress_op:send.
  *
  * @copyright Mail.RU
  */
