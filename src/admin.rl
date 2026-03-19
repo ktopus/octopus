@@ -330,7 +330,7 @@ admin_ingress_state_get (net_io* _io)
 	// Всегда перезапускаем таймер на новый период
 	//
 	ev_timer_stop  (&s->timeout);
-	ev_timer_set   (&s->timeout, 60.0, 0);
+	ev_timer_set   (&s->timeout, cfg.admin_timeout, 0);
 	ev_timer_start (&s->timeout);
 
 	return s;
@@ -365,6 +365,29 @@ admin_getline (net_io* _io)
 }
 
 /**
+ * @brief Максимально быстро проверяем наличие данных для обработки и
+ *        подключаем и настраиваем таймаут соединения
+ */
+static u16
+admin_preprocess (net_service* _s _unused_, net_io* _io)
+{
+	assert (_io);
+
+	//
+	// Текущее состояние соединения с клиентом (либо получаем текущее либо
+	// инициализируем новое)
+	//
+	admin_ingress_state_get (_io);
+
+	//
+	// В зависимости от наличия данных отправляем соединение на постпроцессинг.
+	// То есть приём входящего соединения (без данных) будет обработан максимально
+	// быстро и воркеры без необходимости запускаться не будут
+	//
+	return (tbuf_len (net_io_rbuf (_io)) != 0) ? NET_SERVICE_POSTPROCESS : 0;
+}
+
+/**
  * @brief Основная процедура обработки запросов от клиента
  *
  * Запрос представляет собой строку, завершающуюся символами '\r' и/или '\n'.
@@ -376,23 +399,17 @@ admin_getline (net_io* _io)
  * результаты выполненных ранее команд будут отправлены клиенту.
  */
 static void
-admin_dispatch (net_service* _s, net_io* _io)
+admin_postprocess (net_service* _s, net_io* _io)
 {
 	assert (_s);
 	assert (_io);
+	assert (tbuf_len (net_io_rbuf (_io)) != 0);
 
 	//
 	// Получение состояния клиента (при подключении клиента состояние создаётся,
 	// в остальных случаях только перезапускается таймер активности)
 	//
 	struct admin_ingress_state* state = admin_ingress_state_get (_io);
-
-	//
-	// Проверяем наличие данных в буфере (буфер может быть пуст если это
-	// реакция на подключение клиента)
-	//
-	if (tbuf_len (net_io_rbuf (_io)) == 0)
-		return;
 
 	//
 	// Проверяем признак закрытия соединения Ctrl-D
@@ -749,7 +766,7 @@ admin_restart (void)
 	if (!g_admin && cfg.admin_addr && primary_pid_locked ())
 	{
 		g_admin = [[net_service alloc] init_with_addr:cfg.admin_addr clients:admin_limit workers:1024];
-		net_service_set (g_admin, NULL, admin_dispatch);
+		net_service_set (g_admin, admin_preprocess, admin_postprocess);
 	}
 
 	//
@@ -791,7 +808,7 @@ admin_restart (void)
 			if (cfg.admin_addr2 && !primary_pid_locked ())
 			{
 				g_admin2 = [[net_service alloc] init_with_addr:cfg.admin_addr2 clients:admin_limit workers:1024];
-				net_service_set (g_admin2, NULL, admin_dispatch);
+				net_service_set (g_admin2, admin_preprocess, admin_postprocess);
 			}
 		}
 	}
@@ -810,15 +827,32 @@ admin_init (void)
  * @brief Приводим адреса к стандартному виду
  */
 static int
-admin_fixup_addr (struct octopus_cfg* _new)
+admin_config_check (struct octopus_cfg* _new)
 {
+	int errors = 0;
+
 	if (net_fixup_addr (&_new->admin_addr, _new->admin_port) < 0)
-		say_warn ("Option 'admin_addr' is overridden by 'admin_port'");
+	{
+		say_error ("%s: option 'admin_addr' is overridden by 'admin_port'", __func__);
+		++errors;
+	}
 
 	if (net_fixup_addr (&_new->admin_addr2, _new->admin_port2) < 0)
-		say_warn ("Option 'admin_addr2' is overridden by 'admin_port2'");
+	{
+		say_error ("%s: option 'admin_addr2' is overridden by 'admin_port2'", __func__);
+		++errors;
+	}
 
-	return 0;
+	//
+	// Проверяем таймаут
+	//
+	if (_new->admin_timeout < 1.0)
+	{
+		say_error ("%s: admin_timeout can't be less than 1 second", __func__);
+		++errors;
+	}
+
+	return (errors > 0) ? -1 : 0;
 }
 
 static const char* g_module_depend[] = {"net/service", NULL};
@@ -828,7 +862,7 @@ static struct tnt_module g_admin_module =
 	.depend       = g_module_depend,
 	.init         = admin_init,
 	.restart      = admin_restart,
-	.check_config = admin_fixup_addr
+	.check_config = admin_config_check
 };
 
 register_module (g_admin_module)
