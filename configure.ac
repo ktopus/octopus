@@ -211,7 +211,7 @@ AC_CC_FLAG_CHECK([-Werror], [WCFLAGS="-Werror $WCFLAGS"])
 AC_CC_FLAG_CHECK([-Wno-implicit-fallthrough], [WCFLAGS="-Wno-implicit-fallthrough $WCFLAGS"])
 AC_CC_FLAG_CHECK([-Wno-enum-conversion], [WCFLAGS="-Wno-enum-conversion $WCFLAGS"])
 AC_CC_FLAG_CHECK([-Wno-dangling-pointer], [WCFLAGS="-Wno-dangling-pointer $WCFLAGS"])
-AC_CC_FLAG_CHECK([-Wno-autological-compare], [WCFLAGS="-Wno-autological-compare $WCFLAGS"])
+AC_CC_FLAG_CHECK([-Wno-tautological-compare], [WCFLAGS="-Wno-tautological-compare $WCFLAGS"])
 AC_CC_FLAG_CHECK([-Wextra], [WCFLAGS="-Wextra $WCFLAGS"])
 AC_SUBST(WCFLAGS)
 
