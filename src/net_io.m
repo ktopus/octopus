@@ -163,7 +163,7 @@ net_io_recv (ev_io* _ev, int _events _unused_)
 			say_debug ("%s: connection closed by peer: %s", __func__, net_io_peer (io));
 
 		//
-		// close может удалить объект
+		// close может удалить объект, поэтому вызываем его последним
 		//
 		[io close];
 	}
