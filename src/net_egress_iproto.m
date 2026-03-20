@@ -702,13 +702,6 @@ net_egress_iproto_received (net_io* _io, ssize_t _bytes _unused_)
 		net_egress_iproto_resolve (self, iproto_get (net_io_rbuf (self)));
 	}
 
-	//
-	// Если входной буфер пуст то сбрасываем его, чтобы отвязать
-	// пул памяти и освободить её
-	//
-	if (tbuf_len (net_io_rbuf (self)) == 0)
-		net_rbuf_reset (net_io_rbuf (self));
-
 	return true;
 }
 

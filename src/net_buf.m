@@ -1124,8 +1124,6 @@ void
 net_rbuf_ltrim (struct tbuf* _rbuf, int _size)
 {
 	tbuf_ltrim (_rbuf, _size);
-	if (tbuf_len (_rbuf) == 0)
-		net_rbuf_reset (_rbuf);
 }
 
 /**

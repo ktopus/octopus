@@ -1514,13 +1514,6 @@ wlog_received (net_io* _io, ssize_t _r)
 			//
 			tbuf_ltrim (rbuf, len);
 		}
-
-		//
-		// Если входной буфер полностью опустошён то сбрасываем его, чтобы
-		// отвязять пул памяти для освобождения
-		//
-		if (tbuf_len (rbuf) == 0)
-			net_rbuf_reset (rbuf);
 	}
 
 	return true;

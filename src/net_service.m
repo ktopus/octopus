@@ -435,13 +435,6 @@ net_service_worker (va_list _ap)
 		net_io_start (io, EV_WRITE);
 
 		//
-		// При этом входной буфер мог быть полностью опустошён. Сбрасываем
-		// его, чтобы отвязять пул памяти для освобождения
-		//
-		if (tbuf_len (net_io_rbuf (io)) == 0)
-			net_rbuf_reset (net_io_rbuf (io));
-
-		//
 		// Освобождаем свою ссылку на соединение
 		//
 		[io release];
@@ -738,14 +731,6 @@ net_service_process (net_service* _self)
 				//
 				if (f&NET_SERVICE_PROCESS_AGAIN)
 					net_service_inpro (_self, io);
-
-				//
-				// Проверяем входной буфер и если он полностью опустошён то
-				// сбрасываем его чтобы быстрее отвязать пул памяти и освободить
-				// его
-				//
-				if (tbuf_len (net_io_rbuf (io)) == 0)
-					net_rbuf_reset (net_io_rbuf (io));
 
 				//
 				// Запускаем отправку данных клиенту

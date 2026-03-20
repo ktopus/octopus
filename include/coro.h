@@ -6,7 +6,7 @@
  *
  * @copyright Mail.RU
  */
-#ifndef	OCTOPUS_CORO_H
+#ifndef OCTOPUS_CORO_H
 #define OCTOPUS_CORO_H
 
 #include <third_party/libcoro/coro.h>
