@@ -55,25 +55,25 @@ Failed with: {code: 0x2702, message: 'fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:23: in function 'proc'
-	mod/box/src-lua/box.lua:945: in function <mod/box/src-lua/box.lua:901>'}
+	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
 # slave.lua("user_proc.error", "0")
 Failed with: {code: 0x2702, message: 'fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:23: in function 'proc'
-	mod/box/src-lua/box.lua:945: in function <mod/box/src-lua/box.lua:901>'}
+	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
 # master.lua_ro("user_proc.error", "0")
 Failed with: {code: 0x2702, message: 'fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:23: in function 'proc'
-	mod/box/src-lua/box.lua:945: in function <mod/box/src-lua/box.lua:901>'}
+	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
 # slave.lua_ro("user_proc.error", "0")
 Failed with: {code: 0x2702, message: 'fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:23: in function 'proc'
-	mod/box/src-lua/box.lua:945: in function <mod/box/src-lua/box.lua:901>'}
+	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
 # slave.lua("user_proc.drop_first_tuple", "0", "5")
 :none
 

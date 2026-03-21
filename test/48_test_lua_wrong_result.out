@@ -11,9 +11,9 @@
 Failed with: {code: 0x2702, message: 'unexpected type of result value: table
 stack traceback:
 	[C]: in function 'error'
-	mod/box/src-lua/box.lua:673: in function 'append_value'
-	mod/box/src-lua/box.lua:728: in function 'append'
-	mod/box/src-lua/box.lua:968: in function <mod/box/src-lua/box.lua:901>'}
+	mod/box/src-lua/box.lua:676: in function 'append_value'
+	mod/box/src-lua/box.lua:731: in function 'append'
+	mod/box/src-lua/box.lua:971: in function <mod/box/src-lua/box.lua:904>'}
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Ощибка упаковки данных, сделанные изменения не должны быть сохранены !
 ! в журнале                                                            !
