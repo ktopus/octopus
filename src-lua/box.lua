@@ -636,7 +636,7 @@ end
 -- её имя не существено
 --
 function __M.with_txn (_uv, _sid, _cb, ...)
-	return with_named_txn (_uv, _sid, "lua.unnamed", _cb, ...)
+	return __M.with_named_txn (_uv, _sid, "lua.unnamed", _cb, ...)
 end
 
 --

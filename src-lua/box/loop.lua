@@ -239,7 +239,7 @@ local function loop (_state, _conf)
 	-- Возвращаем во внешний цикл состояние итерирования по шардам
 	-- и минимальное время ожидания между итерациями
 	--
-	return _state, ((min_sleep_till <= (now + 0.01)) and 0.01 or (min_sleep_till - now))
+	return _state, ((min_sleep_till < (now + 0.01)) and 0.01 or (min_sleep_till - now))
 end
 
 --
