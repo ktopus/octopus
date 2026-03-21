@@ -10,17 +10,15 @@
 #include <net.h>
 #include <net_service_iproto.h>
 
-#define STAT(_)                    \
-	_(IPROTO_STREAM_OP        , 0) \
-	_(IPROTO_STREAM_OP_TIME   , 1) \
-	_(IPROTO_BLOCK_OP         , 2) \
-	_(IPROTO_BLOCK_OP_TIME    , 3) \
-	_(IPROTO_CONNECTED        , 4) \
-	_(IPROTO_CONNECTED_LOCAL  , 5) \
-	_(IPROTO_DISCONNECTED     , 6) \
-	_(IPROTO_WRITTEN          , 7) \
-	_(IPROTO_READ             , 8) \
-	_(IPROTO_CLIENTS          , 9)
+#define STAT(_)                  \
+	_(IPROTO_STREAM_OP_TIME , 0) \
+	_(IPROTO_BLOCK_OP_TIME  , 1) \
+	_(IPROTO_CONNECTED      , 2) \
+	_(IPROTO_CONNECTED_LOCAL, 3) \
+	_(IPROTO_DISCONNECTED   , 4) \
+	_(IPROTO_WRITTEN        , 5) \
+	_(IPROTO_READ           , 6) \
+	_(IPROTO_CLIENTS        , 7)
 
 enum net_service_iproto_stat ENUM_INITIALIZER(STAT);
 static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
@@ -364,11 +362,13 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 		//
 		if (d->flags&NET_SERVICE_IPROTO_NONBLOCK)
 		{
-#ifndef NET_SERVICE_IPROTO_DISABLE_PREPROCESS_STAT
 			//
 			// Засекаем время начала обработки
 			//
-			ev_tstamp start = ev_time ();
+#if CFG_warn_ev_time
+			ev_tstamp a = 0.0;
+			if (cfg.warn_ev_time > BACKEND_MINTIME)
+				a = ev_time ();
 #endif
 
 			//
@@ -410,25 +410,25 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 				iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 			}
 
-			stat_sum_static (g_statbase, IPROTO_STREAM_OP, 1);
-#ifndef NET_SERVICE_IPROTO_DISABLE_PREPROCESS_STAT
+#ifdef CFG_warn_ev_time
+			if (a > 0)
 			{
 				//
 				// Засекаем время завершения обработки
 				//
-				ev_tstamp end = ev_time ();
-				//
-				// Выводим статистику
-				//
-				stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, 1000.0*(end - start));
-#if CFG_warn_cb_time
+				ev_tstamp dtime = ev_time () - a;
+
 				//
 				// Если время работы обработчика превышает верхний предел, заданный в
 				// конфигурации, то выводим предупреждение в лог
 				//
-				if ((end - start) > cfg.warn_cb_time)
-					say_warn ("too long IPROTO_STREAM_OP:%i %.3f sec", msg->msg_code, end - start);
-#endif
+				if (dtime > cfg.warn_cb_time)
+					say_warn ("too long IPROTO_STREAM_OP:%i %.3f sec", msg->msg_code, dtime);
+
+				//
+				// Выводим статистику
+				//
+				stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, 1000.0*dtime);
 			}
 #endif
 
@@ -482,11 +482,13 @@ net_service_iproto_postprocess (net_service* _s, net_io* _io)
 	const struct net_service_iproto_d* d = net_service_iproto_find (self, msg->msg_code);
 	assert (d);
 
-#ifndef NET_SERVICE_IPROTO_DISABLE_POSTPROCESS_STAT
 	//
 	// Засекаем время начала обработки
 	//
-	ev_tstamp start = ev_time ();
+#if CFG_warn_cb_time
+	ev_tstamp a = ev_time ();
+	if (cfg.warn_cb_time > BACKEND_MINTIME)
+		a = ev_time ();
 #endif
 
 	//
@@ -527,25 +529,23 @@ net_service_iproto_postprocess (net_service* _s, net_io* _io)
 	}
 	net_wbuf_destroy (&wbuf);
 
-	stat_sum_static (g_statbase, IPROTO_BLOCK_OP, 1);
-#ifndef NET_SERVICE_IPROTO_DISABLE_POSTPROCESS_STAT
+#if CFG_warn_cb_time
+	if (a > 0.0)
 	{
 		//
 		// Засекаем время завершения обработки
 		//
-		ev_tstamp end = ev_time ();
-		//
-		// ... и выводим статистику
-		//
-		stat_aggregate_static (g_statbase, IPROTO_BLOCK_OP_TIME, 1000.0*(end - start));
-#if CFG_warn_cb_time
+		ev_tstamp dtime = ev_time () - a;
 		//
 		// Если время работы обработчика превышает верхний предел, заданный в
 		// конфигурации, то выводим предупреждение в лог
 		//
-		if ((end - start) > cfg.warn_cb_time)
-			say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, end - start);
-#endif
+		if (dtime > cfg.warn_cb_time)
+			say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, dtime);
+		//
+		// ... и выводим статистику
+		//
+		stat_aggregate_static (g_statbase, IPROTO_BLOCK_OP_TIME, 1000.0*dtime);
 	}
 #endif
 }

@@ -817,7 +817,9 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 		// Засекаем время начала сброса пакета записей на диск
 		//
 #if CFG_warn_wal_time
-		ev_tstamp a = ev_time ();
+		ev_tstamp a = 0.0;
+		if (cfg.warn_wal_time > BACKEND_MINTIME)
+			a = ev_time ();
 #endif
 
 		//
@@ -952,18 +954,16 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 		assert (rows_appended >= rows_confirmed);
 
 #if CFG_warn_loop_time
-		//
-		// Засекаем время завершения сброса пакета записей на диск
-		//
-		ev_tstamp b = ev_time ();
-
-		//
-		// Время сброса пакета записей на диск
-		//
-		double dtime = b - a;
-		if (cfg.warn_wal_time < dtime)
-			say_warn ("%s: too long wal write (%.3f sec) of rows:%"PRIu32"",
-					  __func__, dtime, (rows_confirmed - rows_appended_sys));
+		if (a > 0.0)
+		{
+			//
+			// Время сброса пакета записей на диск
+			//
+			double dtime = ev_time () - a;
+			if (dtime > cfg.warn_wal_time)
+				say_warn ("%s: too long wal write (%.3f sec) of rows:%"PRIu32"",
+						  __func__, dtime, (rows_confirmed - rows_appended_sys));
+		}
 #endif
 
 		//
@@ -1428,14 +1428,52 @@ wlog_received (net_io* _io, ssize_t _r)
 					if (pack->shard_id < MAX_SHARDS)
 						self->m_wstate.scn[pack->shard_id] = reply->scn;
 
-					//
-					// ... и запускаем соответствующую нить с передачей ей ответа
-					// в качестве результата. При этом не важно возникла ошибка
-					// сохранения или нет, нам всё равно надо зафиксировать
-					// результат. При этом пакет, соответствующий данному ответу
-					// будет из очереди удалён в самой нити
-					//
-					fiber_resume (pack->fiber, reply);
+					{
+						//
+						// Нить, которая ожидает результат
+						//
+						// Даже если нить при обработке результата завершится, то
+						// она не будет удалена, а перейдёт в разряд "зомби" и у
+						// неё будет имя, которое можно безопасно использовать.
+						// Пусть это будет и не так информативно, но зато
+						// программа гарантировано не упадёт
+						//
+						// pack после возврата из нити может быть уже недоступен
+						//
+						Fiber* f = pack->fiber;
+
+						//
+						// Засекаем время начала обработки результата сохранения
+						// данных в журнале
+						//
+#if CFG_warn_ev_time
+						ev_tstamp a = 0.0;
+						if (cfg.warn_ev_time > BACKEND_MINTIME)
+							a = ev_time ();
+#endif
+
+						//
+						// ... и запускаем соответствующую нить с передачей ей ответа
+						// в качестве результата. При этом не важно возникла ошибка
+						// сохранения или нет, нам всё равно надо зафиксировать
+						// результат. При этом пакет, соответствующий данному ответу
+						// будет из очереди удалён в самой нити
+						//
+						fiber_resume (f, reply);
+
+						//
+						// Если засекли начало обработки
+						//
+#if CFG_warn_ev_time
+						if (a > 0.0)
+						{
+							ev_tstamp dtime = ev_time () - a;
+							if (dtime > cfg.warn_ev_time)
+								say_warn ("%s: too long wal reply processing %s %.3f sec",
+										  __func__, f->name, dtime);
+						}
+#endif
+					}
 				}
 
 				//

@@ -18,9 +18,10 @@
 /**
  * @brief Список констант для сбора статистики по обработке событий
  */
-#define OCTOPUS_EV_STAT(_)    \
-	_(QEV_PROCESS_TIME   , 0) \
-	_(QEV_PROCESS_INVOKED, 1)
+#define OCTOPUS_EV_STAT(_)        \
+	_(QEV_PROCESS_TIME       , 0) \
+	_(QEV_PROCESS_INVOKED    , 1) \
+	_(QEV_PROCESS_INVOKE_TIME, 2)
 
 /**
  * @brief Определяем константы для статических переменных
@@ -64,7 +65,11 @@ octopus_ev_invoke_pending ()
 	// это не время одного цикла ev_run, а время обработки собранной очереди
 	// событий в одном цикле ev_run
 	//
-	ev_tstamp a = ev_time ();
+#if CFG_warn_loop_time
+	ev_tstamp a = 0.0;
+	if (cfg.warn_loop_time > BACKEND_MINTIME)
+		a = ev_time ();
+#endif
 
 	//
 	// Вызываем стандартный обработчик собранной очереди событий
@@ -74,7 +79,11 @@ octopus_ev_invoke_pending ()
 	//
 	// Засекаем время чистого выполнения цикла обработки событий
 	//
-	ev_tstamp b = ev_time ();
+#if CFG_warn_loop_time
+	ev_tstamp b = 0.0;
+	if (a > 0.0)
+		b = ev_time ();
+#endif
 
 	//
 	// Чистим память нити обработчика событий (sched) после завершения
@@ -83,39 +92,42 @@ octopus_ev_invoke_pending ()
 	assert (fiber == sched);
 	fiber_gc ();
 
-	//
-	// Засекаем время завершения обработки очереди событий
-	//
-	ev_tstamp c = ev_time ();
-
-	//
-	// Время обработки очереди событий
-	//
-	double dtime = c - a;
-
 #if CFG_warn_loop_time
-	if (dtime > cfg.warn_loop_time)
-		say_warn ("%s: too long loop:%.3f invoke:%.3f gc:%.3f invoked:%d",
-				  __func__, dtime, b - a, c - b, g_octopus_ev_invoked);
-#endif
+	if (a > 0.0)
+	{
+		//
+		// Засекаем время завершения обработки очереди событий
+		//
+		ev_tstamp c = ev_time ();
 
-	//
-	// Статистика, дающая приблизительное представление о времени, затраченном
-	// на обработку очереди событий в микросекундах. Не очень точная
-	// величина из-за того, что в разных циклах может обрабатываться самый
-	// разный набор событий, однако интересная для общего контроля
-	//
-	// Пришлось выбирать микросекунды, так как это время часто так мало, что
-	// даже миллисекунды (как в остальных частях программы) слишком крупная
-	// величина. Менять же остальные части программы не хочется, так как уже
-	// много кто это использует (в статистике, например)
-	//
-	stat_aggregate_static (g_octopus_ev_statbase, QEV_PROCESS_TIME, 1000000.0*dtime);
-	//
-	// Статистика, дающая приблизительное представление о числе событий,
-	// обрабатываемых за один цикл
-	//
-	stat_aggregate_static (g_octopus_ev_statbase, QEV_PROCESS_INVOKED, g_octopus_ev_invoked);
+		//
+		// Полное время обработки очереди событий
+		//
+		double dtime = c - a;
+		if (dtime > cfg.warn_loop_time)
+			say_warn ("%s: too long loop:%.3f invoke:%.3f gc:%.3f invoked:%d",
+					  __func__, dtime, b - a, c - b, g_octopus_ev_invoked);
+
+		//
+		// Статистика, дающая приблизительное представление о времени, затраченном
+		// на обработку очереди событий в микросекундах. Не очень точная
+		// величина из-за того, что в разных циклах может обрабатываться самый
+		// разный набор событий, однако интересная для общего контроля особенно
+		// по максимальному значению за период
+		//
+		// Пришлось выбирать микросекунды, так как это время часто так мало, что
+		// даже миллисекунды (как в остальных частях программы) слишком крупная
+		// величина. Менять же остальные части программы не хочется, так как уже
+		// много кто это использует (в статистике, например)
+		//
+		stat_aggregate_static (g_octopus_ev_statbase, QEV_PROCESS_TIME, 1000000.0*dtime);
+		//
+		// Статистика, дающая приблизительное представление о числе событий,
+		// обрабатываемых за один цикл
+		//
+		stat_aggregate_static (g_octopus_ev_statbase, QEV_PROCESS_INVOKED, g_octopus_ev_invoked);
+	}
+#endif
 }
 
 /**
@@ -188,10 +200,8 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	// не удаляются)
 	//
 #if CFG_warn_ev_time
-	const char* cb_src = NULL;
+	const char* cb_src = w->cb_src;
 	const char* fb_src = fiber->name;
-	if (cfg.warn_ev_time > BACKEND_MINTIME)
-		cb_src = w->cb_src;
 
 	//
 	// Засекаем время начала обработки события
@@ -204,7 +214,7 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	// работы программы
 	//
 	ev_tstamp a = 0.0;
-	if (cb_src)
+	if (cfg.warn_ev_time > BACKEND_MINTIME)
 		a = ev_time ();
 #endif
 
@@ -318,12 +328,13 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	// имеет смысла. Впрочем он и не помешает если будет включён
 	//
 #if CFG_warn_ev_time
-	if (cb_src)
+	if (a > 0.0)
 	{
 		ev_tstamp dtime = ev_time () - a;
 		if (dtime > cfg.warn_ev_time)
-			say_warn ("%s: too long event %s(%s) %.3f sec", __func__,
-					  cb_src, fb_src, dtime);
+			say_warn ("%s: too long event processing %s(%s) %.3f sec",
+					  __func__, cb_src, fb_src, dtime);
+		stat_aggregate_static (g_octopus_ev_statbase, QEV_PROCESS_INVOKE_TIME, 1000000.0*dtime);
 	}
 #endif
 }
