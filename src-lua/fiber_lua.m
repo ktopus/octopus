@@ -16,23 +16,27 @@
 /**
  * @brief Враппер для вызова заданной функции LUA в отдельном потоке
  *
- * В качестве аргументов передаётся единственный параметр lua_State* L,
- * не вершине стека которого находится вызываемая в потоке функция LUA без
- * параметров.
+ * В качестве аргументов передаётся имя нити, которое распределено в
+ * свободной памяти и lua_State* L, на вершине стека которого находится
+ * вызываемая в потоке функция LUA без параметров.
  */
 static void
 luaO_fiber_trampoline (va_list _ap)
 {
-	lua_State* L = va_arg (_ap, lua_State*);
+	char*       name = va_arg (_ap, char*);
+	lua_State*  L    = va_arg (_ap, lua_State*);
+
 	@try
 	{
 		luaO_tcall (L, 0);
 	}
 	@catch (Error* e)
 	{
-		say_error ("%s: %s", __func__, [e reason]);
+		say_error ("%s: [%s] %s", __func__, name, [e reason]);
 		[e release];
 	}
+
+	free (name);
 }
 
 /**
@@ -44,27 +48,70 @@ luaO_fiber_create (lua_State* _L)
 	assert (_L);
 
 	//
-	// На стеке должен быть только один параметр
+	// На стеке может быть только один или два параметр
 	//
-	if (lua_gettop (_L) != 1)
+	if ((lua_gettop (_L) != 1) && (lua_gettop (_L) != 2))
 	{
-		lua_pushliteral (_L, "fiber.create expect only one arg");
+		lua_pushliteral (_L, "fiber.create expect only one or two args");
 		lua_error (_L);
 	}
 
 	//
-	// ... и это должна быть LUA-функция
+	// Первым должна быть LUA-функция
 	//
 	if (!lua_isfunction (_L, 1))
 	{
-		lua_pushliteral (_L, "fiber.create: arg is not a function");
+		lua_pushliteral (_L, "fiber.create: first arg is not a function");
 		lua_error (_L);
 	}
 
 	//
-	// Запускаем новую нить для вызова функции в потоке LUA
+	// Генерируемое имя нити
 	//
-	Fiber* f = fiber_create ("lua", luaO_fiber_trampoline, _L);
+	char* name = NULL;
+
+	//
+	// Второй параметр может отсутствовать или быть nil
+	//
+	if ((lua_gettop (_L) == 1) || lua_isnil (_L, 2))
+	{
+		name = strcpy (xmalloc (4), "lua");
+	}
+	//
+	// Или быть строкой
+	//
+	else if (lua_isstring (_L, 2))
+	{
+		size_t slen = 0;
+		const char* sname = lua_tolstring (_L, 2, &slen);
+
+		name = xmalloc (4 + slen + 1);
+		memcpy (name, "lua/", 4);
+		memcpy (name + 4, sname, slen);
+		name[4 + slen] = '\0';
+	}
+	//
+	// Иначе это ошибка
+	//
+	else
+	{
+		lua_pushliteral (_L, "fiber.create: second arg is not a nil or string");
+		lua_error (_L);
+	}
+
+	//
+	// Убираем имя со стека, так как он будет передан в luaO_tcall и
+	// должен содержать только одну функцию без параметров
+	//
+	if (lua_gettop (_L) == 2)
+		lua_remove (_L, 2);
+
+	//
+	// Запускаем новую нить для вызова функции в потоке LUA с заданным
+	// именем, которое распределено в свободной памяти и будет удалено
+	// при завершении нити
+	//
+	Fiber* f = fiber_create (name, luaO_fiber_trampoline, name, _L);
 	assert (f);
 
 	//

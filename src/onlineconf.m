@@ -19,6 +19,7 @@
 #include <cfg/octopus.h>
 #include <assoc.h>
 #include <say.h>
+#include <fiber.h>
 
 #include <octopus_ev.h>
 #if CFG_lua_path
@@ -458,8 +459,34 @@ onlineconf_callback_do (const char* _name)
 {
 	assert (_name);
 
+	//
+	// Засекаем время начала обработки загруженной конфигурации
+	//
+#if CFG_warn_ev_time
+	ev_tstamp a = 0.0;
+	if (cfg.warn_ev_time > BACKEND_MINTIME)
+		a = ev_time ();
+#endif
+
+	//
+	// Как правило на конфигурации висит только один обработчик, поэтому
+	// с контролем времени выполнения каждого не заморачиваемся
+	//
 	for (int i = 0; i < g_onlineconf_callbacks_n; ++i)
 		g_onlineconf_callbacks[i] (_name);
+
+	//
+	// Если засекли начало обработки
+	//
+#if CFG_warn_ev_time
+	if (a > 0.0)
+	{
+		ev_tstamp dtime = ev_time () - a;
+		if (dtime > cfg.warn_ev_time)
+			say_warn ("%s: too long processing of %s %.3f sec",
+					  __func__, _name, dtime);
+	}
+#endif
 }
 
 /**

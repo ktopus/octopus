@@ -713,7 +713,44 @@ log_entry_resume (struct log_entry* _le, u32 _flags, void* _w, bool _rv)
 							"ssn:%"PRIu64, __func__, w->waiter->name, w->flags,
 							w->waitat, w->waitln, _le->ssn);
 
-				fiber_resume (w->waiter, _w);
+				//
+				// Нить, которая ожидает результат
+				//
+				// Даже если нить при обработке результата завершится, то
+				// она не будет удалена, а перейдёт в разряд "зомби" и у
+				// неё будет имя, которое можно безопасно использовать.
+				// Пусть это будет и не так информативно, но зато
+				// программа гарантировано не упадёт
+				//
+				// w после возврата из нити может быть уже недоступен
+				//
+				Fiber* f = w->waiter;
+
+
+				//
+				// Засекаем время начала обработки результата сохранения
+				// данных в журнале
+				//
+#if CFG_warn_ev_time
+				ev_tstamp a = 0.0;
+				if (cfg.warn_ev_time > BACKEND_MINTIME)
+					a = ev_time ();
+#endif
+
+				fiber_resume (f, _w);
+
+				//
+				// Если засекли начало обработки
+				//
+#if CFG_warn_ev_time
+				if (a > 0.0)
+				{
+					ev_tstamp dtime = ev_time () - a;
+					if (dtime > cfg.warn_ev_time)
+						say_warn ("%s: too long log entry resume reverse processing %s %.3f sec",
+								  __func__, f->name, dtime);
+				}
+#endif
 			}
 		}
 	}
@@ -728,7 +765,43 @@ log_entry_resume (struct log_entry* _le, u32 _flags, void* _w, bool _rv)
 							__func__, w->waiter->name, w->flags, w->waitat, w->waitln,
 							_le->ssn);
 
-				fiber_resume (w->waiter, _w);
+				//
+				// Нить, которая ожидает результат
+				//
+				// Даже если нить при обработке результата завершится, то
+				// она не будет удалена, а перейдёт в разряд "зомби" и у
+				// неё будет имя, которое можно безопасно использовать.
+				// Пусть это будет и не так информативно, но зато
+				// программа гарантировано не упадёт
+				//
+				// w после возврата из нити может быть уже недоступен
+				//
+				Fiber* f = w->waiter;
+
+				//
+				// Засекаем время начала обработки результата сохранения
+				// данных в журнале
+				//
+#if CFG_warn_ev_time
+				ev_tstamp a = 0.0;
+				if (cfg.warn_ev_time > BACKEND_MINTIME)
+					a = ev_time ();
+#endif
+
+				fiber_resume (f, _w);
+
+				//
+				// Если засекли начало обработки
+				//
+#if CFG_warn_ev_time
+				if (a > 0.0)
+				{
+					ev_tstamp dtime = ev_time () - a;
+					if (dtime > cfg.warn_ev_time)
+						say_warn ("%s: too long log entry resume processing %s %.3f sec",
+								  __func__, f->name, dtime);
+				}
+#endif
 			}
 		}
 	}
