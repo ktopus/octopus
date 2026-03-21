@@ -90,7 +90,7 @@ local function loop (_state, _conf)
 	-- Если подходящего шарда нет, то завершаем итерацию с возвратом пустого
 	-- состояния и максимального времени между итерациями
 	--
-	if ushardn == -1 then
+	if ushardn < 0 then
 		return nil, end_sleep
 	end
 
@@ -148,7 +148,7 @@ local function loop (_state, _conf)
 		-- Если время ожидания между итерациями для данного шарда истекло,
 		-- то запускаем заданную функцию обработки
 		--
-		if sleep_till <= now then
+		if sleep_till < now then
 			--
 			-- Запускаем функцию в рамках транзакции. Транзакция вернёт
 			-- признак ошибки, состояние для следующей итерации или сообщение
@@ -171,7 +171,8 @@ local function loop (_state, _conf)
 				-- до следующей итерации по данному шарду в максимальное
 				-- значение
 				--
-				state_or_err, sleep = nil, end_sleep
+				state_or_err = nil
+				sleep = end_sleep
 			end
 
 			--
@@ -217,13 +218,13 @@ local function loop (_state, _conf)
 	-- очередного шарда не задано время ожидания (то есть пока не был
 	-- завершён один проход по всем подходящим шардам)
 	--
-	until (ushardn == -1) or sleeps[ushardn]
+	until (ushardn < 0) or sleeps[ushardn]
 
 	--
 	-- Если шардов для итерирования нет, то переходим к ожиданию
 	-- в течении максимального времени
 	--
-	if ushardn == -1 then
+	if ushardn < 0 then
 		return nil, end_sleep
 	end
 
@@ -238,7 +239,7 @@ local function loop (_state, _conf)
 	-- Возвращаем во внешний цикл состояние итерирования по шардам
 	-- и минимальное время ожидания между итерациями
 	--
-	return _state, ((min_sleep_till <= (now + 0.001)) and 0.001 or (min_sleep_till - now))
+	return _state, ((min_sleep_till <= (now + 0.01)) and 0.01 or (min_sleep_till - now))
 end
 
 --

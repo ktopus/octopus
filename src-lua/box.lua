@@ -584,7 +584,7 @@ function __M.with_named_txn (_uversion, _sid, _name, _cb, ...)
 	--
 	local txn = blb._txn_alloc (_sid, _name)
 	if txn == nil then
-		return false, "can't start transaction '" .. _name .. "'"
+		return false, "can't start transaction '" .. _name .. "'", 0.0
 	end
 
 	--
@@ -596,12 +596,15 @@ function __M.with_named_txn (_uversion, _sid, _name, _cb, ...)
 	if u == nil then
 		ffi.C.box_rollback (txn)
 		return false, "can't open shard with version " .. _uversion ..
-						" for txn '" .. _name .. "'"
+						" for txn '" .. _name .. "'", 0.0
 	end
 
 	--
 	-- Запускаем заданную функцию с перехватом ошибок и трассировкой стека
 	-- с упаковкой результатов в виде таблицы с целочисленными индексами
+	--
+	-- Первым элементов всегда будет признак наличия или отсутствия
+	-- исключения
 	--
 	local rs = {xpcall (_cb, dbg.traceback, u, ...)}
 	--
@@ -613,7 +616,7 @@ function __M.with_named_txn (_uversion, _sid, _name, _cb, ...)
 	if rs[1] then
 		if blb._submit (txn) < 0 then
 			ffi.C.box_rollback (txn)
-			return false, "can't submit transaction '" .. _name .. "'"
+			return false, "can't submit transaction '" .. _name .. "'", 0.0
 		else
 			ffi.C.box_commit (txn)
 		end

@@ -510,6 +510,10 @@ local function loop_inner (_u, _key, _conf)
 	-- шагами итерирования так чтобы среднее количество обрабатываемых записей
 	-- в секунду приблизительно равнялась заданной в конфигурации
 	--
+	-- Минимальное ожидание между циклами жёстко установлено в 0.01 секунды
+	-- в fiber.lua:loop_sleep, поэтому здесь этот параметр не контролируем
+	--
+	local sleep = 1
 	if _conf.encount == "batch" then
 		sleep = (#batch + 1)*_conf.batch_size/((_conf.batch_size + 1)*expires_per_second)
 	elseif _conf.encount == "filter" then
