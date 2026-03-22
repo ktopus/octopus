@@ -65,7 +65,8 @@ enum salloc_error {
 
 extern int salloc_error;
 
-void salloc_init(size_t size, size_t minimal, double factor);
+size_t salloc_init (size_t size, size_t minimal, double factor);
+bool salloc_hugepage (size_t _size);
 void salloc_destroy(void);
 void slab_cache_init(struct slab_cache *cache, size_t item_size, enum arena_type type, const char *name);
 void *slab_cache_alloc(struct slab_cache *cache);

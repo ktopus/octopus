@@ -254,7 +254,14 @@ local function loop_sleep (_self, _sleep, _while)
 		-- Цикл можно принудительно снять с ожидания либо с помощью
 		-- wake (..., nil) либо с помощью cancel
 		--
-		if (__M.sleep (1) < 0) and (__M.is_cancelled (__M.current ()) ~= 0) then
+		if __M.sleep (1) < 0 then
+			return
+		end
+
+		--
+		-- Проверяем признак немедленного завершения нити
+		--
+		if __M.is_cancelled (__M.current ()) ~= 0 then
 			return
 		end
 

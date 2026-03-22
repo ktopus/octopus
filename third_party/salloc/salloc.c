@@ -294,9 +294,8 @@ arena_alloc(struct arena *arena)
 	return ptr;
 }
 
-/* if size > 0 then fixed_arena is configured and used for slab_cache series  */
-void
-salloc_init(size_t size, size_t minimal, double factor)
+size_t
+salloc_init (size_t size, size_t minimal, double factor)
 {
 #if HAVE_PAGE_SIZE
 	page_size = PAGE_SIZE;
@@ -307,23 +306,60 @@ salloc_init(size_t size, size_t minimal, double factor)
 #endif
 	assert(sizeof(struct slab) <= page_size);
 
-	if (size > 0) {
-		size -= size % SLAB_SIZE; /* round to size of max slab */
-		if (size < SLAB_SIZE * 2)
-			size = SLAB_SIZE * 2;
+	//
+	// Если задан размер фиксированной области памяти
+	//
+	if (size > 0)
+	{
+		//
+		// Округляем заданный размер до максимального размера страницы в
+		// большую сторону
+		//
+		size = (size/SLAB_SIZE + ((size%SLAB_SIZE != 0) ? 1 : 0))*SLAB_SIZE;
+		//
+		// Минимально возможный размер фиксированной памяти не менее двух
+		// максимальных размеров страницы
+		//
+		if (size < SLAB_SIZE*2)
+			size = SLAB_SIZE*2;
 
-		if (!arena_init(fixed_arena, size))
-			panic_syserror("salloc_init: can't initialize arena");
+		if (!arena_init (fixed_arena, size))
+			panic_syserror ("salloc_init: can't initialize arena");
 	}
 
-	if (!arena_init(grow_arena, 0))
-		panic_syserror("salloc_init: can't initialize arena");
+	if (!arena_init (grow_arena, 0))
+		panic_syserror ("salloc_init: can't initialize arena");
 
-	slab_cache_series_init(size > 0 ? SLAB_FIXED : SLAB_GROW,
-			       MAX(sizeof(void *), minimal), factor);
+	slab_cache_series_init ((size > 0) ? SLAB_FIXED : SLAB_GROW, MAX (sizeof (void*), minimal), factor);
 	if (size > 0)
-		say_info("slab allocator configured, fixed_arena:%.1fGB",
-			 size / (1024. * 1024 * 1024));
+		say_info ("slab allocator configured, fixed_arena:%.1fGB", size/(1024.0*1024.0*1024.0));
+
+	return size;
+}
+
+bool
+salloc_hugepage (size_t _size)
+{
+	//
+	// Проверяем, что задана аллокация фиксированной памяти и что она
+	// аллоцирована и что это именно та память, которой нужно управлять
+	// с использованием HUGEPAGE
+	//
+	if ((_size == 0) || (_size != fixed_arena->size) || !fixed_arena->base)
+		return false;
+
+#ifdef HAVE_MADVISE
+	//
+	// Включаем режим HUGEPAGE. Здесь можно было бы отключать MADV_DONTNEED
+	// для полностью освобождённых slab-блоков, чтобы в sfree не делать лишний
+	// системный вызов. Однако заранее не известен размер этих HUGEPAGE и
+	// поэтому пусть система разбирается сама что ей освобождать, а что нет
+	//
+	if (madvise (fixed_arena->base, _size, MADV_HUGEPAGE) != 0)
+		return false;
+#endif
+
+	return true;
 }
 
 void
