@@ -1972,37 +1972,47 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
  * причём только для операций, которые выполняют запись в журнал. Операции
  * выборки данных измеряются отдельно.
  */
-static ev_tstamp
+ev_tstamp
 txn_stat_cpu (struct box_txn* _txn)
 {
 	assert (_txn);
 
-	if ((cfg.box_extended_stat != 0) && _txn->name)
+	if (cfg.box_extended_stat != 0)
 	{
-		struct tbuf name = TBUF (NULL, 0, fiber->pool);
+		//
+		// Вычисляем время выполнения расчётной части транзакции
+		//
+		ev_tstamp now   = ev_time ();
+		ev_tstamp dtime = 1000.0*(now - _txn->start);
 
 		//
-		// Вычисляем время выполенния транзакции
+		// Базовая статистика
 		//
-		ev_tstamp now = ev_time ();
-		ev_tstamp diff = 1000.0*(now - _txn->start);
+		box_stat_avg_named (_txn->box, "TXN:cpu", 7, dtime);
 
 		//
-		// Имя статистики
+		// Дополнительная статистика для именованных транзакций
 		//
-		tbuf_append (&name, _txn->name, _txn->namelen);
-		tbuf_append_lit (&name, ":cpu");
+		if (_txn->name)
+		{
+			//
+			// Имя статистики
+			//
+			struct tbuf name = TBUF (NULL, 0, fiber->pool);
+			tbuf_append_lit (&name, "TXN:");
+			tbuf_append (&name, _txn->name, _txn->namelen);
+			tbuf_append_lit (&name, ":cpu");
 
-		//
-		// Собираем статистику
-		//
-		box_stat_avg_named (_txn->box, name.ptr, tbuf_len (&name), diff);
-		box_stat_avg_named (_txn->box, "TXN:cpu", 7, diff);
+			//
+			// Статистика по имени транзакции
+			//
+			box_stat_avg_named (_txn->box, name.ptr, tbuf_len (&name), dtime);
+		}
 
 		return now;
 	}
 
-	return 0;
+	return 0.0;
 }
 
 /**
@@ -2193,19 +2203,22 @@ box_rollback (struct box_txn* _txn)
 		//
 		// Дополнительная статистика для именованных транзакций по откатам
 		//
-		if ((cfg.box_extended_stat != 0) && _txn->name)
+		if ((cfg.box_extended_stat != 0))
 		{
-			struct tbuf buf = TBUF (NULL, 0, fiber->pool);
-
-			tbuf_append (&buf, _txn->name, _txn->namelen);
-			tbuf_append_lit (&buf, ":rollback");
-
-			box_stat_sum_named (_txn->box, buf.ptr, tbuf_len (&buf), 1);
 			box_stat_sum_named (_txn->box, "TXN:rollback", 12, 1);
+			if (_txn->name)
+			{
+				struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+				tbuf_append_lit (&buf, "TXN:");
+				tbuf_append (&buf, _txn->name, _txn->namelen);
+				tbuf_append_lit (&buf, ":rollback");
+
+				box_stat_sum_named (_txn->box, buf.ptr, tbuf_len (&buf), 1);
+			}
 		}
 
 		//
-		// Завершаем транзакцию с записью общей статистики
+		// Завершаем транзакцию
 		//
 		txn_cleanup (_txn);
 	}
@@ -2405,7 +2418,7 @@ box_submit (struct box_txn* _txn)
 	//
 	// Расширенная статистика по времени записи в журнал данных транзакций
 	//
-	if ((cfg.box_extended_stat != 0) && (submit_start != 0.0))
+	if (submit_start > 0.0)
 		box_stat_avg_named (_txn->box, "TXN:submit", 10, 1000.0*(ev_time () - submit_start));
 
 	//
@@ -2539,13 +2552,13 @@ box_proc_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data 
 		//
 		// Имя статистической переменной
 		//
-		tbuf_append_lit (&txnname, "exec_lua.");
+		tbuf_append_lit (&txnname, "EXEC_LUA.");
 		tbuf_append (&txnname, proc, len);
 
 		//
 		// Заменяем символы '.' на символы '-' только в имени вызываемой процедуры
 		//
-		char* p = txnname.ptr + sizeof ("exec_lua");
+		char* p = txnname.ptr + sizeof ("EXEC_LUA");
 		while ((p = strchr (p + 1, '.')) != NULL)
 			*p = '-';
 	}

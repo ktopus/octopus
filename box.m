@@ -1467,10 +1467,14 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 			// репликации данных с лидера
 			//
 			struct box_txn txn = {
-				.txn  = {.type = BOX_OP_TXN_TYPE},
-				.box  = self,
-				.mode = RW,
-				.ops  = TAILQ_HEAD_INITIALIZER (txn.ops)
+				.txn     = {.type = BOX_OP_TXN_TYPE},
+				.box     = self,
+				.mode    = RW,
+				.ops     = TAILQ_HEAD_INITIALIZER (txn.ops),
+				.name    = "APPLY",
+				.namelen = 5,
+				.start   = ev_time (),
+				.fiber   = fiber
 			};
 			fiber->txn = &txn.txn;
 			@try
@@ -1528,6 +1532,12 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 				{
 					return;
 				}
+
+				//
+				// Замеряем время выполнения транзакции. Здесь нас интересует
+				// только работа процессора, так как это обратная загрузка
+				//
+				txn_stat_cpu (&txn);
 
 				//
 				// Фиксируем выполнение операции
