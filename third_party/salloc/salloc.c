@@ -29,16 +29,14 @@
 #endif
 
 #if defined(__SANITIZE_ADDRESS__)
-void __asan_poison_memory_region(void const volatile* _addr, size_t _size, int _magic);
-void __asan_unpoison_memory_region(void const volatile* _addr, size_t _size);
-#define ASAN_POISON_MEMORY_REGION(_addr, _size, _magic) __asan_poison_memory_region((_addr), (_size), (_magic))
+void __asan_poison_memory_region (void const volatile* _addr, size_t _size);
+void __asan_unpoison_memory_region (void const volatile* _addr, size_t _size);
+#define ASAN_POISON_MEMORY_REGION(_addr, _size) __asan_poison_memory_region((_addr), (_size))
 #define ASAN_UNPOISON_MEMORY_REGION(_addr, _size) __asan_unpoison_memory_region((_addr), (_size))
 #else
-#define ASAN_POISON_MEMORY_REGION(_addr, _size, _magic) ((void)(_addr), (void)(_size), (void)(_magic))
+#define ASAN_POISON_MEMORY_REGION(_addr, _size) ((void)(_addr), (void)(_size))
 #define ASAN_UNPOISON_MEMORY_REGION(_addr, _size) ((void)(_addr), (void)(_size))
 #endif
-
-#define SA_BYTE (0xfc)
 
 #if defined(__SANITIZE_ADDRESS__)
 uint8_t g_red_zone[8] = {0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa};
@@ -694,7 +692,7 @@ format_slab (struct slab_cache* _cache, struct slab* _slab)
 	_slab->used  = 0;
 	_slab->brk   = _slab + 1;
 
-	ASAN_POISON_MEMORY_REGION (_slab->brk, SLAB_SIZE - sizeof (*_slab), SA_BYTE);
+	ASAN_POISON_MEMORY_REGION (_slab->brk, SLAB_SIZE - sizeof (*_slab));
 
 	TAILQ_INSERT_HEAD (&_cache->slabs, _slab, cache_link);
 	TAILQ_INSERT_HEAD (&_cache->partial_populated_slabs, _slab, cache_partial_link);
@@ -742,7 +740,7 @@ slab_validate (void)
 
 				ASAN_UNPOISON_MEMORY_REGION (p, sizeof (p->next));
 				p = p->next;
-				ASAN_POISON_MEMORY_REGION (p, sizeof (p->next), SA_BYTE);
+				ASAN_POISON_MEMORY_REGION (p, sizeof (p->next));
 			}
 		}
 	}
@@ -865,7 +863,7 @@ slab_cache_alloc (struct slab_cache* _cache)
 
 		ASAN_UNPOISON_MEMORY_REGION (item, slab->cache->item_size + sizeof (g_red_zone));
 		memcpy ((void*)item + _cache->item_size, g_red_zone, sizeof (g_red_zone));
-		ASAN_POISON_MEMORY_REGION ((void*)item + slab->cache->item_size, sizeof (g_red_zone), SA_BYTE);
+		ASAN_POISON_MEMORY_REGION ((void*)item + slab->cache->item_size, sizeof (g_red_zone));
 	}
 
 	assert (valid_item (slab, item));
@@ -940,7 +938,7 @@ sfree (void* _ptr)
 		TAILQ_INSERT_TAIL (&cache->partial_populated_slabs, slab, cache_partial_link);
 
 	item->next = slab->free;
-	ASAN_POISON_MEMORY_REGION (item, slab->cache->item_size, SA_BYTE);
+	ASAN_POISON_MEMORY_REGION (item, slab->cache->item_size);
 
 	cache->arena->item_used -= cache->item_size + sizeof (g_red_zone);
 	slab->used -= cache->item_size + sizeof (g_red_zone);
@@ -952,7 +950,7 @@ sfree (void* _ptr)
 	//
 	if (slab->items == 0)
 	{
-		ASAN_POISON_MEMORY_REGION (slab + 1, SLAB_SIZE - sizeof (*slab), SA_BYTE);
+		ASAN_POISON_MEMORY_REGION (slab + 1, SLAB_SIZE - sizeof (*slab));
 
 		//
 		// Удалем его из списка частично заполненных и общего списка блоков
