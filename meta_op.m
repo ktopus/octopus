@@ -320,10 +320,14 @@ drop_osp (struct object_space* _osp, u32 _blimit)
 	}
 
 	//
-	// Проходим по всему списку индексов таблицы и удаляем их
+	// Проходим по массиву индексов таблицы и удаляем их
 	//
-	foreach_index (idx, _osp)
+	for (Index* idx = _osp->index[0]; idx;)
+	{
+		Index* nidx = idx->next;
 		[idx free];
+		idx = nidx;
+	}
 
 	//
 	// Окончательно очищаем память, которую занимала таблица

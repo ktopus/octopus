@@ -23,15 +23,16 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-#import <objc.h>
-#import <assert.h>
+#include <objc.h>
+#include <assert.h>
 
-#import <salloc.h>
-#import <say.h>
-#import <net_io.h>
+#include <salloc.h>
+#include <say.h>
+#include <net_io.h>
 
-#import <mod/box/common.h>
-#import <mod/box/tuple.h>
+#include <mod/box/common.h>
+#include <mod/box/tuple.h>
+#include <mod/box/op.h>
 
 /**
  * @brief Заглушка для настройки пула распределителя памяти
@@ -395,6 +396,17 @@ phi_free (struct box_phi* _phi)
 void
 phi_cell_free (struct box_phi_cell* _cell)
 {
+	assert (_cell && _cell->bop);
+
+	//
+	// Убираем изменение из списка изменений, привязанных к операции
+	//
+	TAILQ_REMOVE (&_cell->bop->cells, _cell, bop_link);
+	bzero (&_cell->bop_link, sizeof (_cell->bop_link));
+
+	//
+	// Удаляем изменение из памяти
+	//
 	sfree (_cell);
 }
 

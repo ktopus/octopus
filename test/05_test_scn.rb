@@ -1,5 +1,9 @@
 #!/usr/bin/ruby
 # coding: utf-8
+#
+# FIXME: не проходит при сборке с --enable-sanitize из-за проблем запуска с
+#        --cat и утечек памяти
+#
 
 $: << File.dirname($0) + '/lib'
 require 'run_env_box'
