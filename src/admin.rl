@@ -538,7 +538,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 					}
 					else if (info_string)
 					{
-						char buf[strend - strstart];
+						char buf[strend - strstart + 1];
 						memcpy (buf, strstart, strend - strstart);
 						buf[strend - strstart] = '\0';
 						rcvr_info (&out, buf);

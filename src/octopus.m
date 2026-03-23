@@ -1195,7 +1195,7 @@ octopus(int argc, char **argv)
 
 #if CFG_snap_dir && CFG_wal_dir
 	if (gopt_arg(opt, 'C', &cat_filename)) {
-		salloc_init(0, 0, 0);
+		salloc_init(0, 0, 0, false);
 		fiber_init(NULL);
 		set_proc_title("cat %s", cat_filename);
 		gopt_arg(opt, 'c', &cfg_filename);
@@ -1291,6 +1291,7 @@ octopus(int argc, char **argv)
 
 			xdir_free (g_wlog_dir);
 			xdir_free (g_snap_dir);
+
 			return r;
 		}
 
@@ -1565,15 +1566,8 @@ octopus(int argc, char **argv)
 		panic ("%s: slab_alloc_slab_power too small", __func__);
 	else if (CFG_SLAB_SIZE > 32*1024*1024)
 		panic ("%s: slab_alloc_slab_power too big", __func__);
-	fixed_arena = salloc_init (fixed_arena, cfg.slab_alloc_minimal, cfg.slab_alloc_factor);
+	salloc_init (fixed_arena, cfg.slab_alloc_minimal, cfg.slab_alloc_factor, cfg.slab_arena_hugepage != 0);
 	stat_register_callback ("slab", slab_stat_report_cb, NULL);
-	if (cfg.slab_arena_hugepage != 0)
-	{
-		if (salloc_hugepage (fixed_arena))
-			say_info ("fixed arena hugepage is enabled");
-		else
-			say_syserror ("%s: can't enable hugepage of fixed arena", __func__);
-	}
 
 	//
 	// Инициализация всей подсистемы модулей

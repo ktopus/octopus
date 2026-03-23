@@ -1,35 +1,18 @@
-/*
- * Copyright (C) 2010, 2011 Mail.RU
- * Copyright (C) 2010, 2011 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Реализация подсистемы управления памятью для хранения постоянных
+ *        данных
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
-
-#ifndef _SALLOC_H_
-#define _SALLOC_H_
+#ifndef __SALLOC_H
+#define __SALLOC_H
 
 #ifdef OCTOPUS
-# import <util.h>
-# import <tbuf.h>
+#include <util.h>
+#include <tbuf.h>
 #endif
 
 #include <stddef.h>
@@ -41,46 +24,161 @@
 # include "queue.h"
 #endif
 
-TAILQ_HEAD(slab_tailq_head, slab);
+typedef TAILQ_HEAD(slab_tailq_head, slab) slab_tailq_head;
+
 struct arena;
-struct slab_cache {
+
+/**
+ * @brief Память для распределения блоков заданного размера
+ */
+struct slab_cache
+{
+	/**
+	 * @brief Имя данного кэша
+	 */
+	const char* name;
+
+	/**
+	 * @brief Арена, в которой размешена память данного кэша
+	 */
+	struct arena* arena;
+
+	/**
+	 * @brief Размер блоков, которые распределяются в данном кэше
+	 */
 	size_t item_size;
-	struct slab_tailq_head slabs, partial_populated_slabs;
-	struct arena *arena;
-	const char *name;
-	void (*ctor)(void *);
-	void (*dtor)(void *);
+
+	/**
+	 * @brief Общий список блоков памяти размером SLAB_SIZE, которые используются
+	 *        для хранения блоков размером item_size в данном кэше
+	 */
+	struct slab_tailq_head slabs;
+
+	/**
+	 * @brief Список не полностью заполненных блоков размером SLAB_SIZE для
+	 *        данного кэша
+	 */
+	struct slab_tailq_head partial_populated_slabs;
+
+	void (*ctor)(void*);
+	void (*dtor)(void*);
+
+	/**
+	 * @brief Поле для связывания кэшей в список
+	 */
 	SLIST_ENTRY(slab_cache) link;
 };
 
-enum arena_type {
+/**
+ * @brief Тип арены для распределения кэшей
+ */
+enum arena_type
+{
+	/**
+	 * @brief Арена фиксированного размера
+	 *
+	 * Распределяется при старте программы, имеет заданный в конфигурации
+	 * размер, может использовать HUGEPAGE.
+	 */
 	SLAB_FIXED,
+
+	/**
+	 * @brief Арена динамического размера
+	 *
+	 * При старте программы имеет нулевой размер, никогда не использует
+	 * HUGEPAGE.
+	 */
 	SLAB_GROW
 };
 
-enum salloc_error {
+/**
+ * @brief Ошибки распределения памяти
+ */
+enum salloc_error
+{
 	ESALLOC_NOCACHE,
 	ESALLOC_NOMEM
 };
 
+/**
+ * @brief Код ошибки, если функция salloc вернула NULL
+ */
 extern int salloc_error;
 
-size_t salloc_init (size_t size, size_t minimal, double factor);
-bool salloc_hugepage (size_t _size);
-void salloc_destroy(void);
-void slab_cache_init(struct slab_cache *cache, size_t item_size, enum arena_type type, const char *name);
-void *slab_cache_alloc(struct slab_cache *cache);
-void slab_cache_free(struct slab_cache *cache, void *ptr);
-void *salloc(size_t size);
-void sfree(void *ptr);
-void slab_validate();
-#ifdef OCTOPUS
-void slab_stat(struct tbuf *buf);
-void slab_stat_report(void (*report)(char const * name, int len, double value));
-#endif
-void slab_total_stat(uint64_t *bytes_used, uint64_t *items);
-void slab_cache_stat(struct slab_cache *cache, uint64_t *bytes_used, uint64_t *items);
-struct slab_cache *slab_cache_of_ptr(const void *ptr);
-size_t salloc_usable_size(const void *ptr);
+/**
+ * @brief Инициализация арен
+ *
+ * Данная функция используется для инициализации обоих типов арен. Для
+ * инициализации арены фиксированного размера вместе с ареной динамического
+ * размера следует задать _size больше нуля. При распределении арены
+ * фиксированного размера будет учтён параметр _hugepage.
+ *
+ * Для инициализации только арены динамического размера нужно задать параметр
+ * @a _size равным нулю. В этом случае параметр @a _hugepage будет проигнорирован.
+ */
+void salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage);
 
-#endif // _SALLOC_H_
+/**
+ * @brief Освобождение всей памяти, распределённой для арен
+ */
+void salloc_destroy (void);
+
+/**
+ * @brief Инициализация кэша для элементов заданного размера в заданной арене
+ *
+ * Внешний кэш обязан иметь имя.
+ */
+void slab_cache_init (struct slab_cache* _cache, size_t _item_size, enum arena_type _type, const char* _name);
+
+/**
+ * @brief Распределить память в заданном кэше
+ */
+void* slab_cache_alloc (struct slab_cache* _cache);
+
+/**
+ * @brief Освободить память в заданном кэше
+ */
+void slab_cache_free (struct slab_cache* _cache, void* _ptr);
+
+/**
+ * @brief Распределить память заданного размера в подходящем кэше
+ */
+void* salloc (size_t _size);
+
+/**
+ * @brief Освободить заданную память
+ */
+void sfree (void* _ptr);
+
+/**
+ * @brief Проверить валидность памяти
+ *
+ * Проверка выполняется по специальным меткам, которыми разделены элементы
+ * кэшей в отладочном режиме (#define SLAB_DEBUG).
+ */
+void slab_validate ();
+
+#ifdef OCTOPUS
+/**
+ * @brief Вывести статистику по подсистеме в заданный буфер
+ */
+void slab_stat (struct tbuf* _out);
+
+/**
+ * @brief Задать функцию для вывода статистики
+ */
+void slab_stat_report (void (*_report) (char const* _name, int _len, double _value));
+#endif
+
+/**
+ * @brief Общая статистика по подсистеме
+ */
+void slab_total_stat (uint64_t* _bytes_used, uint64_t* _items);
+
+void slab_cache_stat (struct slab_cache* _cache, uint64_t* _bytes_used, uint64_t* _items);
+
+struct slab_cache* slab_cache_of_ptr (const void* _ptr);
+
+size_t salloc_usable_size (const void* _ptr);
+
+#endif /* __SALLOC_H */

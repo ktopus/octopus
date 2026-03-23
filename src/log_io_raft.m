@@ -7289,27 +7289,27 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 				return raft_return_row (self, NULL);
 			}
 		}
-	}
-	@finally
-	{
+
 		//
 		// Обновляем время получения данных от лидера в любом случае. Каков бы
 		// не был результат а данные лидер прислал, значит живой
 		//
 		raft_deadline_update (self);
+		rcvr_shard_tm (self->m_id, ev_now ());
 
+		//
+		// Обновляем время прихода записи на случай, если данный инстанс
+		// после загрузки станет лидером шарда, чтобы не генерировать
+		// лишний nop. Мешает повторяемости тестов, да и в принципе не
+		// нужно
+		//
+		return raft_return_row (self, _row);
+	}
+	@finally
+	{
 		[self release];
 		[_source release];
 	}
-
-	//
-	// Обновляем время прихода записи на случай, если данный инстанс
-	// после загрузки станет лидером шарда, чтобы не генерировать
-	// лишний nop. Мешает повторяемости тестов, да и в принципе не
-	// нужно
-	//
-	rcvr_shard_tm (self->m_id, ev_now ());
-	return raft_return_row (self, _row);
 }
 
 -(u16)

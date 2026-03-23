@@ -348,7 +348,7 @@ spawner ()
 	// процессах, а не при предварительной инициализации, поскольку форк данного
 	// процесса выполняется до инициализации модулей
 	//
-	salloc_init (0, cfg.slab_alloc_minimal, cfg.slab_alloc_factor);
+	salloc_init (0, cfg.slab_alloc_minimal, cfg.slab_alloc_factor, false);
 
 	//
 	// В процессе-шаблоне входим в бесконечный цикл опроса сокета связи с основным
