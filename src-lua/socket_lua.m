@@ -1386,7 +1386,7 @@ luaO_module_socket_init ()
 	// Регистрируем аллокатор для списка сокетов
 	//
 	slab_cache_init (&g_luaO_sbox_entry_cache, sizeof (struct luaO_sbox_entry),
-					 SLAB_GROW, "luaO_sbox_entry_cache");
+					 SLAB_GROW, "lua/sbox/entry");
 
 	//
 	// Функции LUA-модуля socket.lib

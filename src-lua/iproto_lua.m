@@ -861,7 +861,7 @@ luaO_module_iproto_init ()
 	// Регистрируем аллокатор для боксов
 	//
 	slab_cache_init (&g_luaO_iproto_mbox_cache, sizeof (struct iproto_mbox),
-					 SLAB_GROW, "luaO_iproto_mbox_cache");
+					 SLAB_GROW, "lua/iproto/mbox");
 
 	//
 	// Функции LUA-модуля iproto.lib

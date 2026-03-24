@@ -1711,7 +1711,7 @@ fiber_init (const char* _sched_name)
 	//
 	// Инициализация блочного аллокатора для autorelease_chain
 	//
-	slab_cache_init (&g_autorelease_cache, sizeof (struct fiber_autorelease_chain), SLAB_GROW, "autorelease_cache");
+	slab_cache_init (&g_autorelease_cache, sizeof (struct fiber_autorelease_chain), SLAB_GROW, "fiber/autorelease");
 
 	//
 	// Регистрируем статистику по нитям

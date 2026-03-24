@@ -28,17 +28,9 @@
 # include <sys/param.h>
 #endif
 
-#if defined(__SANITIZE_ADDRESS__)
-void __asan_poison_memory_region (void const volatile* _addr, size_t _size);
-void __asan_unpoison_memory_region (void const volatile* _addr, size_t _size);
-#define ASAN_POISON_MEMORY_REGION(_addr, _size) __asan_poison_memory_region((_addr), (_size))
-#define ASAN_UNPOISON_MEMORY_REGION(_addr, _size) __asan_unpoison_memory_region((_addr), (_size))
-#else
-#define ASAN_POISON_MEMORY_REGION(_addr, _size) ((void)(_addr), (void)(_size))
-#define ASAN_UNPOISON_MEMORY_REGION(_addr, _size) ((void)(_addr), (void)(_size))
-#endif
+#include <sanitizer/asan_interface.h>
 
-#if defined(__SANITIZE_ADDRESS__)
+#if defined(__SANITIZE_ADDRESS__) || defined(SLAB_DEBUG)
 uint8_t g_red_zone[8] = {0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa};
 #else
 uint8_t g_red_zone[0] = {};
@@ -77,38 +69,37 @@ uint8_t g_red_zone[0] = {};
  */
 #define SLAB_ALIGN_PTR(_ptr) ((void*)((uintptr_t)(_ptr) & ~(SLAB_SIZE - 1)))
 
-int salloc_error;
-
-/**
- * @brief Для котроля вся распределяемая память помечается специальным числом
- */
-static const uint32_t SLAB_MAGIC = 0x51abface;
-
-/**
- * @brief Максимальный размер элемента равен четверти SLAB_SIZE
- */
-#define MAX_SLAB_ITEM (SLAB_SIZE/4)
-
 /**
  * @brief Размер страницы памяти системы
  *
  * Здесь имеется в виду базовый размер страницы, а не HUGEPAGE.
  */
-static size_t g_page_size;
+static size_t g_pagesize;
 
 /**
- * @brief Можно ли использовать madvise (..., MADV_DONTNEED) для освободения
- *        физической памяти и соответствующих элементов таблицы трансляции
- *        виртуальной памяти в физическую
+ * @brief Код ошибки распределения памяти
  */
-static bool g_use_dontneed = true;
+int salloc_error;
 
 /**
- * @brief Связывание свободных участков памяти в slab-блоке в список
+ * @brief Для котроля вся распределяемая память помечается специальным числом
+ *
+ * Оно же служит red-зоной для контроля заползания в заголовок.
+ */
+static const uint64_t SLAB_MAGIC = 0xafafafafafafafaf;
+
+/**
+ * @brief Максимальный размер блока памяти, который может быть распределён
+ *        в подсистеме равен четверти SLAB_SIZE
+ */
+#define MAX_SLAB_ITEM (SLAB_SIZE/4)
+
+/**
+ * @brief Связывание свободных блоков памяти в slab-блоке в список
  */
 struct slab_item
 {
-	struct slab_item *next;
+	struct slab_item* next;
 };
 
 /**
@@ -119,7 +110,7 @@ struct slab
 	/**
 	 * @brief Признак того, что это память slab-блока
 	 */
-	uint32_t magic;
+	uint64_t magic;
 
 	/**
 	 * @brief Размер использованной памяти slab-блока
@@ -127,12 +118,12 @@ struct slab
 	size_t used;
 
 	/**
-	 * @brief Количество распределённых элементов в slab-блоке
+	 * @brief Количество распределённых блоков памяти в slab-блоке
 	 */
 	size_t items;
 
 	/**
-	 * @brief Список свободных областей slab-блока размером item_size
+	 * @brief Список свободных блоков памяти slab-блока размером item_size
 	 */
 	struct slab_item* free;
 
@@ -186,6 +177,12 @@ typedef SLIST_HEAD(slab_cache_head, slab_cache) slab_cache_head;
 struct arena
 {
 	/**
+	 * @brief Арена активна и может быть использована для распределения
+	 *        памяти
+	 */
+	bool inited;
+
+	/**
 	 * @brief Базовый адрес памяти арены
 	 */
 	void* base;
@@ -194,11 +191,6 @@ struct arena
 	 * @brief Адрес свободной области арены
 	 */
 	char* brk;
-
-	/**
-	 * @brief Используются ли для данной арены HUGEPAGE
-	 */
-	bool hugepage;
 
 	/**
 	 * @brief Текущий общий размер арены
@@ -283,7 +275,9 @@ slab_of_ptr (const void* _ptr)
 	assert (_ptr);
 
 	struct slab* slab = SLAB_ALIGN_PTR (_ptr);
+	ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
 	assert (slab->magic == SLAB_MAGIC);
+	ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
 
 	return slab;
 }
@@ -319,7 +313,7 @@ slab_cache_init (struct slab_cache* _cache, size_t _item_size, enum arena_type _
 	assert ((_name && (((_cache + 1) <= g_slab_cache_series) || ((_cache - g_slab_cache_series) >= nelem (g_slab_cache_series)))) ||
 			(!_name && (_cache == (g_slab_cache_series + g_slab_cache_series_count))));
 
-	_cache->item_size = (_item_size > sizeof (void*)) ? _item_size : sizeof(void*);
+	_cache->item_size = (_item_size > sizeof (struct slab_item)) ? _item_size : sizeof (struct slab_item);
 	_cache->name = _name;
 	_cache->ctor = _cache->dtor = NULL;
 
@@ -456,7 +450,8 @@ mmapa (size_t _size, size_t _align)
  *
  * Память всегда выравнивается по размерам slab-блока вне зависимости от того,
  * распределяется ли она для одного slab-блока или для целой группы. На этом
- * основана магия вычисления указателя на slab-блок по заданному указателю.
+ * основана магия вычисления указателя на slab-блок по заданному указателю
+ * на распределённый в нём блок памяти.
  */
 static bool
 arena_add_mmap (struct arena* _arena, size_t _size)
@@ -479,10 +474,12 @@ static bool
 arena_init (struct arena* _arena, size_t _size)
 {
 	assert (_arena);
+	assert (!_arena->inited);
 
 	if ((_size > 0) && !arena_add_mmap (_arena, _size))
 		return false;
 
+	_arena->inited = true;
 	SLIST_INIT (&_arena->slabs);
 	SLIST_INIT (&_arena->free_slabs);
 	return true;
@@ -495,6 +492,7 @@ static void*
 arena_alloc (struct arena* _arena)
 {
 	assert (_arena);
+	assert (_arena->inited);
 
 	//
 	// Если в заданной арене больше нет свободной памяти
@@ -544,14 +542,22 @@ void
 salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 {
 #if HAVE_PAGE_SIZE
-	g_page_size = PAGE_SIZE;
+	g_pagesize = PAGE_SIZE;
 #elif HAVE_SYSCONF
-	g_page_size = sysconf(_SC_PAGESIZE);
+	g_pagesize = sysconf (_SC_PAGESIZE);
 #else
-	g_page_size = 0x1000;
+	g_pagesize = 0x1000;
 #endif
-	assert (sizeof (struct slab) <= g_page_size);
-	assert (g_slab_cache_series_count == 0);
+
+	//
+	// Проверяем условия работы
+	//
+	if (sizeof (struct slab) > g_pagesize)
+		panic ("%s: SLAB header size:%zu doesn't fit into pagesize:%zu", __func__,
+			   sizeof (struct slab), g_pagesize);
+	if ((SLAB_SIZE < g_pagesize) || ((SLAB_SIZE%g_pagesize) != 0))
+		panic ("%s: can't run with SLAB_SIZE:%zu and pagesize:%zu", __func__,
+			   SLAB_SIZE, g_pagesize);
 
 	//
 	// Сбрасываем арены в начальное состояние
@@ -559,35 +565,27 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 	memset (g_arena, 0, sizeof (g_arena));
 
 	//
-	// Освобождение неиспользуемой физической памяти имеет смысл делать
-	// только если размер slab-блока занимает больше двух страниц (в
-	// первой странице slab-блока в любом случае находится его заголовок
-	// и она никогда не освобождается)
-	//
-	g_use_dontneed = (SLAB_SIZE/g_page_size) > 1;
-
-	//
 	// Если задан размер арены фиксированного размера
 	//
 	if (_size > 0)
 	{
 		//
-		// Округляем заданный размер до максимального размера страницы в
+		// Округляем заданный размер до кратного размеру slab-блока в
 		// большую сторону
 		//
 		_size = (_size/SLAB_SIZE + ((_size%SLAB_SIZE != 0) ? 1 : 0))*SLAB_SIZE;
 		//
 		// Минимально возможный размер фиксированной памяти не менее двух
-		// максимальных размеров страницы
+		// размеров slab-блока
 		//
-		if (_size < SLAB_SIZE*2)
-			_size = SLAB_SIZE*2;
+		if (_size < 2*SLAB_SIZE)
+			_size = 2*SLAB_SIZE;
 
 		//
 		// Инициализируем арену фиксированного размера
 		//
 		if (!arena_init (g_fixed_arena, _size))
-			panic_syserror ("%s: can't initialize arena", __func__);
+			panic_syserror ("%s: can't initialize fixed_arena", __func__);
 
 #ifdef HAVE_MADVISE
 		//
@@ -599,13 +597,20 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 		// нас удобнее, хотя и менее надёжно, так как не гарантирует немедленного
 		// выделения всей памяти в виде больших страниц если оперативная память
 		// на момент запуска программы сильно фрагментирована. Если память
-		// фрагментирована, то она будет выделяться стандартными блоками по 4Кб
-		// с последующими попытками слияния стандартных страниц в большие
+		// фрагментирована, то она будет выделяться стандартными страницами
+		// по 4Кб с последующими попытками слияния стандартных страниц в большие
 		// специальным фоновым процессом дефрагментации
 		//
 		// Чтобы выделение больших страниц вместе с дефрагментацией работало и
 		// влияло только на явно указанные диапазоны памяти следует установить
 		// /sys/kernel/mm/transparent_hugepage/{enabled,defrag} в значение madvise
+		//
+		// Разрешаем HUGEPAGE только для арены фиксированного размера, так как
+		// динамическая арена в основном используется для распределения относительно
+		// небольшого количества памяти, поэтому здесь важнее оптимальное её
+		// использование а не размер таблицы TLB. арена фиксрованного же размера
+		// предназначена для работы с большим объёмом памяти и здесь размер
+		// таблицы TLB может играть уже относительно большую роль
 		//
 		// Чтобы посмотреть текущее количество выделенных HUGEPAGE в системе
 		// можно использовать команду: grep Huge /proc/meminfo
@@ -614,7 +619,12 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 		// perf stat -p <pid of octopus> -e 'faults,dTLB-loads,dTLB-load-misses,cache-misses,cache-references'
 		//
 		if (_hugepage)
-			g_fixed_arena->hugepage = (madvise (g_fixed_arena->base, g_fixed_arena->size, MADV_HUGEPAGE) == 0);
+		{
+			if (madvise (g_fixed_arena->base, g_fixed_arena->size, MADV_HUGEPAGE) != 0)
+				say_warn ("%s: can't enable hugepage support for fixed_arena", __func__);
+			else
+				say_info ("slab allocator enable HUGEPAGE for fixed_arena");
+		}
 #endif
 	}
 
@@ -622,21 +632,21 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 	// Инициализируем арену динамического размера
 	//
 	if (!arena_init (g_grow_arena, 0))
-		panic_syserror ("salloc_init: can't initialize arena");
+		panic_syserror ("%s: can't initialize grow arena", __func__);
 
 	//
 	// Привязываем серию кэшей для распределения объектов произвольного
 	// размера к фиксированной или динамической арене
 	//
-	slab_cache_series_init ((_size > 0) ? SLAB_FIXED : SLAB_GROW, MAX (sizeof (void*), _minimal), _factor);
+	slab_cache_series_init (g_fixed_arena->inited ? SLAB_FIXED : SLAB_GROW,
+							MAX (sizeof (void*), _minimal), _factor);
 
-	if (_size > 0)
-	{
-		if (g_fixed_arena->hugepage)
-			say_info ("slab allocator configured with hugepages, fixed_arena:%.1fGB", _size/(1024.0*1024.0*1024.0));
-		else
-			say_info ("slab allocator configured without hugepages, fixed_arena:%.1fGB", _size/(1024.0*1024.0*1024.0));
-	}
+	//
+	// Сообщаем о конфигурации
+	//
+	if (g_fixed_arena->inited)
+		say_info ("slab allocator configured, fixed_arena:%.1fGB",
+				  (double)g_fixed_arena->size/(1024.0*1024.0*1024.0));
 }
 
 void
@@ -650,7 +660,7 @@ salloc_destroy (void)
 	//
 	// Освобождаем память арены фиксированного размера
 	//
-	if (g_fixed_arena->base)
+	if (g_fixed_arena->inited)
 		munmap (g_fixed_arena->base, g_fixed_arena->size);
 	memset (g_fixed_arena, 0, sizeof (*g_fixed_arena));
 
@@ -659,7 +669,10 @@ salloc_destroy (void)
 	// поэтому освобождаем память тоже отдельными блоками
 	//
 	SLIST_FOREACH_SAFE (slab, &g_grow_arena->slabs, link, next_slab)
+	{
+		SLIST_REMOVE (&g_grow_arena->slabs, slab, slab, link);
 		munmap (slab, SLAB_SIZE);
+	}
 	memset (g_grow_arena, 0, sizeof (*g_grow_arena));
 
 	//
@@ -678,6 +691,11 @@ salloc_destroy (void)
 
 /**
  * @brief Отформатировать новый slab-блок и привязать его к заданному кэшу
+ *
+ * Форматироваться может как совершенно новый slab-блок, так и взятый из
+ * списка свободных slab-блоков арены. Поэтому разблокируем память, которая
+ * для взятого из списка блока будет заблокирована. Разблокировка памяти для
+ * нового slab-блока ни на что не влияет.
  */
 static void
 format_slab (struct slab_cache* _cache, struct slab* _slab)
@@ -685,13 +703,21 @@ format_slab (struct slab_cache* _cache, struct slab* _slab)
 	assert (_cache);
 	assert (_slab);
 
+	ASAN_UNPOISON_MEMORY_REGION (_slab, sizeof (_slab->magic));
 	_slab->magic = SLAB_MAGIC;
+	ASAN_POISON_MEMORY_REGION (_slab, sizeof (_slab->magic));
+
 	_slab->free  = NULL;
 	_slab->cache = _cache;
 	_slab->items = 0;
 	_slab->used  = 0;
 	_slab->brk   = _slab + 1;
 
+	ASAN_UNPOISON_MEMORY_REGION (_slab->brk, sizeof (g_red_zone));
+	memcpy (_slab->brk, g_red_zone, sizeof (g_red_zone));
+	ASAN_POISON_MEMORY_REGION (_slab->brk, sizeof (g_red_zone));
+
+	_slab->brk += sizeof (g_red_zone);
 	ASAN_POISON_MEMORY_REGION (_slab->brk, SLAB_SIZE - sizeof (*_slab));
 
 	TAILQ_INSERT_HEAD (&_cache->slabs, _slab, cache_link);
@@ -704,7 +730,7 @@ format_slab (struct slab_cache* _cache, struct slab* _slab)
 static inline bool
 fully_populated (const struct slab* _slab)
 {
-	return ((_slab->brk + _slab->cache->item_size + sizeof (g_red_zone)) >= ((void*)_slab + SLAB_SIZE)) && !_slab->free;
+	return !_slab->free && ((_slab->brk + _slab->cache->item_size + sizeof (g_red_zone)) >= ((void*)_slab + SLAB_SIZE));
 }
 
 void
@@ -713,36 +739,74 @@ slab_validate (void)
 	for (uint32_t i = 0; i < nelem (g_arena); ++i)
 	{
 		struct slab* slab;
+
 		SLIST_FOREACH (slab, &g_arena[i].slabs, link)
 		{
 			//
-			// Вся область памяти до slab->brk должна быть разбита на элементы
+			// Проверяем зоны заголовка slab-блока
 			//
-			for (void* p = (void*)(slab + 1); (p + slab->cache->item_size + sizeof (g_red_zone)) <= slab->brk;
+			ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
+			if (slab->magic != SLAB_MAGIC)
+				panic ("%s: invalid magic of slab at %p", __func__, slab);
+			ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
+			if (memcmp (slab + 1, g_red_zone, sizeof (g_red_zone)))
+				panic ("%s: invalid header red zone of slab at %p", __func__, slab);
+
+			//
+			// Вся область памяти до slab->brk должна быть размечена на блоки
+			// памяти, не важно, заняты они или свободны
+			//
+			for (void* p = (void*)(slab + 1) + sizeof (g_red_zone);
+				 (p + slab->cache->item_size + sizeof (g_red_zone)) <= slab->brk;
 				 p += slab->cache->item_size + sizeof (g_red_zone))
 			{
 				if (memcmp (p + slab->cache->item_size, g_red_zone, sizeof (g_red_zone)) != 0)
-					panic ("%s: invalid red zone in cache+1:%p cache->brk:%p found at %p",
-						   __func__, (void*)(slab + 1), slab->brk, p);
+					panic ("%s: invalid red zone found at %p", __func__, p);
 			}
 
 			//
-			// Список свободных элементов должен быть валиден
+			// Список свободных блоков памяти должен быть валиден и не должен
+			// превышать общее число блоков памяти, которые могут быть размещены
+			// в slab-блоке
 			//
+			int items_max = (SLAB_SIZE - sizeof (*slab) - sizeof (g_red_zone))/(slab->cache->item_size + sizeof (g_red_zone));
 			for (struct slab_item* p = slab->free; p;)
 			{
+				if (items_max-- <= 0)
+					panic ("%s: cycle of slab->free detected", __func__);
+
 				if (((void*)p < (void*)(slab + 1)) || (((void*)p + slab->cache->item_size + sizeof (g_red_zone)) > slab->brk))
-					panic ("%s: invalid slab->free item at %p", __func__, (void*)p);
+					panic ("%s: invalid slab->free item at %p", __func__, p);
 
 				if (memcmp ((void*)p + slab->cache->item_size, g_red_zone, sizeof (g_red_zone)) != 0)
-					panic ("%s: invalid red zone in cache+1:%p cache->brk:%p found at %p",
-						   __func__, (void*)(slab + 1), slab->brk, p);
+						   panic ("%s: invalid red zone found at %p", __func__, p);
 
 				ASAN_UNPOISON_MEMORY_REGION (p, sizeof (p->next));
 				p = p->next;
 				ASAN_POISON_MEMORY_REGION (p, sizeof (p->next));
 			}
 		}
+
+		int free_slabs_cnt = 0;
+		SLIST_FOREACH (slab, &g_arena[i].free_slabs, free_link)
+		{
+			//
+			// Проверяем заголовок свободного slab-блока
+			//
+			ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
+			if (slab->magic != SLAB_MAGIC)
+				panic ("%s: invalid magic of slab at %p", __func__, slab);
+			ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
+
+			++free_slabs_cnt;
+		}
+
+		//
+		// Проверяем счётчик свободных slab-блоков
+		//
+		if (free_slabs_cnt != g_arena[i].free_slabs_cnt)
+			panic ("%s: free slabs of arena:%d mismatch with free slabs in list:%d",
+				   __func__, g_arena[i].free_slabs_cnt, free_slabs_cnt);
 	}
 }
 
@@ -776,7 +840,10 @@ slab_of (struct slab_cache* _cache)
 	struct slab* slab = TAILQ_LAST (&_cache->partial_populated_slabs, slab_tailq_head);
 	if (slab)
 	{
+		ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
 		assert (slab->magic == SLAB_MAGIC);
+		ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
+
 		assert (slab->cache == _cache);
 		assert (slab->used <= (SLAB_SIZE - sizeof (*slab) - _cache->item_size - sizeof (g_red_zone)));
 		return slab;
@@ -789,7 +856,9 @@ slab_of (struct slab_cache* _cache)
 	if (!SLIST_EMPTY (&_cache->arena->free_slabs))
 	{
 		slab = SLIST_FIRST (&_cache->arena->free_slabs);
+		ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
 		assert (slab->magic == SLAB_MAGIC);
+		ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
 
 		SLIST_REMOVE_HEAD (&_cache->arena->free_slabs, free_link);
 		--_cache->arena->free_slabs_cnt;
@@ -837,13 +906,14 @@ void*
 slab_cache_alloc (struct slab_cache* _cache)
 {
 	assert (_cache);
+	assert (_cache->arena);
 
 	struct slab* slab;
 	if (!(slab = slab_of (_cache)))
 		return NULL;
 
 	//
-	// Если в slab-блоке есть свободные элементы, то используем первый из них
+	// Если в slab-блоке есть свободные блоки, то используем первый из них
 	//
 	struct slab_item* item = NULL;
 	if (slab->free)
@@ -853,7 +923,7 @@ slab_cache_alloc (struct slab_cache* _cache)
 		slab->free = item->next;
 	}
 	//
-	// Если в slab-блоке нет ранее распределённых и освобождённых элементов,
+	// Если в slab-блоке нет ранее распределённых и освобождённых блоков,
 	// то используем свободную область slab-блока
 	//
 	else
@@ -886,13 +956,14 @@ slab_cache_alloc (struct slab_cache* _cache)
 
 #if HAVE_MADVISE
 		//
-		// Освобождать неиспользуемую физическую память имеет смысл только
-		// если в принципе её можно освободить и если память не использует
-		// HUGEPAGE (которые больше или равны SLAB_SIZE и которые поэтому
-		// тоже не имеет смысл освобождать, так как в них по любому остаётся
-		// заголовок slab-блока)
+		// При полном освобождении данной страницы пометить часть памяти
+		// после заголовка как неиспользуемую, чтобы система могла более
+		// оптимально использовать физическую память
 		//
-		slab->do_dontneed = g_use_dontneed && !_cache->arena->hugepage;
+		// Что-либо освобождать имеет смысл только если у нас slab-блок
+		// состоит более чем из одной базовой страницы
+		//
+		slab->do_dontneed = ((SLAB_SIZE/g_pagesize) > 1);
 #endif
 	}
 
@@ -967,19 +1038,30 @@ sfree (void* _ptr)
 
 #if HAVE_MADVISE
 		//
-		// Освобождаем физическую память и элементы таблицы страниц памяти
-		// процесса
+		// Частично освобождаем физическую память и элементы таблицы страниц
+		// памяти процесса. Защиту (ASAN_POISON) с памяти slab-блока не снимаем,
+		// так как она контролирует доступ к виртуальной памяти, а не к физической
+		//
+		// Нам здесь нужна только гарантия что система не освободит память,
+		// в которой распределён заголовок slab-блока, так как в нём находится
+		// поле для связи свободных slab-блоков в список. То, что разрушится
+		// внутренняя структура блока не важно, так как перед использованием
+		// slab-блок будет заново отформатирован
+		//
+		// Здесь важно, чтобы указанная память была кратна размеру базовой
+		// страницы иначе madvise будет давать ошибку. То что реально могут
+		// быть использованы большие страницы не существенно и с этим ядро
+		// справляется уже само. Тем более что в случае использования THP мы
+		// вообще не не знаем физические страницы какого размера использованы.
+		// Они вообще могут быть разными для разных участков slab-блока в
+		// зависимости от настроек системы и фрагментации физической памяти
 		//
 		if (slab->do_dontneed)
 		{
 			slab->do_dontneed = false;
 
-			ASAN_UNPOISON_MEMORY_REGION (slab + 1, SLAB_SIZE - sizeof (*slab));
-
-			int r;
-			r = madvise((void *)slab + g_page_size, SLAB_SIZE - g_page_size, MADV_DONTNEED);
-			(void)r;
-			assert (r == 0);
+			if (madvise ((void*)slab + g_pagesize, SLAB_SIZE - g_pagesize, MADV_DONTNEED) != 0)
+				say_warn ("%s: can't set memory unused hint", __func__);
 		}
 #endif
 	}
@@ -994,6 +1076,16 @@ slab_cache_free (struct slab_cache* _cache _unused_, void* _ptr)
 }
 
 #ifdef OCTOPUS
+const char*
+arena_type (struct arena* _arena)
+{
+	if (_arena == g_fixed_arena)
+		return "fixed";
+	if (_arena == g_grow_arena)
+		return "grow";
+	return "unknown";
+}
+
 /**
  * @brief Вывод статистики по заданному кэшу
  */
@@ -1018,7 +1110,7 @@ cache_stat (struct slab_cache* _cache, struct tbuf* _out)
 		// Свободная область кэша равна сумме свободных областей slab-блоков
 		// в кэше за исключением их заголовков
 		//
-		free += SLAB_SIZE - sizeof (struct slab) - slab->used;
+		free += SLAB_SIZE - sizeof (*slab) - sizeof (g_red_zone) - slab->used;
 
 		//
 		// Количество распределённых элементов в кэше равно сумме распределённых
@@ -1030,7 +1122,7 @@ cache_stat (struct slab_cache* _cache, struct tbuf* _out)
 		// Общий размер распределённой памяти в кэше равен сумме распределённой
 		// памяти во всех slab-блоках с учётом их заголовков
 		//
-		used += sizeof (struct slab) + slab->used;
+		used += sizeof (*slab) + sizeof (g_red_zone) + slab->used;
 
 		//
 		// Общее число slab-блоков в кэше
@@ -1045,11 +1137,10 @@ cache_stat (struct slab_cache* _cache, struct tbuf* _out)
 	if ((slabs == 0) && !_cache->name)
 		return;
 
-	tbuf_printf (_out,
-		"     - { name: %-16s, item_size: %- 5i, slabs: %- 3i, items: %-11zu, "
-		"bytes_used: %-12zu, bytes_free: %-12zu }" CRLF,
-		_cache->name, (int)_cache->item_size, slabs, items, used, free);
-
+	tbuf_printf (_out, "    - { name: %s, arena: %s, item_size: %zu, slabs: %i, items: %zu, "
+					"bytes_used: %zu, bytes_free: %zu }" CRLF,
+					_cache->name ?: "series", arena_type (_cache->arena), _cache->item_size,
+					slabs, items, used, free);
 }
 
 void
@@ -1065,14 +1156,10 @@ slab_stat (struct tbuf* _out)
 	tbuf_printf (_out, "  arenas:" CRLF);
 	for (int i = 0; i < nelem (g_arena); ++i)
 	{
-		if (g_arena[i].size == 0)
-			break;
-
-		tbuf_printf (_out, "    - { type: %s, used: %.2f, size: %zu, free_slabs: %i }" CRLF,
-			    &g_arena[i] == g_fixed_arena ? "fixed" :
-			    &g_arena[i] == g_grow_arena ? "grow" : "unknown",
-			    (double)g_arena[i].used/g_arena[i].size*100,
-			    g_arena[i].size, g_arena[i].free_slabs_cnt);
+		if (g_arena[i].inited)
+			tbuf_printf (_out, "    - { type: %s, used: %.2f, size: %zu, free_slabs: %i }" CRLF,
+					arena_type (&g_arena[i]), (double)g_arena[i].used/g_arena[i].size*100.0,
+					g_arena[i].size, g_arena[i].free_slabs_cnt);
 	}
 
 	//
@@ -1089,16 +1176,25 @@ slab_stat (struct tbuf* _out)
 	SLIST_FOREACH (cache, &g_slab_named_caches, link)
 		cache_stat (cache, _out);
 
-	int fixed_free_slabs = g_fixed_arena->free_slabs_cnt;
-	int64_t fixed_used_adj = g_fixed_arena->used - fixed_free_slabs * SLAB_SIZE;
-	int64_t total_used = g_fixed_arena->item_used;
-	if (g_fixed_arena->size != 0) {
-		tbuf_printf (_out, "  items_used: %.2f" CRLF, (double)total_used / g_fixed_arena->size * 100);
-		tbuf_printf (_out, "  arena_used: %.2f" CRLF, (double)fixed_used_adj / g_fixed_arena->size * 100);
-	} else {
-		tbuf_printf (_out, "  items_used: 0" CRLF);
-		tbuf_printf (_out, "  arena_used: 0" CRLF);
+	//
+	// Суммарные данные
+	//
+	size_t used       = 0;
+	size_t total      = 0;
+	size_t size       = 0;
+	for (int i = 0; i < nelem (g_arena); ++i)
+	{
+		if (g_arena[i].inited)
+		{
+			used       += g_arena[i].used - g_arena[i].free_slabs_cnt*SLAB_SIZE;
+			total      += g_arena[i].item_used;
+			size       += g_arena[i].size;
+		}
 	}
+	tbuf_printf (_out, "  items_used: %.2f" CRLF, (double)total/size*100.0);
+	tbuf_printf (_out, "  arena_used: %.2f" CRLF, (double)used/size*100.0);
+	tbuf_printf (_out, "  slab_size: %zu" CRLF, SLAB_SIZE);
+	tbuf_printf (_out, "  page_size: %zu" CRLF, g_pagesize);
 }
 
 static inline int
