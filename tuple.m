@@ -536,7 +536,7 @@ tuple_match (const struct index_conf* _ic, struct tnt_object* _obj)
 void
 phi_cache_init (void)
 {
-	slab_cache_init (&g_phi_cache, sizeof (union box_phi_union), SLAB_GROW, "phi_cache");
+	slab_cache_init (&g_phi_cache, sizeof (union box_phi_union), SLAB_GROW, "box/phi");
 }
 
 register_source ()
