@@ -357,7 +357,7 @@ slab_cache_series_init (enum arena_type _arena_type, size_t _minimal, double _fa
 	const size_t ptr_size = sizeof (void*);
 
 	size_t size = (_minimal & ~(ptr_size - 1));
-	while ((g_slab_cache_series_count < (nelem (g_slab_cache_series) - 1)) && (size < (MAX_SLAB_ITEM - sizeof (g_red_zone))))
+	while ((g_slab_cache_series_count < (nelem (g_slab_cache_series) - 1)) && (size < MAX_SLAB_ITEM))
 	{
 		//
 		// Кэши в серии никогда не имеют имени
@@ -375,7 +375,7 @@ slab_cache_series_init (enum arena_type _arena_type, size_t _minimal, double _fa
 	// Всегда замыкаем серию кэшей кэшем для элементов с максимально возможным
 	// размером
 	//
-	slab_cache_init (&g_slab_cache_series[g_slab_cache_series_count], MAX_SLAB_ITEM - sizeof (g_red_zone), _arena_type, NULL);
+	slab_cache_init (&g_slab_cache_series[g_slab_cache_series_count], MAX_SLAB_ITEM, _arena_type, NULL);
 	++g_slab_cache_series_count;
 }
 
