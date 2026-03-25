@@ -90,9 +90,10 @@ static const uint64_t SLAB_MAGIC = 0xafafafafafafafaf;
 
 /**
  * @brief Максимальный размер блока памяти, который может быть распределён
- *        в подсистеме равен четверти SLAB_SIZE
+ *        в подсистеме такой чтобы в одном slab-блоке можно было разместить
+ *        четыре таких блока памяти
  */
-#define MAX_SLAB_ITEM (SLAB_SIZE/4)
+#define MAX_SLAB_ITEM ((SLAB_SIZE - sizeof (struct slab) - sizeof (g_red_zone))/4 - sizeof (g_red_zone))
 
 /**
  * @brief Связывание свободных блоков памяти в slab-блоке в список
@@ -1251,9 +1252,14 @@ slab_stat (struct tbuf* _out)
 	for (int i = 0; i < nelem (g_arena); ++i)
 	{
 		if (g_arena[i].inited)
+		{
+			double used = 0.0;
+			if (g_arena[i].size > 0)
+				used = 100.0*g_arena[i].used/g_arena[i].size;
+
 			tbuf_printf (_out, "    - { type: %s, used: %.2f, size: %zu, free_slabs: %i }" CRLF,
-					arena_type (&g_arena[i]), (double)g_arena[i].used/g_arena[i].size*100.0,
-					g_arena[i].size, g_arena[i].free_slabs_cnt);
+					arena_type (&g_arena[i]), used, g_arena[i].size, g_arena[i].free_slabs_cnt);
+		}
 	}
 
 	//
@@ -1290,6 +1296,7 @@ slab_stat (struct tbuf* _out)
 	tbuf_printf (_out, "  slab_size: %zu" CRLF, SLAB_SIZE);
 	tbuf_printf (_out, "  page_size: %zu" CRLF, g_pagesize);
 	tbuf_printf (_out, "  redz_size: %zu" CRLF, sizeof (g_red_zone));
+	tbuf_printf (_out, "  smax_size: %zu" CRLF, MAX_SLAB_ITEM);
 }
 
 static inline int
