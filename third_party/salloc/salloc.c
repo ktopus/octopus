@@ -354,9 +354,9 @@ slab_cache_series_init (enum arena_type _arena_type, size_t _minimal, double _fa
 {
 	assert (g_slab_cache_series_count == 0);
 
-	const size_t ptr_size = sizeof (void*);
+	const size_t VPSIZE = sizeof (void*);
 
-	size_t size = (_minimal & ~(ptr_size - 1));
+	size_t size = (_minimal & ~(VPSIZE - 1));
 	while ((g_slab_cache_series_count < (nelem (g_slab_cache_series) - 1)) && (size < MAX_SLAB_ITEM))
 	{
 		//
@@ -368,7 +368,7 @@ slab_cache_series_init (enum arena_type _arena_type, size_t _minimal, double _fa
 		//
 		// Размер элементов следующего кэша в серии
 		//
-		size = MAX ((size_t)(size*_factor) & ~(ptr_size - 1), (size + ptr_size) & ~(ptr_size - 1));
+		size = MAX ((size_t)(size*_factor) & ~(VPSIZE - 1), (size + VPSIZE) & ~(VPSIZE - 1));
 	}
 
 	//
