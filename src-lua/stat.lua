@@ -29,6 +29,9 @@ local ffi = require ("ffi")
 -- C-определения функций работы со статистикой
 --
 ffi.cdef[[
+	double luaO_gc_used ();
+	double luaO_gc_allocated ();
+
 	typedef void (*stat_cb) (int _base, void* _data);
 
 	void stat_lua_cb (int _base, void* _data);
@@ -269,7 +272,9 @@ end
 -- этого не нужно определять дополнительные функции.
 --
 local function stat_cb (_sb)
-	_sb:gauge ("gc_count", collectgarbage ("count"))
+	_sb:gauge ("gc_count"    , collectgarbage ("count"))
+	_sb:gauge ("gc_used"     , ffi.C.luaO_gc_used ())
+	_sb:gauge ("gc_allocated", ffi.C.luaO_gc_allocated ())
 end
 
 --

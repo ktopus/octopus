@@ -128,8 +128,8 @@ static inline int __attribute__((pure)) tbuf_free (const struct tbuf* b)
  */
 struct tbuf* tbuf_alloc (struct palloc_pool* _pool);
 
-void tbuf_ensure_resize (struct tbuf* _e, int _required);
-int tbuf_enough (struct tbuf* _e, int _required);
+void tbuf_ensure_resize (struct tbuf* _e, int _req);
+int tbuf_enough (struct tbuf* _e, int _req);
 
 static __attribute__((always_inline)) inline void tbuf_ensure (struct tbuf* _e, int _required)
 {

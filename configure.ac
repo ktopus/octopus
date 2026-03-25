@@ -228,7 +228,7 @@ AC_ARG_ENABLE([sanitize],
                               [compile with gcc address sanitize support])],
             [sanitize=$enableval])
 AS_IF([test "x$sanitize" = xyes],
-      AC_CC_FLAG_CHECK([-g3 -fsanitize=address], [XCFLAGS="-g3 -fsanitize=address $XCFLAGS"])
+      AC_CC_FLAG_CHECK([-g3 -O0 -fsanitize=address], [XCFLAGS="-g3 -O0 -fsanitize=address $XCFLAGS"])
       LIBS="-fsanitize=address $LIBS")
 AC_SUBST(XCFLAGS)
 

@@ -74,24 +74,24 @@ tbuf_alloc(struct palloc_pool *pool)
 }
 
 void
-tbuf_ensure_resize (struct tbuf* _e, int _required)
+tbuf_ensure_resize (struct tbuf* _e, int _req)
 {
 	tbuf_assert(_e);
 	assert (_e->pool != NULL); /* attemp to resize fixed size tbuf */
 
 	int sze = tbuf_size (_e);
 	int len = tbuf_len (_e);
-	int req = _required - _e->free;
-	int diff = sze/2;
-	if (diff < req)
-		diff = req + _required/2;
+	int req = _req - _e->free;
+	int add = sze/2;
+	if (add < req)
+		add = req + _req/2;
 
-	assert ((sze + diff) < TBUF_SIZE_MAX);
-	void *p = prealloc (_e->pool, _e->ptr, sze, sze + diff);
+	assert ((sze + add) < TBUF_SIZE_MAX);
+	void *p = prealloc (_e->pool, _e->ptr, sze, sze + add);
 
 	_e->ptr = p;
 	_e->end = p + len;
-	_e->free += diff;
+	_e->free += add;
 
 	tbuf_assert (_e);
 }
@@ -111,7 +111,7 @@ tbuf_ensure_resize (struct tbuf* _e, int _required)
  * выявления не пытаясь сейчас исправить всё.
  */
 int
-tbuf_enough (struct tbuf* _e, int _required)
+tbuf_enough (struct tbuf* _e, int _req)
 {
 	//
 	// Не используем логику проверки приращения размера буфера для
@@ -119,7 +119,7 @@ tbuf_enough (struct tbuf* _e, int _required)
 	// так как в этом случае tbuf_ensure_resize вызываться не будет
 	// и попытки нарастить буфер так же делаться не будет
 	//
-	if (_required <= (int)_e->free)
+	if (_req <= (int)_e->free)
 		return 1;
 
 	//
@@ -129,13 +129,13 @@ tbuf_enough (struct tbuf* _e, int _required)
 	// гарантировать, что tbuf_ensure_resize не упадёт на assert при
 	// вычислении приращения буфера
 	//
-	int size = tbuf_size (_e);
-	int req = _required - (int)_e->free;
-	int diff = size/2;
-	if (diff < req)
-		diff = req + _required/2;
+	int sze = tbuf_size (_e);
+	int req = _req - (int)_e->free;
+	int add = sze/2;
+	if (add < req)
+		add = req + _req/2;
 
-	return (size + diff) < TBUF_SIZE_MAX;
+	return (sze + add) < TBUF_SIZE_MAX;
 }
 
 void

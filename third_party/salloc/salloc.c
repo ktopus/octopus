@@ -738,56 +738,128 @@ slab_validate (void)
 {
 	for (uint32_t i = 0; i < nelem (g_arena); ++i)
 	{
+		if (!g_arena[i].inited)
+			continue;
+
+		int free_slabs_cnt  = 0;
+		int free_slabs_cnt2 = 0;
 		struct slab* slab;
 
+		//
+		// Проверяем все slab-блоки арены. В этом списке находятся и занятые
+		// и свободные slab-блоки арены
+		//
 		SLIST_FOREACH (slab, &g_arena[i].slabs, link)
 		{
 			//
-			// Проверяем зоны заголовка slab-блока
+			// Проверяем подпись slab-блока, она валидна для любых блоков
+			// и занятых и свободных
 			//
 			ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
 			if (slab->magic != SLAB_MAGIC)
 				panic ("%s: invalid magic of slab at %p", __func__, slab);
 			ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
-			if (memcmp (slab + 1, g_red_zone, sizeof (g_red_zone)))
-				panic ("%s: invalid header red zone of slab at %p", __func__, slab);
 
 			//
-			// Вся область памяти до slab->brk должна быть размечена на блоки
-			// памяти, не важно, заняты они или свободны
+			// Если это занятый блок, то проверяем его внутреннюю структуру
 			//
-			for (void* p = (void*)(slab + 1) + sizeof (g_red_zone);
-				 (p + slab->cache->item_size + sizeof (g_red_zone)) <= slab->brk;
-				 p += slab->cache->item_size + sizeof (g_red_zone))
+			if (slab->cache)
 			{
-				if (memcmp (p + slab->cache->item_size, g_red_zone, sizeof (g_red_zone)) != 0)
-					panic ("%s: invalid red zone found at %p", __func__, p);
+				//
+				// Проверяем зону после заголовка
+				//
+				if (memcmp (slab + 1, g_red_zone, sizeof (g_red_zone)))
+					panic ("%s: invalid header red zone of slab:%p", __func__, slab);
+
+				//
+				// Проверяем корректость slab->cache->arena
+				//
+				if (slab->cache->arena != &g_arena[i])
+					panic ("%s: wrong arena of slab:%p", __func__, slab);
+
+				//
+				// Проверяем корректность slab->brk
+				//
+				if ((slab->brk < ((void*)slab + sizeof (*slab) + sizeof (g_red_zone))) ||
+					(slab->brk > ((void*)slab + SLAB_SIZE)))
+					panic ("%s: slab->brk out of bounds of slab:%p", __func__, slab);
+
+				//
+				// Вся область памяти до slab->brk должна быть размечена на блоки
+				// памяти, не важно, заняты они или свободны. Дальше slab->brk
+				// не лезем, там память ещё может быть не обеспечена физической
+				// памятью и нечего её заватывать
+				//
+				int formatted_items_cnt = 0;
+				for (void* p = (void*)(slab + 1) + sizeof (g_red_zone);
+					 (p + slab->cache->item_size + sizeof (g_red_zone)) <= slab->brk;
+					 p += slab->cache->item_size + sizeof (g_red_zone))
+				{
+					++formatted_items_cnt;
+					if (memcmp (p + slab->cache->item_size, g_red_zone, sizeof (g_red_zone)) != 0)
+						panic ("%s: invalid red zone found of slab:%p at %p",
+							   __func__, slab, p);
+				}
+
+				//
+				// Отформатированных блоков нет, так быть не должно
+				//
+				if (formatted_items_cnt == 0)
+					panic ("%s: no formatted items in slab:%p", __func__, slab);
+
+				//
+				// Список свободных блоков памяти должен быть валиден и не должен
+				// превышать общее число блоков памяти, которые размечены в
+				// slab-блоке
+				//
+				int free_items_cnt = 0;
+				for (struct slab_item* p = slab->free; p;)
+				{
+					//
+					// Проверяем что не все блоки, распределёные в slab-блоке
+					// находятся в списке свободных
+					//
+					if (++free_items_cnt == formatted_items_cnt)
+						panic ("%s: fully free slab found in cache:%s at:%p",
+							   __func__, slab->cache->name ?: "series", slab);
+
+					//
+					// Проверяем что указатель на свободный блок находится в
+					// пределах занятой зоны slab-блока
+					//
+					if (((void*)p < (void*)(slab + 1)) || (((void*)p + slab->cache->item_size + sizeof (g_red_zone)) > slab->brk))
+						panic ("%s: invalid slab->free item at %p", __func__, p);
+
+					//
+					// Проверяем, что свободный блок завершается корректной
+					// red-зоной
+					//
+					if (memcmp ((void*)p + slab->cache->item_size, g_red_zone, sizeof (g_red_zone)) != 0)
+							   panic ("%s: invalid red zone found at %p", __func__, p);
+
+					//
+					// Переходим к следующему свободному блоку
+					//
+					ASAN_UNPOISON_MEMORY_REGION (p, sizeof (p->next));
+					p = p->next;
+					ASAN_POISON_MEMORY_REGION (p, sizeof (p->next));
+				}
 			}
-
 			//
-			// Список свободных блоков памяти должен быть валиден и не должен
-			// превышать общее число блоков памяти, которые могут быть размещены
-			// в slab-блоке
+			// Если это свободный блок, то проверяем заголовок
 			//
-			int items_max = (SLAB_SIZE - sizeof (*slab) - sizeof (g_red_zone))/(slab->cache->item_size + sizeof (g_red_zone));
-			for (struct slab_item* p = slab->free; p;)
+			else
 			{
-				if (items_max-- <= 0)
-					panic ("%s: cycle of slab->free detected", __func__);
+				//
+				// Проверяем корректность заголовка свободного slab-блока
+				//
+				if (slab->used || slab->items || slab->free || slab->brk)
+					panic ("%s: not clean header found of slab:%p", __func__, slab);
 
-				if (((void*)p < (void*)(slab + 1)) || (((void*)p + slab->cache->item_size + sizeof (g_red_zone)) > slab->brk))
-					panic ("%s: invalid slab->free item at %p", __func__, p);
-
-				if (memcmp ((void*)p + slab->cache->item_size, g_red_zone, sizeof (g_red_zone)) != 0)
-						   panic ("%s: invalid red zone found at %p", __func__, p);
-
-				ASAN_UNPOISON_MEMORY_REGION (p, sizeof (p->next));
-				p = p->next;
-				ASAN_POISON_MEMORY_REGION (p, sizeof (p->next));
+				++free_slabs_cnt;
 			}
 		}
 
-		int free_slabs_cnt = 0;
 		SLIST_FOREACH (slab, &g_arena[i].free_slabs, free_link)
 		{
 			//
@@ -798,13 +870,22 @@ slab_validate (void)
 				panic ("%s: invalid magic of slab at %p", __func__, slab);
 			ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
 
-			++free_slabs_cnt;
+			//
+			// Проверяем корректность заголовка
+			//
+			if (slab->cache || slab->used || slab->items || slab->free || slab->brk)
+				panic ("%s: not clean header found of slab:%p", __func__, slab);
+
+			++free_slabs_cnt2;
 		}
 
 		//
-		// Проверяем счётчик свободных slab-блоков
+		// Проверяем счётчики свободных slab-блоков
 		//
-		if (free_slabs_cnt != g_arena[i].free_slabs_cnt)
+		if (free_slabs_cnt2 != g_arena[i].free_slabs_cnt)
+			panic ("%s: free slabs of arena:%d mismatch with free slabs:%d",
+				   __func__, g_arena[i].free_slabs_cnt, free_slabs_cnt);
+		if (free_slabs_cnt2 != g_arena[i].free_slabs_cnt)
 			panic ("%s: free slabs of arena:%d mismatch with free slabs in list:%d",
 				   __func__, g_arena[i].free_slabs_cnt, free_slabs_cnt);
 	}
@@ -1036,6 +1117,15 @@ sfree (void* _ptr)
 		SLIST_INSERT_HEAD (&cache->arena->free_slabs, slab, free_link);
 		++cache->arena->free_slabs_cnt;
 
+		//
+		// Очищаем заголовок
+		//
+		slab->cache = NULL;
+		slab->used  = 0;
+		slab->items = 0;
+		slab->free  = 0;
+		slab->brk   = NULL;
+
 #if HAVE_MADVISE
 		//
 		// Частично освобождаем физическую память и элементы таблицы страниц
@@ -1055,6 +1145,10 @@ sfree (void* _ptr)
 		// вообще не не знаем физические страницы какого размера использованы.
 		// Они вообще могут быть разными для разных участков slab-блока в
 		// зависимости от настроек системы и фрагментации физической памяти
+		//
+		// Более того, даже в случае использования большой страницы ядро может
+		// освободить дополнительную физическую память обрезав страницу под
+		// заголовок до базовой страницы
 		//
 		if (slab->do_dontneed)
 		{
@@ -1195,6 +1289,7 @@ slab_stat (struct tbuf* _out)
 	tbuf_printf (_out, "  arena_used: %.2f" CRLF, (double)used/size*100.0);
 	tbuf_printf (_out, "  slab_size: %zu" CRLF, SLAB_SIZE);
 	tbuf_printf (_out, "  page_size: %zu" CRLF, g_pagesize);
+	tbuf_printf (_out, "  redz_size: %zu" CRLF, sizeof (g_red_zone));
 }
 
 static inline int

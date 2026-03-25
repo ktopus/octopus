@@ -964,11 +964,6 @@ net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf, bool _move)
 		raise_fmt ("%s: can't write %d bytes into buf %p", __func__, _wbuf->bytes, _buf);
 
 	//
-	// Гарантируем наличие достаточного количества свободной памяти в буфере
-	//
-	tbuf_ensure (_buf, _wbuf->bytes + 1);
-
-	//
 	// Начало области данных. Поскольку мы сразу зарезервировали достаточно
 	// памяти, то можно просто сохранить указатель, память перераспределяться
 	// не будет

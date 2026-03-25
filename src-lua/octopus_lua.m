@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <salloc.h>
 #include <say.h>
 #include <objc.h>
 #include <fiber.h>
@@ -20,12 +21,90 @@
 #include "iproto_lua.h"
 
 /**
+ * @brief Размер памяти, используемой объектами LUA
+ */
+static size_t g_lua_gc_used = 0;
+
+/**
+ * @brief Размер памяти, выделенной под объекты LUA
+ */
+static size_t g_lua_gc_allocated = 0;
+
+/**
  * @brief Глобальный LUA-контекст выполнения
  *
  * Все вызовы LUA-функций и скриптов, которые не передают управление другим
  * нитям должны делаться с помощью lua_pcall в этом контексте.
  */
 static lua_State* g_rootL = NULL;
+
+double
+luaO_gc_used ()
+{
+	return (double)g_lua_gc_used/1024.0;
+}
+
+double
+luaO_gc_allocated ()
+{
+	return (double)g_lua_gc_allocated/1024.0;
+}
+
+/**
+ * @brief slab-аллокатор памяти для LUA
+ */
+static void*
+luaO_realloc (void* _ud, void* _ptr, size_t _osize, size_t _nsize)
+{
+	if (_nsize == 0)
+	{
+		if (_osize > 0)
+ 		{
+			assert (_ptr);
+
+			g_lua_gc_used      -= _osize;
+			g_lua_gc_allocated -= salloc_usable_size (_ptr);
+
+			sfree (_ptr);
+			return NULL;
+		}
+	}
+	else if (_osize == 0)
+	{
+		assert (!_ptr);
+
+		if (_nsize > 0)
+		{
+			void* ptr = salloc (_nsize);
+			if (!ptr)
+			{
+				say_error ("%s: can't allocate memory with size:%zu", __func__, _nsize);
+				return NULL;
+			}
+
+			g_lua_gc_used      += _nsize;
+			g_lua_gc_allocated += salloc_usable_size (ptr);
+			return ptr;
+		}
+	}
+	else if (_nsize != _osize)
+	{
+		void* ptr = luaO_realloc (_ud, NULL, 0, _nsize);
+		if (ptr)
+		{
+			memcpy (ptr, _ptr, MIN (_osize, _nsize));
+			luaO_realloc (_ud, _ptr, _osize, 0);
+
+			return ptr;
+		}
+	}
+	else
+	{
+		return _ptr;
+	}
+
+	return NULL;
+}
 
 /**
  * @brief Вывод текущего LUA-стека в лог
@@ -571,9 +650,9 @@ luaO_module_root_init ()
 	assert (!g_rootL);
 
 	//
-	// Создаём корневой контекст LUA
+	// Создаём корневой контекст LUA с нашим аллокатором памяти
 	//
-	g_rootL = luaL_newstate ();
+	g_rootL = lua_newstate (luaO_realloc, NULL);
 	if (!g_rootL)
 		panic ("%s: can't create root LUA", __func__);
 
@@ -588,7 +667,7 @@ luaO_module_root_init ()
 	luaL_openlibs (g_rootL);
 
 	//
-	// Регистрация глобальной функций вывода в лог
+	// Регистрация глобальной функции вывода сообщений в лог
 	//
 	lua_register (g_rootL, "print", luaO_print);
 
