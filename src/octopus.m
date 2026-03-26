@@ -1552,6 +1552,14 @@ octopus(int argc, char **argv)
 	ev_signal_start (&ev_sigusr2);
 
 	//
+	// Проверяем корректность задания slab_alloc_slab_power
+	//
+	if ((1 << cfg.slab_alloc_slab_power) < 256*1024)
+		panic ("%s: slab_alloc_slab_power too small", __func__);
+	else if ((1 << cfg.slab_alloc_slab_power) > 32*1024*1024)
+		panic ("%s: slab_alloc_slab_power too big", __func__);
+
+	//
 	// Инициализацию подсистемы управления памятью делаем в последнюю
 	// очередь, чтобы остальные варианты запуска не захватывали не
 	// нужную им память. Они сами должны позаботиться о правильной
@@ -1560,12 +1568,6 @@ octopus(int argc, char **argv)
 	u64 fixed_arena = cfg.slab_alloc_arena * (1 << 30);
 	if ((size_t)fixed_arena != fixed_arena)
 		panic ("%s: slab_alloc_arena overflow", __func__);
-
-	CFG_SLAB_SIZE = 1 << cfg.slab_alloc_slab_power;
-	if (CFG_SLAB_SIZE < 256*1024)
-		panic ("%s: slab_alloc_slab_power too small", __func__);
-	else if (CFG_SLAB_SIZE > 32*1024*1024)
-		panic ("%s: slab_alloc_slab_power too big", __func__);
 	salloc_init (fixed_arena, cfg.slab_alloc_minimal, cfg.slab_alloc_factor, cfg.slab_arena_hugepage != 0);
 	stat_register_callback ("slab", slab_stat_report_cb, NULL);
 

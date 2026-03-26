@@ -73,11 +73,7 @@ char* xstrdup(const char* _s);
 
 /* Lua wants to allocate in lower 2GB, so our allocation
    should prefer addreses above */
-#if SIZEOF_VOID_P == 8
-#define MMAP_HINT_ADDR	((void*)((uintptr_t)0x100000000ULL))
-#else
-#define	MMAP_HINT_ADDR	NULL
-#endif
+#define	MMAP_HINT_ADDR (NULL)
 
 #if HAVE__ATTRIBUTE_COLD
 #  define oct_cold __attribute__((cold))

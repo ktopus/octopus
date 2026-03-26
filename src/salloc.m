@@ -1,7 +1,13 @@
 #include <stat.h>
+#include <cfg/octopus.h>
 
-size_t CFG_SLAB_SIZE = 1 << 22;
-#define SLAB_SIZE CFG_SLAB_SIZE
+//
+// Если собрана поддержка настройки размера страницы slab-аллокатора
+//
+#if CFG_slab_alloc_slab_power
+#define SALLOC_PAGE_SIZE ((size_t)1 << cfg.slab_alloc_slab_power)
+#endif
+
 #include <third_party/salloc/salloc.c>
 
 static int g_slab_stat_report_base = -1;
@@ -9,6 +15,8 @@ static int g_slab_stat_report_base = -1;
 static void
 slab_stat_report_do (const char* _name, int _len, double _value)
 {
+	assert (g_slab_stat_report_base >= 0);
+
 	stat_report_gauge (g_slab_stat_report_base, _name, _len, _value);
 }
 

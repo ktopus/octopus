@@ -30,24 +30,34 @@
 
 #include <sanitizer/asan_interface.h>
 
-#if defined(__SANITIZE_ADDRESS__) || defined(SLAB_DEBUG)
-uint8_t g_red_zone[8] = {0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa};
-#else
-uint8_t g_red_zone[0] = {};
+#ifndef MAX
+#define MAX(a,b) (((a)>(b))?(a):(b))
 #endif
 
-#ifndef MMAP_HINT_ADDR
-# define MMAP_HINT_ADDR NULL
-#endif
-#ifndef MAX
-# define MAX(a,b) (((a)>(b))?(a):(b))
-#endif
 #ifndef nelem
-# define nelem(x) (sizeof((x))/sizeof((x)[0]))
+#define nelem(_x) (sizeof (_x)/sizeof ((_x)[0]))
 #endif
 
 #ifndef MAP_ANONYMOUS
-# define MAP_ANONYMOUS MAP_ANON
+#define MAP_ANONYMOUS MAP_ANON
+#endif
+
+/**
+ * @brief Начало области адресов для slab-блоков
+ *
+ * Оставляем для salloc самую большую область вверху виртуального адресного
+ * пространства
+ */
+#if SIZEOF_VOID_P == 8
+#define SALLOC_MMAP_HINT_ADDR ((void*)((uintptr_t)0x100000000ULL))
+#else
+#define SALLOC_MMAP_HINT_ADDR (NULL)
+#endif
+
+#if defined(__SANITIZE_ADDRESS__) || defined(SALLOC_DEBUG)
+uint8_t g_red_zone[8] = {0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa};
+#else
+uint8_t g_red_zone[0] = {};
 #endif
 \
 #ifndef OCTOPUS
@@ -58,16 +68,43 @@ uint8_t g_red_zone[0] = {};
 #endif
 
 //
-// По умолчанию SLAB_SIZE равен 2Мб
+// По умолчанию SLAB_SIZE равен 4Мб
 //
-#ifndef SLAB_SIZE
-# define SLAB_SIZE (1 << 22)
+#ifndef SALLOC_PAGE_SIZE
+# define SALLOC_PAGE_SIZE ((size_t)1 << 22)
 #endif
 
 /**
- * @brief Выровнять указатель по границе блока
+ * @brief Все элементы внутри slab-блока выравниваем по 8 байт для
+ *        корректной работы ASAN
  */
-#define SLAB_ALIGN_PTR(_ptr) ((void*)((uintptr_t)(_ptr) & ~(SLAB_SIZE - 1)))
+#define SALLOC_ITEM_ALIGN (8)
+
+/**
+ * @brief Выровнять заданное значение @a _v по заданной границе @a _a в
+ *        меньшую сторону или не менять, если оно уже выровнено
+ */
+#define ALIGN_LO(_v, _a)                   \
+	({                                     \
+		uintptr_t __0_v = (uintptr_t)(_v); \
+		uintptr_t __0_a = (uintptr_t)(_a); \
+		__0_v &= ~(__0_a - 1);             \
+		(__typeof__ (_v))__0_v;            \
+	})
+
+/**
+ * @brief Выровнять заданное значение @a _v по заданной границе @a _a в
+ *        большую сторону или не менять, если оно уже выровнено
+ */
+#define ALIGN_UP(_v, _a)                        \
+	({                                          \
+		uintptr_t __0_v = (uintptr_t)(_v);      \
+		uintptr_t __0_a = (uintptr_t)(_a);      \
+		uintptr_t __0_n = __0_v&(~(__0_a - 1)); \
+		if (__0_n < __0_v)                      \
+			__0_n += __0_a;                     \
+		(__typeof__ (_v))__0_n;                 \
+	})
 
 /**
  * @brief Размер страницы памяти системы
@@ -77,23 +114,33 @@ uint8_t g_red_zone[0] = {};
 static size_t g_pagesize;
 
 /**
+ * @brief Текущее значение подсказки для mmap
+ *
+ * Стараемся сделать так, чтобы mmap сразу выделял память под следующие
+ * slab-блоки выровненной по SLAB_SIZE. Если получится, то используем всю
+ * выделенную память, если нет, то выроняем сами вернув часть памяти
+ * обратно системе.
+ */
+static void* g_mmap_hint_address = 0x0;
+
+/**
  * @brief Код ошибки распределения памяти
  */
 int salloc_error;
 
 /**
- * @brief Для котроля вся распределяемая память помечается специальным числом
+ * @brief Для котроля все slab-блоки помечаются специальным числом
  *
  * Оно же служит red-зоной для контроля заползания в заголовок.
  */
-static const uint64_t SLAB_MAGIC = 0xafafafafafafafaf;
+static const uint64_t SALLOC_SLAB_MAGIC = 0xafafafafafafafaf;
 
 /**
  * @brief Максимальный размер блока памяти, который может быть распределён
  *        в подсистеме такой чтобы в одном slab-блоке можно было разместить
  *        четыре таких блока памяти
  */
-#define MAX_SLAB_ITEM ((SLAB_SIZE - sizeof (struct slab) - sizeof (g_red_zone))/4 - sizeof (g_red_zone))
+#define MAX_SLAB_ITEM ((SALLOC_PAGE_SIZE - sizeof (struct slab) - sizeof (g_red_zone))/4 - sizeof (g_red_zone))
 
 /**
  * @brief Связывание свободных блоков памяти в slab-блоке в список
@@ -275,12 +322,12 @@ slab_of_ptr (const void* _ptr)
 {
 	assert (_ptr);
 
-	struct slab* slab = SLAB_ALIGN_PTR (_ptr);
+	const struct slab* slab = ALIGN_LO (_ptr, SALLOC_PAGE_SIZE);
 	ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
-	assert (slab->magic == SLAB_MAGIC);
+	assert (slab->magic == SALLOC_SLAB_MAGIC);
 	ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
 
-	return slab;
+	return (void*)slab;
 }
 
 /**
@@ -301,7 +348,7 @@ salloc_usable_size (const void* _ptr)
 	return slab_cache_of_ptr (_ptr)->item_size;
 }
 
-void
+size_t
 slab_cache_init (struct slab_cache* _cache, size_t _item_size, enum arena_type _type, const char* _name)
 {
 	assert (_cache);
@@ -314,7 +361,10 @@ slab_cache_init (struct slab_cache* _cache, size_t _item_size, enum arena_type _
 	assert ((_name && (((_cache + 1) <= g_slab_cache_series) || ((_cache - g_slab_cache_series) >= nelem (g_slab_cache_series)))) ||
 			(!_name && (_cache == (g_slab_cache_series + g_slab_cache_series_count))));
 
-	_cache->item_size = (_item_size > sizeof (struct slab_item)) ? _item_size : sizeof (struct slab_item);
+	_cache->item_size = ALIGN_UP (_item_size, SALLOC_ITEM_ALIGN);
+	if (_cache->item_size < sizeof (struct slab_item))
+		_cache->item_size = sizeof (struct slab_item);
+
 	_cache->name = _name;
 	_cache->ctor = _cache->dtor = NULL;
 
@@ -344,6 +394,8 @@ slab_cache_init (struct slab_cache* _cache, size_t _item_size, enum arena_type _
 	//
 	if (_name)
 		SLIST_INSERT_HEAD (&g_slab_named_caches, _cache, link);
+
+	return _cache->item_size;
 }
 
 /**
@@ -354,21 +406,20 @@ slab_cache_series_init (enum arena_type _arena_type, size_t _minimal, double _fa
 {
 	assert (g_slab_cache_series_count == 0);
 
-	const size_t VPSIZE = sizeof (void*);
-
-	size_t size = (_minimal & ~(VPSIZE - 1));
+	size_t size = ALIGN_UP (_minimal, SALLOC_ITEM_ALIGN);
 	while ((g_slab_cache_series_count < (nelem (g_slab_cache_series) - 1)) && (size < MAX_SLAB_ITEM))
 	{
 		//
 		// Кэши в серии никогда не имеют имени
 		//
-		slab_cache_init (&g_slab_cache_series[g_slab_cache_series_count], size, _arena_type, NULL);
+		size = slab_cache_init (&g_slab_cache_series[g_slab_cache_series_count], size, _arena_type, NULL);
 		++g_slab_cache_series_count;
 
 		//
 		// Размер элементов следующего кэша в серии
 		//
-		size = MAX ((size_t)(size*_factor) & ~(VPSIZE - 1), (size + VPSIZE) & ~(VPSIZE - 1));
+		size = ALIGN_UP ((size_t)(size*_factor), SALLOC_ITEM_ALIGN);
+		size = MAX (size, ALIGN_UP (size + SALLOC_ITEM_ALIGN, SALLOC_ITEM_ALIGN));
 	}
 
 	//
@@ -380,38 +431,57 @@ slab_cache_series_init (enum arena_type _arena_type, size_t _minimal, double _fa
 }
 
 /**
- * @brief Распределить память заданного размера с выравниванием по границам
- *        блока заданного размера
+ * @brief Добавить память заданного размера к арене
  *
- * Заданный размер памяти должен быть кратен размеру заданного блока для
- * выравнивания. Выравнивание должно быть обязательно задано.
+ * Память всегда выравнивается по размерам slab-блока вне зависимости от того,
+ * распределяется ли она для одного slab-блока или для целой группы. На этом
+ * основана магия вычисления указателя на slab-блок по заданному указателю
+ * на распределённый в нём блок памяти.
  */
-static void*
-mmapa (size_t _size, size_t _align)
+static bool
+arena_add_mmap (struct arena* _arena, size_t _size)
 {
-	assert (_size > 0);
-	assert (_align > 0);
-	assert ((_size%_align) == 0);
+	assert (_arena);
+	assert ((_size%SALLOC_PAGE_SIZE) == 0);
 
 	//
-	// Распределяем память с запасом под выравнивание
+	// Распределяем память с запасом под возможное выравнивание по границе
+	// SALLOC_PAGE_SIZE
 	//
-	// Память будет выровнена так, как это посчитает нужным операционная
-	// система. Скорее всего по границам page_size (4Кб), но не обязательно
-	// _align
-	//
-	void* ptr = mmap (MMAP_HINT_ADDR, _size + _align, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+	void* ptr = mmap (g_mmap_hint_address, _size + SALLOC_PAGE_SIZE, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
 	if (ptr == MAP_FAILED)
 	{
 		say_syserror ("%s: mmap failed", __func__);
-		return NULL;
+		return false;
+	}
+
+	//
+	// Если выделенное нам адресное пространство уже выровнено так как
+	// нужно, то его полностью и используем ничего не возвращая системе
+	//
+	if (ALIGN_LO (ptr, SALLOC_PAGE_SIZE) == ptr)
+	{
+		//
+		// Корректируем парамеры арены
+		//
+		_arena->size += _size + SALLOC_PAGE_SIZE;
+		_arena->brk = _arena->base = ptr;
+
+		//
+		// Корректируем подсказку. Адрес выровнен по SALLOC_PAGE_SIZE и
+		// если никто не вмешается, то следующее распределение будет тоже
+		// выровнено
+		//
+		g_mmap_hint_address = _arena->base + _size + SALLOC_PAGE_SIZE;
+
+		return true;
 	}
 
 	//
 	// Вычисляем ближайший к началу выделенного блока адрес внутри выделенного
-	// пространства выровненный по _align
+	// пространства выровненный по SLAB_SIZE и больший ptr
 	//
-	void* aptr = (void*)(((uintptr_t)(ptr) & ~(_align - 1)) + _align);
+	void* aptr = ALIGN_UP (ptr, SALLOC_PAGE_SIZE);
 	//
 	// Вычисляем размер памяти от начала выделенного пространства до начала
 	// выровненного
@@ -421,7 +491,7 @@ mmapa (size_t _size, size_t _align)
 	// Вычисляем размер памяти после выровненного пространства размера _size
 	// и до конца выделенного пространства
 	//
-	size_t pad_end = _align - pad_begin;
+	size_t pad_end = SALLOC_PAGE_SIZE - pad_begin;
 
 	//
 	// Отрезаем начало выделенного пространства по начало выровненного
@@ -440,31 +510,18 @@ mmapa (size_t _size, size_t _align)
 		munmap (ptr + _size, pad_end);
 
 	//
-	// Возвращаем адрес выделенного пространства размером _size, которое
-	// выровнено по _align
+	// Корректируем параметры арены
 	//
-	return ptr;
-}
-
-/**
- * @brief Добавить память заданного размера к арене
- *
- * Память всегда выравнивается по размерам slab-блока вне зависимости от того,
- * распределяется ли она для одного slab-блока или для целой группы. На этом
- * основана магия вычисления указателя на slab-блок по заданному указателю
- * на распределённый в нём блок памяти.
- */
-static bool
-arena_add_mmap (struct arena* _arena, size_t _size)
-{
-	assert (_arena);
-
-	void* ptr = mmapa (_size, SLAB_SIZE);
-	if (!ptr)
-		return false;
-
 	_arena->size += _size;
 	_arena->brk = _arena->base = ptr;
+
+	//
+	// Корректируем подсказку. Адрес выровнен по SALLOC_PAGE_SIZE и
+	// если никто не вмешается, то следующее распределение будет тоже
+	// выровнено
+	//
+	g_mmap_hint_address = _arena->base + _size;
+
 	return true;
 }
 
@@ -498,7 +555,7 @@ arena_alloc (struct arena* _arena)
 	//
 	// Если в заданной арене больше нет свободной памяти
 	//
-	if ((_arena->size - _arena->used) < SLAB_SIZE)
+	if ((_arena->size - _arena->used) < SALLOC_PAGE_SIZE)
 	{
 		//
 		// Если это арена фиксированного размера то ничего больше сделать
@@ -516,7 +573,7 @@ arena_alloc (struct arena* _arena)
 		// Для арены динамического размера запрашиваем у системы память
 		// под новый slab-блок с выравниванием по решению системы
 		//
-		if (!arena_add_mmap (_arena, SLAB_SIZE))
+		if (!arena_add_mmap (_arena, SALLOC_PAGE_SIZE))
 			panic ("%s: can't enlarge grow_arena", __func__);
 	}
 
@@ -527,11 +584,11 @@ arena_alloc (struct arena* _arena)
 	//
 	// Корректируем начало свободной области арены
 	//
-	_arena->brk += SLAB_SIZE;
+	_arena->brk += SALLOC_PAGE_SIZE;
 	//
 	// Корректируем размер занятой области арены
 	//
-	_arena->used += SLAB_SIZE;
+	_arena->used += SALLOC_PAGE_SIZE;
 
 	//
 	// Возвращаем указатель на новый slab-блок
@@ -553,12 +610,20 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 	//
 	// Проверяем условия работы
 	//
+	if (ALIGN_LO (sizeof (struct slab), SALLOC_ITEM_ALIGN) != sizeof (struct slab))
+		panic ("%s: SLAB header size:%zu is not aligned to %d byte", __func__,
+			   sizeof (struct slab), SALLOC_ITEM_ALIGN);
 	if (sizeof (struct slab) > g_pagesize)
 		panic ("%s: SLAB header size:%zu doesn't fit into pagesize:%zu", __func__,
 			   sizeof (struct slab), g_pagesize);
-	if ((SLAB_SIZE < g_pagesize) || ((SLAB_SIZE%g_pagesize) != 0))
-		panic ("%s: can't run with SLAB_SIZE:%zu and pagesize:%zu", __func__,
-			   SLAB_SIZE, g_pagesize);
+	if ((SALLOC_PAGE_SIZE < g_pagesize) || ((SALLOC_PAGE_SIZE%g_pagesize) != 0))
+		panic ("%s: can't run with SALLOC_PAGE_SIZE:%zu and pagesize:%zu", __func__,
+			   SALLOC_PAGE_SIZE, g_pagesize);
+
+	//
+	// Выставляем начальный адрес для распределения страниц
+	//
+	g_mmap_hint_address = SALLOC_MMAP_HINT_ADDR;
 
 	//
 	// Сбрасываем арены в начальное состояние
@@ -574,13 +639,13 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 		// Округляем заданный размер до кратного размеру slab-блока в
 		// большую сторону
 		//
-		_size = (_size/SLAB_SIZE + ((_size%SLAB_SIZE != 0) ? 1 : 0))*SLAB_SIZE;
+		_size = (_size/SALLOC_PAGE_SIZE + ((_size%SALLOC_PAGE_SIZE != 0) ? 1 : 0))*SALLOC_PAGE_SIZE;
 		//
 		// Минимально возможный размер фиксированной памяти не менее двух
 		// размеров slab-блока
 		//
-		if (_size < 2*SLAB_SIZE)
-			_size = 2*SLAB_SIZE;
+		if (_size < 2*SALLOC_PAGE_SIZE)
+			_size = 2*SALLOC_PAGE_SIZE;
 
 		//
 		// Инициализируем арену фиксированного размера
@@ -672,7 +737,7 @@ salloc_destroy (void)
 	SLIST_FOREACH_SAFE (slab, &g_grow_arena->slabs, link, next_slab)
 	{
 		SLIST_REMOVE (&g_grow_arena->slabs, slab, slab, link);
-		munmap (slab, SLAB_SIZE);
+		munmap (slab, SALLOC_PAGE_SIZE);
 	}
 	memset (g_grow_arena, 0, sizeof (*g_grow_arena));
 
@@ -688,6 +753,11 @@ salloc_destroy (void)
 	SLIST_FOREACH_SAFE (cache, &g_slab_named_caches, link, tmp)
 		memset (cache, 'a', sizeof (*cache));
 	SLIST_INIT (&g_slab_named_caches);
+
+	//
+	// Сбрасываем адрес подсказки для mmap
+	//
+	g_mmap_hint_address = 0x0;
 }
 
 /**
@@ -705,7 +775,7 @@ format_slab (struct slab_cache* _cache, struct slab* _slab)
 	assert (_slab);
 
 	ASAN_UNPOISON_MEMORY_REGION (_slab, sizeof (_slab->magic));
-	_slab->magic = SLAB_MAGIC;
+	_slab->magic = SALLOC_SLAB_MAGIC;
 	ASAN_POISON_MEMORY_REGION (_slab, sizeof (_slab->magic));
 
 	_slab->free  = NULL;
@@ -719,7 +789,7 @@ format_slab (struct slab_cache* _cache, struct slab* _slab)
 	ASAN_POISON_MEMORY_REGION (_slab->brk, sizeof (g_red_zone));
 
 	_slab->brk += sizeof (g_red_zone);
-	ASAN_POISON_MEMORY_REGION (_slab->brk, SLAB_SIZE - sizeof (*_slab));
+	ASAN_POISON_MEMORY_REGION (_slab->brk, SALLOC_PAGE_SIZE - sizeof (*_slab));
 
 	TAILQ_INSERT_HEAD (&_cache->slabs, _slab, cache_link);
 	TAILQ_INSERT_HEAD (&_cache->partial_populated_slabs, _slab, cache_partial_link);
@@ -731,7 +801,7 @@ format_slab (struct slab_cache* _cache, struct slab* _slab)
 static inline bool
 fully_populated (const struct slab* _slab)
 {
-	return !_slab->free && ((_slab->brk + _slab->cache->item_size + sizeof (g_red_zone)) >= ((void*)_slab + SLAB_SIZE));
+	return !_slab->free && ((_slab->brk + _slab->cache->item_size + sizeof (g_red_zone)) >= ((void*)_slab + SALLOC_PAGE_SIZE));
 }
 
 void
@@ -753,11 +823,18 @@ slab_validate (void)
 		SLIST_FOREACH (slab, &g_arena[i].slabs, link)
 		{
 			//
+			// Проверяем выровненность slab-блоков
+			//
+			if (ALIGN_LO (slab, SALLOC_PAGE_SIZE) != slab)
+				panic ("%s: slab:%p is NOT aligned by SLAB_SIZE:%zu", __func__,
+					   slab, SALLOC_PAGE_SIZE);
+
+			//
 			// Проверяем подпись slab-блока, она валидна для любых блоков
 			// и занятых и свободных
 			//
 			ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
-			if (slab->magic != SLAB_MAGIC)
+			if (slab->magic != SALLOC_SLAB_MAGIC)
 				panic ("%s: invalid magic of slab at %p", __func__, slab);
 			ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
 
@@ -782,7 +859,7 @@ slab_validate (void)
 				// Проверяем корректность slab->brk
 				//
 				if ((slab->brk < ((void*)slab + sizeof (*slab) + sizeof (g_red_zone))) ||
-					(slab->brk > ((void*)slab + SLAB_SIZE)))
+					(slab->brk > ((void*)slab + SALLOC_PAGE_SIZE)))
 					panic ("%s: slab->brk out of bounds of slab:%p", __func__, slab);
 
 				//
@@ -867,7 +944,7 @@ slab_validate (void)
 			// Проверяем заголовок свободного slab-блока
 			//
 			ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
-			if (slab->magic != SLAB_MAGIC)
+			if (slab->magic != SALLOC_SLAB_MAGIC)
 				panic ("%s: invalid magic of slab at %p", __func__, slab);
 			ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
 
@@ -923,11 +1000,11 @@ slab_of (struct slab_cache* _cache)
 	if (slab)
 	{
 		ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
-		assert (slab->magic == SLAB_MAGIC);
+		assert (slab->magic == SALLOC_SLAB_MAGIC);
 		ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
 
 		assert (slab->cache == _cache);
-		assert (slab->used <= (SLAB_SIZE - sizeof (*slab) - _cache->item_size - sizeof (g_red_zone)));
+		assert (slab->used <= (SALLOC_PAGE_SIZE - sizeof (*slab) - _cache->item_size - sizeof (g_red_zone)));
 		return slab;
 	}
 
@@ -939,7 +1016,7 @@ slab_of (struct slab_cache* _cache)
 	{
 		slab = SLIST_FIRST (&_cache->arena->free_slabs);
 		ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
-		assert (slab->magic == SLAB_MAGIC);
+		assert (slab->magic == SALLOC_SLAB_MAGIC);
 		ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
 
 		SLIST_REMOVE_HEAD (&_cache->arena->free_slabs, free_link);
@@ -977,7 +1054,8 @@ valid_item (struct slab* _slab, void* _item)
 	assert (_slab->cache);
 	assert (_item);
 
-	if ((_item < (void*)(_slab + 1)) || ((_item + _slab->cache->item_size + sizeof (g_red_zone)) > _slab->brk))
+	if ((_item < ((void*)(_slab + 1) + sizeof (g_red_zone))) ||
+			((_item + _slab->cache->item_size + sizeof (g_red_zone)) > _slab->brk))
 		return false;
 
 	return (memcmp (_item + _slab->cache->item_size, g_red_zone, sizeof (g_red_zone)) == 0);
@@ -1045,7 +1123,7 @@ slab_cache_alloc (struct slab_cache* _cache)
 		// Что-либо освобождать имеет смысл только если у нас slab-блок
 		// состоит более чем из одной базовой страницы
 		//
-		slab->do_dontneed = ((SLAB_SIZE/g_pagesize) > 1);
+		slab->do_dontneed = ((SALLOC_PAGE_SIZE/g_pagesize) > 1);
 #endif
 	}
 
@@ -1063,7 +1141,9 @@ salloc (size_t _size)
 	if (!(cache = cache_for (_size)))
 		return NULL;
 
-	return slab_cache_alloc (cache);
+	void* ptr = slab_cache_alloc (cache);
+	ASAN_POISON_MEMORY_REGION (ptr + _size, cache->item_size - _size);
+	return ptr;
 }
 
 void
@@ -1103,7 +1183,7 @@ sfree (void* _ptr)
 	//
 	if (slab->items == 0)
 	{
-		ASAN_POISON_MEMORY_REGION (slab + 1, SLAB_SIZE - sizeof (*slab));
+		ASAN_POISON_MEMORY_REGION (slab + 1, SALLOC_PAGE_SIZE - sizeof (*slab));
 
 		//
 		// Удалем его из списка частично заполненных и общего списка блоков
@@ -1155,7 +1235,7 @@ sfree (void* _ptr)
 		{
 			slab->do_dontneed = false;
 
-			if (madvise ((void*)slab + g_pagesize, SLAB_SIZE - g_pagesize, MADV_DONTNEED) != 0)
+			if (madvise ((void*)slab + g_pagesize, SALLOC_PAGE_SIZE - g_pagesize, MADV_DONTNEED) != 0)
 				say_warn ("%s: can't set memory unused hint", __func__);
 		}
 #endif
@@ -1205,7 +1285,7 @@ cache_stat (struct slab_cache* _cache, struct tbuf* _out)
 		// Свободная область кэша равна сумме свободных областей slab-блоков
 		// в кэше за исключением их заголовков
 		//
-		free += SLAB_SIZE - sizeof (*slab) - sizeof (g_red_zone) - slab->used;
+		free += SALLOC_PAGE_SIZE - sizeof (*slab) - sizeof (g_red_zone) - slab->used;
 
 		//
 		// Количество распределённых элементов в кэше равно сумме распределённых
@@ -1286,17 +1366,17 @@ slab_stat (struct tbuf* _out)
 	{
 		if (g_arena[i].inited)
 		{
-			used       += g_arena[i].used - g_arena[i].free_slabs_cnt*SLAB_SIZE;
+			used       += g_arena[i].used - g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE;
 			total      += g_arena[i].item_used;
 			size       += g_arena[i].size;
 		}
 	}
 	tbuf_printf (_out, "  items_used: %.2f" CRLF, (double)total/size*100.0);
 	tbuf_printf (_out, "  arena_used: %.2f" CRLF, (double)used/size*100.0);
-	tbuf_printf (_out, "  slab_size: %zu" CRLF, SLAB_SIZE);
-	tbuf_printf (_out, "  page_size: %zu" CRLF, g_pagesize);
-	tbuf_printf (_out, "  redz_size: %zu" CRLF, sizeof (g_red_zone));
-	tbuf_printf (_out, "  smax_size: %zu" CRLF, MAX_SLAB_ITEM);
+	tbuf_printf (_out, "  slab_size: %zu"   CRLF, SALLOC_PAGE_SIZE);
+	tbuf_printf (_out, "  page_size: %zu"   CRLF, g_pagesize);
+	tbuf_printf (_out, "  redz_size: %zu"   CRLF, sizeof (g_red_zone));
+	tbuf_printf (_out, "  smax_size: %zu"   CRLF, MAX_SLAB_ITEM);
 }
 
 static inline int
@@ -1312,12 +1392,13 @@ slab_stat_report (void (*_report)(char const* _name, int _len, double _value))
 
 	for (int i = 0; i < nelem (g_arena); ++i)
 	{
-		if (g_arena[i].size == 0)
+		if (!g_arena[i].inited)
 			continue;
 
+		int slen = 0;
 		double used = 0.0;
-		char buf[64];
 
+		char buf[64];
 		int len;
 		if (&g_arena[i] == g_fixed_arena)
 			len = stradd (buf, "fixed.");
@@ -1326,14 +1407,16 @@ slab_stat_report (void (*_report)(char const* _name, int _len, double _value))
 		else
 			len = sprintf (buf, "unknown%i.", i);
 
-		int slen;
 		slen = stradd (buf + len, "size");
 		_report (buf, len + slen, (double)g_arena[i].size);
+
 		slen = stradd (buf + len, "sys_used");
 		_report (buf, len + slen, (double)g_arena[i].used/g_arena[i].size*100.0);
+
 		slen = stradd (buf + len, "arena_used");
-		used = g_arena[i].used - g_arena[i].free_slabs_cnt*SLAB_SIZE;
+		used = g_arena[i].used - g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE;
 		_report (buf, len + slen, (double)used/g_arena[i].size*100.0);
+
 		slen = stradd (buf + len, "item_used");
 		used = g_arena[i].item_used;
 		_report (buf, len + slen, (double)used/g_arena[i].size*100.0);

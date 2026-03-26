@@ -142,9 +142,9 @@ void salloc_destroy (void);
 /**
  * @brief Инициализация кэша для элементов заданного размера в заданной арене
  *
- * Внешний кэш обязан иметь имя.
+ * Внешний кэш обязан иметь имя. Возвращает реальный размер блоков памяти кэша.
  */
-void slab_cache_init (struct slab_cache* _cache, size_t _item_size, enum arena_type _type, const char* _name);
+size_t slab_cache_init (struct slab_cache* _cache, size_t _item_size, enum arena_type _type, const char* _name);
 
 /**
  * @brief Распределить память в заданном кэше
