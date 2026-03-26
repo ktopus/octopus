@@ -1194,14 +1194,36 @@ octopus(int argc, char **argv)
 	}
 
 #if CFG_snap_dir && CFG_wal_dir
-	if (gopt_arg(opt, 'C', &cat_filename)) {
-		salloc_init(0, 0, 0, false);
-		fiber_init(NULL);
-		set_proc_title("cat %s", cat_filename);
-		gopt_arg(opt, 'c', &cfg_filename);
+	if (gopt_arg (opt, 'C', &cat_filename))
+	{
+		//
+		// Сначала устанавливаем конфигурацию по умолчанию
+		//
+		fill_default_octopus_cfg (&cfg);
 
-		fill_default_octopus_cfg(&cfg);
+		//
+		// Потом грузим конфигурацию, заданную в параметре командной строки
+		// если есть
+		//
 		bool config_loaded = false;
+		if (gopt_arg (opt, 'c', &cfg_filename))
+		{
+			if (load_cfg (&cfg, 0) != 0)
+				panic ("can't load config: %s", cfg_err);
+			config_loaded = true;
+		}
+
+		//
+		// И только после этого запускаем конфигурирование необходимых
+		// подсистем. Они будут использовать загруженную конфигурацию
+		//
+		salloc_init (0, cfg.slab_alloc_minimal, cfg.slab_alloc_factor, false);
+		fiber_init (NULL);
+
+		//
+		// Параметры работы
+		//
+		set_proc_title ("cat %s", cat_filename);
 
 		//
 		// Декодируем шард
@@ -1248,7 +1270,7 @@ octopus(int argc, char **argv)
 			return read_log (cat_filename, sid, default_module);
 		}
 		//
-		// Иначе считаем, что задан @a scn
+		// Иначе считаем, что задан scn
 		//
 		else
 		{
@@ -1263,12 +1285,13 @@ octopus(int argc, char **argv)
 			}
 
 			//
-			// Загружаем конфигурацию, нам нужны каталоги журнала
+			// Если не задана конфигурация, то использовать scn не получится,
+			// так как не от куда взять каталоги с журналами
 			//
 			if (!config_loaded)
 			{
-				if (load_cfg (&cfg, 0) != 0)
-					panic ("can't load config: %s", cfg_err);
+				say_error ("You must give config with -c option to use scn");
+				exit (EX_USAGE);
 			}
 
 			//
@@ -1276,7 +1299,7 @@ octopus(int argc, char **argv)
 			// журналов, чтобы их можно было задавать относительно рабочего
 			//
 			if (cfg.work_dir && (chdir (cfg.work_dir) == -1))
-				say_syserror ("can't chdir to `%s'", cfg.work_dir);
+				say_syserror ("can't chdir to '%s'", cfg.work_dir);
 
 			//
 			// Инициализируем каталоги журнала
@@ -1291,7 +1314,6 @@ octopus(int argc, char **argv)
 
 			xdir_free (g_wlog_dir);
 			xdir_free (g_snap_dir);
-
 			return r;
 		}
 
