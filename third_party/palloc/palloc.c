@@ -847,8 +847,12 @@ palloc_stat (struct tbuf* _buf)
 		TAILQ_FOREACH (chunk, &klass->chunks, link)
 			++free_chunks_cnt;
 
-		tbuf_printf (_buf, "    - { size: %zu, chunks: %i, free_chunks: %i }" CRLF,
-					 klass->size, klass->chunks_cnt, free_chunks_cnt);
+		if (klass->size < ALMOST_UNLIMITED)
+			tbuf_printf (_buf, "    - { size: %zu, chunks: %i, free_chunks: %i }" CRLF,
+						 klass->size, klass->chunks_cnt, free_chunks_cnt);
+		else
+			tbuf_printf (_buf, "    - { size: unlimited, chunks: %i, free_chunks: %i }" CRLF,
+						 klass->chunks_cnt, free_chunks_cnt);
 	}
 
 	tbuf_printf (_buf, "  pools:" CRLF);
