@@ -456,259 +456,264 @@ admin_postprocess (net_service* _s, net_io* _io)
 		//
 		// Ищем конец запроса пропуская все '\0'
 		//
-		while (*(pe - 1) == '\0')
+		while ((pe != p) && (*(pe - 1) == '\0'))
 			--pe;
-
 		//
-		// Если клиент перевёл соединение в режим обработки потока LUA-команд
-		//
-		if (state->flags&ADMIN_INGRESS_STATE_FLAGS_LUA_REPL)
-		{
-			//
-			// Если это признак завершения потока LUA-команд
-			//
-			if (strcmp (p, "###") == 0)
-			{
-				state->flags &= ~ADMIN_INGRESS_STATE_FLAGS_LUA_REPL;
-				end (&out, IFMT_YAML);
-			}
-			//
-			// Иначе это LUA-команда
-			//
-			else
-			{
-				//
-				// Выполняем её
-				//
-				exec_lua (p, pe - p, &out);
-				//
-				// Снова выводим промпт
-				//
-				tbuf_append_lit (&out, "> ");
-			}
-
-			//
-			// Устанавливаем признак обработки всей команды
-			//
-			p = pe;
-		}
-		//
-		// Иначе запускаем парсер
-		//
-		else
-		{
-			char* eof         = pe;
-			char* strstart    = NULL;
-			char* strend      = NULL;
-			int   info_net    = 0;
-			u8    format      = IFMT_YAML;
-			u8    stat_prefix = 0;
-			int   info_string = 0;
-
-			int cs;
-			%%{
-				action show_configuration {
-					start (&out, IFMT_YAML);
-					tbuf_append_lit (&out, "configuration:"CRLF);
-
-					char* key;
-					char* value;
-					octopus_cfg_iterator_t* i = octopus_cfg_iterator_init ();
-					while ((key = octopus_cfg_iterator_next (i, &cfg, &value)))
-					{
-						if (value)
-						{
-							tbuf_printf (&out, "  %s: \"%s\""CRLF, key, value);
-							free (value);
-						}
-						else
-						{
-							tbuf_printf (&out, "  %s: (null)"CRLF, key);
-						}
-					}
-
-					end (&out, IFMT_YAML);
-				}
-
-				action show_info {
-					start (&out, IFMT_YAML);
-					if (info_net)
-					{
-						rcvr_info (&out, "net");
-					}
-					else if (info_string)
-					{
-						char buf[strend - strstart + 1];
-						memcpy (buf, strstart, strend - strstart);
-						buf[strend - strstart] = '\0';
-						rcvr_info (&out, buf);
-					}
-					else
-					{
-						rcvr_info (&out, NULL);
-					}
-					end (&out, IFMT_YAML);
-				}
-
-				action help {
-					start (&out, IFMT_YAML);
-					tbuf_append (&out, help, sizeof (help) - 1);
-					end (&out, IFMT_YAML);
-				}
-
-				action show_stat {
-					start (&out, format);
-					if (stat_prefix)
-					{
-						char prefix[strend - strstart + 1];
-						memcpy (prefix, strstart, strend - strstart);
-						prefix[strend - strstart] = '\0';
-						stat_info (&out, 0, format, prefix);
-					}
-					else
-					{
-						stat_info (&out, 0, format, NULL);
-					}
-					end (&out, format);
-				}
-
-				action show_shard {
-					start (&out, IFMT_YAML);
-					rcvr_shard_info (&out);
-					end (&out, IFMT_YAML);
-				}
-
-				action lua_exec {
-#if CFG_lua_path
-					//
-					// Обработка отдельной LUA-команды
-					//
-					start (&out, IFMT_YAML);
-					exec_lua (strstart, strend - strstart, &out);
-					end (&out, IFMT_YAML);
-#endif
-				}
-
-				action lua_repl {
-#if CFG_lua_path
-					//
-					// Выводим YAML признак начала обработки команды
-					//
-					start (&out, IFMT_YAML);
-					//
-					// Выводим подсказку и промпт
-					//
-					tbuf_append_lit (&out, "-- lua repl, type ### to exit" CRLF "> ");
-					//
-					// Переводим клиента в режим обработки потока LUA-команд
-					//
-					state->flags |= ADMIN_INGRESS_STATE_FLAGS_LUA_REPL;
-#endif
-				}
-
-				action reload_configuration {
-					if (reload_cfg () < 0)
-						fail (&out, &TBUF (cfg_err, cfg_err_len, NULL));
-					else
-						ok (&out, NULL);
-				}
-
-				action save_snapshot {
-					//
-					// Принудительно разрываем журнал и запрашиваем сброс снапшота
-					//
-					if (rcvr_wlog_cut () && rcvr_snapshot_request ())
-						ok (&out, "snapshot requested, will be run later ...");
-					else
-						msg (&out, "fail", "snapshot request failed, check shard state with shard show command");
-				}
-
-				action save_core {
-					if (coredump (60) >= 0)
-					{
-						ok (&out, NULL);
-					}
-					else
-					{
-						const char* e = strerror_o (errno);
-						fail (&out, &TBUF (e, strlen (e), NULL));
-					}
-				}
-
-				check = "ch"("e"("c"("k")?)?)?;
-				configuration = "co"("n"("f"("i"("g"("u"("r"("a"("t"("i"("o"("n")?)?)?)?)?)?)?)?)?)?)?;
-				coredump = "co"("r"("e"("d"("u"("m"("p")?)?)?)?)?)?;
-				decr = "dec"("r")?;
-				enable = "en"("a"("b"("l"("e")?)?)?)?;
-				exec = "ex"("e"("c")?)?;
-				exit = "e"("x"("i"("t")?)?)? | "q"("u"("i"("t")?)?)?;
-				fiber = "fi"("b"("e"("r")?)?)?;
-				help = "h"("e"("l"("p")?)?)?;
-				incr = "inc"("r")?;
-				info = "in"("f"("o")?)?;
-				log = "log"("_"("l"("e"("v"("e"("l")?)?)?)?)?)?;
-				lua = "lu"("a")?;
-				palloc = "pa"("l"("l"("o"("c")?)?)?)?;
-				reload = "re"("l"("o"("a"("d")?)?)?)?;
-				save = "sa"("v"("e")?)?;
-				shard = "sh"("a"("r"("d")?)?)?;
-				show = "sh"("o"("w")?)?;
-				slab = "sl"("a"("b")?)?;
-				salloc = "sa"("l"("l"("o"("c")?)?)?)?;
-				snapshot = "sn"("a"("p"("s"("h"("o"("t")?)?)?)?)?)?;
-				stat = "st"("a"("t")?)?;
-				string = [^\r\n]+ >{strstart = p;} %{ strend = p; };
-				net = "n"("e"("t")?)? %{ info_net = 1;};
-
-				info_string = string %{ info_string = 1;};
-				info_opt = (" "+ (net | info_string))?;
-
-				format_yaml = "yaml" %{ format = IFMT_YAML; };
-				format_stat = "stat" %{ format = IFMT_STAT; };
-				format_opt = (" "+ (format_yaml | format_stat))?;
-
-				st_prefix_opt = (" "+ string)? %{ stat_prefix = 1; };
-				stat_opt = format_opt st_prefix_opt;
-
-				commands = (
-					help                      %help                                                                         |
-					exit                      %{ net_io_flush (_io); [_io close]; return; }                                 |
-					show " "+ info info_opt   %show_info                                                                    |
-					show " "+ fiber           %{ start (&out, IFMT_YAML); fiber_info (&out); end (&out, IFMT_YAML); }       |
-					show " "+ configuration   %show_configuration                                                           |
-					show " "+ slab            %{ start (&out, IFMT_YAML); salloc_stat (&out); end (&out, IFMT_YAML); }      |
-					show " "+ salloc          %{ start (&out, IFMT_YAML); salloc_stat (&out); end (&out, IFMT_YAML); }      |
-					show " "+ palloc          %{ start (&out, IFMT_YAML); palloc_stat (&out); end (&out, IFMT_YAML); }      |
-					show " "+ stat stat_opt   %show_stat                                                                    |
-					show " "+ shard           %show_shard                                                                   |
-					enable " "+ coredump      %{ maximize_core_rlimit (); ok (&out, NULL); }                                |
-					save " "+ coredump        %save_core                                                                    |
-					save " "+ snapshot		  %save_snapshot                                                                |
-					incr " "+ log         	  %{log_level (&out, "ALL", NULL, 1); }                                         |
-					decr " "+ log         	  %{log_level (&out, "ALL", NULL, -1); }                                        |
-					incr " "+ log " "+ string %{log_level (&out, strstart, strend, 1); }                                    |
-					decr " "+ log " "+ string %{log_level (&out, strstart, strend, -1); }                                   |
-					exec " "+ lua " "+ string %lua_exec                                                                     |
-					exec " "+ lua             %lua_repl                                                                     |
-					check " "+ salloc         %{ salloc_validate (); ok (&out, NULL); }                                     |
-					reload " "+ configuration %reload_configuration
-				);
-
-				main := space* commands <: space*;
-
-				write init;
-				write exec;
-			}%%
-		}
-
-		//
-		// Если команду не удалось полностью разобрать
+		// Если есть какая-то команда
 		//
 		if (p != pe)
 		{
-			start (&out, IFMT_YAML);
-			tbuf_append (&out, unknown_command, sizeof (unknown_command) - 1);
-			end (&out, IFMT_YAML);
+			//
+			// Если клиент перевёл соединение в режим обработки потока LUA-команд
+			//
+			if (state->flags&ADMIN_INGRESS_STATE_FLAGS_LUA_REPL)
+			{
+				//
+				// Если это признак завершения потока LUA-команд
+				//
+				if (strcmp (p, "###") == 0)
+				{
+					state->flags &= ~ADMIN_INGRESS_STATE_FLAGS_LUA_REPL;
+					end (&out, IFMT_YAML);
+				}
+				//
+				// Иначе это LUA-команда
+				//
+				else
+				{
+					//
+					// Выполняем её
+					//
+					exec_lua (p, pe - p, &out);
+					//
+					// Снова выводим промпт
+					//
+					tbuf_append_lit (&out, "> ");
+				}
+
+				//
+				// Устанавливаем признак обработки всей команды
+				//
+				p = pe;
+			}
+			//
+			// Иначе запускаем парсер
+			//
+			else
+			{
+				char* eof         = pe;
+				char* strstart    = NULL;
+				char* strend      = NULL;
+				int   info_net    = 0;
+				u8    format      = IFMT_YAML;
+				u8    stat_prefix = 0;
+				int   info_string = 0;
+
+				int cs;
+				%%{
+					action show_configuration {
+						start (&out, IFMT_YAML);
+						tbuf_append_lit (&out, "configuration:"CRLF);
+
+						char* key;
+						char* value;
+						octopus_cfg_iterator_t* i = octopus_cfg_iterator_init ();
+						while ((key = octopus_cfg_iterator_next (i, &cfg, &value)))
+						{
+							if (value)
+							{
+								tbuf_printf (&out, "  %s: \"%s\""CRLF, key, value);
+								free (value);
+							}
+							else
+							{
+								tbuf_printf (&out, "  %s: (null)"CRLF, key);
+							}
+						}
+
+						end (&out, IFMT_YAML);
+					}
+
+					action show_info {
+						start (&out, IFMT_YAML);
+						if (info_net)
+						{
+							rcvr_info (&out, "net");
+						}
+						else if (info_string)
+						{
+							char buf[strend - strstart + 1];
+							memcpy (buf, strstart, strend - strstart);
+							buf[strend - strstart] = '\0';
+							rcvr_info (&out, buf);
+						}
+						else
+						{
+							rcvr_info (&out, NULL);
+						}
+						end (&out, IFMT_YAML);
+					}
+
+					action help {
+						start (&out, IFMT_YAML);
+						tbuf_append (&out, help, sizeof (help) - 1);
+						end (&out, IFMT_YAML);
+					}
+
+					action show_stat {
+						start (&out, format);
+						if (stat_prefix)
+						{
+							char prefix[strend - strstart + 1];
+							memcpy (prefix, strstart, strend - strstart);
+							prefix[strend - strstart] = '\0';
+							stat_info (&out, 0, format, prefix);
+						}
+						else
+						{
+							stat_info (&out, 0, format, NULL);
+						}
+						end (&out, format);
+					}
+
+					action show_shard {
+						start (&out, IFMT_YAML);
+						rcvr_shard_info (&out);
+						end (&out, IFMT_YAML);
+					}
+
+					action lua_exec {
+#if CFG_lua_path
+						//
+						// Обработка отдельной LUA-команды
+						//
+						start (&out, IFMT_YAML);
+						exec_lua (strstart, strend - strstart, &out);
+						end (&out, IFMT_YAML);
+#endif
+					}
+
+					action lua_repl {
+#if CFG_lua_path
+						//
+						// Выводим YAML признак начала обработки команды
+						//
+						start (&out, IFMT_YAML);
+						//
+						// Выводим подсказку и промпт
+						//
+						tbuf_append_lit (&out, "-- lua repl, type ### to exit" CRLF "> ");
+						//
+						// Переводим клиента в режим обработки потока LUA-команд
+						//
+						state->flags |= ADMIN_INGRESS_STATE_FLAGS_LUA_REPL;
+#endif
+					}
+
+					action reload_configuration {
+						if (reload_cfg () < 0)
+							fail (&out, &TBUF (cfg_err, cfg_err_len, NULL));
+						else
+							ok (&out, NULL);
+					}
+
+					action save_snapshot {
+						//
+						// Принудительно разрываем журнал и запрашиваем сброс снапшота
+						//
+						if (rcvr_wlog_cut () && rcvr_snapshot_request ())
+							ok (&out, "snapshot requested, will be run later ...");
+						else
+							msg (&out, "fail", "snapshot request failed, check shard state with shard show command");
+					}
+
+					action save_core {
+						if (coredump (60) >= 0)
+						{
+							ok (&out, NULL);
+						}
+						else
+						{
+							const char* e = strerror_o (errno);
+							fail (&out, &TBUF (e, strlen (e), NULL));
+						}
+					}
+
+					check = "ch"("e"("c"("k")?)?)?;
+					configuration = "co"("n"("f"("i"("g"("u"("r"("a"("t"("i"("o"("n")?)?)?)?)?)?)?)?)?)?)?;
+					coredump = "co"("r"("e"("d"("u"("m"("p")?)?)?)?)?)?;
+					decr = "dec"("r")?;
+					enable = "en"("a"("b"("l"("e")?)?)?)?;
+					exec = "ex"("e"("c")?)?;
+					exit = "e"("x"("i"("t")?)?)? | "q"("u"("i"("t")?)?)?;
+					fiber = "fi"("b"("e"("r")?)?)?;
+					help = "h"("e"("l"("p")?)?)?;
+					incr = "inc"("r")?;
+					info = "in"("f"("o")?)?;
+					log = "log"("_"("l"("e"("v"("e"("l")?)?)?)?)?)?;
+					lua = "lu"("a")?;
+					palloc = "pa"("l"("l"("o"("c")?)?)?)?;
+					reload = "re"("l"("o"("a"("d")?)?)?)?;
+					save = "sa"("v"("e")?)?;
+					shard = "sh"("a"("r"("d")?)?)?;
+					show = "sh"("o"("w")?)?;
+					slab = "sl"("a"("b")?)?;
+					salloc = "sa"("l"("l"("o"("c")?)?)?)?;
+					snapshot = "sn"("a"("p"("s"("h"("o"("t")?)?)?)?)?)?;
+					stat = "st"("a"("t")?)?;
+					string = [^\r\n]+ >{strstart = p;} %{ strend = p; };
+					net = "n"("e"("t")?)? %{ info_net = 1;};
+
+					info_string = string %{ info_string = 1;};
+					info_opt = (" "+ (net | info_string))?;
+
+					format_yaml = "yaml" %{ format = IFMT_YAML; };
+					format_stat = "stat" %{ format = IFMT_STAT; };
+					format_opt = (" "+ (format_yaml | format_stat))?;
+
+					st_prefix_opt = (" "+ string)? %{ stat_prefix = 1; };
+					stat_opt = format_opt st_prefix_opt;
+
+					commands = (
+						help                      %help                                                                         |
+						exit                      %{ net_io_flush (_io); [_io close]; return; }                                 |
+						show " "+ info info_opt   %show_info                                                                    |
+						show " "+ fiber           %{ start (&out, IFMT_YAML); fiber_info (&out); end (&out, IFMT_YAML); }       |
+						show " "+ configuration   %show_configuration                                                           |
+						show " "+ slab            %{ start (&out, IFMT_YAML); salloc_stat (&out); end (&out, IFMT_YAML); }      |
+						show " "+ salloc          %{ start (&out, IFMT_YAML); salloc_stat (&out); end (&out, IFMT_YAML); }      |
+						show " "+ palloc          %{ start (&out, IFMT_YAML); palloc_stat (&out); end (&out, IFMT_YAML); }      |
+						show " "+ stat stat_opt   %show_stat                                                                    |
+						show " "+ shard           %show_shard                                                                   |
+						enable " "+ coredump      %{ maximize_core_rlimit (); ok (&out, NULL); }                                |
+						save " "+ coredump        %save_core                                                                    |
+						save " "+ snapshot		  %save_snapshot                                                                |
+						incr " "+ log         	  %{log_level (&out, "ALL", NULL, 1); }                                         |
+						decr " "+ log         	  %{log_level (&out, "ALL", NULL, -1); }                                        |
+						incr " "+ log " "+ string %{log_level (&out, strstart, strend, 1); }                                    |
+						decr " "+ log " "+ string %{log_level (&out, strstart, strend, -1); }                                   |
+						exec " "+ lua " "+ string %lua_exec                                                                     |
+						exec " "+ lua             %lua_repl                                                                     |
+						check " "+ salloc         %{ salloc_validate (); ok (&out, NULL); }                                     |
+						reload " "+ configuration %reload_configuration
+					);
+
+					main := space* commands <: space*;
+
+					write init;
+					write exec;
+				}%%
+			}
+
+			//
+			// Если команду не удалось полностью разобрать
+			//
+			if (p != pe)
+			{
+				start (&out, IFMT_YAML);
+				tbuf_append (&out, unknown_command, sizeof (unknown_command) - 1);
+				end (&out, IFMT_YAML);
+			}
 		}
 
 		//
@@ -716,7 +721,6 @@ admin_postprocess (net_service* _s, net_io* _io)
 		//
 		if (tbuf_len (&out) == 0)
 			msg (&out, "warn", "empty output, check command typing");
-
 		//
 		// Копируем ответ на запрос в выходной буфер
 		//
