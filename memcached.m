@@ -5385,7 +5385,7 @@ memcached_preprocess (net_service* _s _unused_, net_io* _io)
 	// То есть приём входящего соединения (без данных) будет обработан максимально
 	// быстро и воркеры без необходимости запускаться не будут
 	//
-	return (tbuf_len (net_io_rbuf (_io)) != 0) ? NET_SERVICE_POSTPROCESS : 0;
+	return (tbuf_len (&net_io_rbuf (_io)->buf) != 0) ? NET_SERVICE_POSTPROCESS : 0;
 }
 
 /**
@@ -5408,7 +5408,7 @@ memcached_postprocess (net_service* _s, net_io* _io)
 {
 	assert (_s);
 	assert (_io);
-	assert (tbuf_len (net_io_rbuf (_io)) != 0);
+	assert (tbuf_len (&net_io_rbuf (_io)->buf) != 0);
 
 	//
 	// Останавливаем приём данных от клиента чтобы пока мы обрабатываем
@@ -5423,7 +5423,7 @@ memcached_postprocess (net_service* _s, net_io* _io)
 	//
 	// Проверяем признак закрытия соединения Ctrl-D
 	//
-	if (*(char*)(net_io_rbuf (_io)->ptr) == 0x04/*Ctrl-D*/)
+	if (*(char*)(net_io_rbuf (_io)->buf.ptr) == 0x04/*Ctrl-D*/)
 	{
 		say_info ("%s: got Ctrl-D, closing connection", __func__);
 
@@ -5455,7 +5455,7 @@ memcached_postprocess (net_service* _s, net_io* _io)
 		//
 		// Пытаемся разобрать и выполнить очередную команду
 		//
-		int r = memcached_dispatch (config, net_io_rbuf (_io), net_io_wbuf (_io));
+		int r = memcached_dispatch (config, &net_io_rbuf (_io)->buf, net_io_wbuf (_io));
 		//
 		// Пришла команда закрытия соединения с клиентом, отправляем все данные
 		// из буфера и закрываем соединение
