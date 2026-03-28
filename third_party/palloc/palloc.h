@@ -178,9 +178,9 @@ void palloc_unmap_unused (void);
 struct tbuf;
 
 /**
- * @brief Вывести статистику по подсистеме в заданный буфер
+ * @brief Вывести информацию по подсистеме в заданный буфер
  */
-void palloc_stat (struct tbuf* _buf);
+void palloc_info (struct tbuf* _buf);
 #endif
 
 #endif /* __PALLOC_H */

@@ -680,9 +680,9 @@ admin_postprocess (net_service* _s, net_io* _io)
 						show " "+ info info_opt   %show_info                                                                    |
 						show " "+ fiber           %{ start (&out, IFMT_YAML); fiber_info (&out); end (&out, IFMT_YAML); }       |
 						show " "+ configuration   %show_configuration                                                           |
-						show " "+ slab            %{ start (&out, IFMT_YAML); salloc_stat (&out); end (&out, IFMT_YAML); }      |
-						show " "+ salloc          %{ start (&out, IFMT_YAML); salloc_stat (&out); end (&out, IFMT_YAML); }      |
-						show " "+ palloc          %{ start (&out, IFMT_YAML); palloc_stat (&out); end (&out, IFMT_YAML); }      |
+						show " "+ slab            %{ start (&out, IFMT_YAML); salloc_info (&out); end (&out, IFMT_YAML); }      |
+						show " "+ salloc          %{ start (&out, IFMT_YAML); salloc_info (&out); end (&out, IFMT_YAML); }      |
+						show " "+ palloc          %{ start (&out, IFMT_YAML); palloc_info (&out); end (&out, IFMT_YAML); }      |
 						show " "+ stat stat_opt   %show_stat                                                                    |
 						show " "+ shard           %show_shard                                                                   |
 						enable " "+ coredump      %{ maximize_core_rlimit (); ok (&out, NULL); }                                |

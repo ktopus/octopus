@@ -190,24 +190,24 @@ void salloc_validate ();
 
 #ifdef OCTOPUS
 /**
- * @brief Вывести статистику по подсистеме управления памятью в заданный буфер
+ * @brief Вывести информацию по подсистеме управления памятью в заданный буфер
  */
-void salloc_stat (struct tbuf* _out);
+void salloc_info (struct tbuf* _out);
 
 /**
  * @brief Задать функцию для вывода статистики
  */
-void salloc_stat_report (void (*_report) (char const* _name, int _len, double _value));
+void salloc_report (void (*_report) (char const* _name, int _len, double _value));
 #endif
 
 /**
  * @brief Статистика по заданному кэшу
  */
-void salloc_cache_stat (struct salloc_cache* _cache, uint64_t* _bytes_used, uint64_t* _items);
+void salloc_cache_total (struct salloc_cache* _cache, uint64_t* _bytes_used, uint64_t* _items);
 
 /**
  * @brief Общая статистика по подсистеме управления памятью
  */
-void salloc_total_stat (uint64_t* _bytes_used, uint64_t* _items);
+void salloc_total (uint64_t* _bytes_used, uint64_t* _items);
 
 #endif /* __SALLOC_H */

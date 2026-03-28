@@ -830,12 +830,13 @@ palloc_unmap_unused (void)
 
 #ifdef OCTOPUS
 void
-palloc_stat (struct tbuf* _buf)
+palloc_info (struct tbuf* _buf)
 {
 	int chunks[nelem (g_chunk_klasses)];
 
 	tbuf_printf (_buf, "palloc:" CRLF);
 	tbuf_printf (_buf, "  allocated: %zu" CRLF, g_palloc_allocated);
+	tbuf_printf (_buf, "  redz_size: %zu" CRLF, sizeof (g_red_zone));
 	tbuf_printf (_buf, "  classes:" CRLF);
 	for (int i = 0; i < nelem (g_chunk_klasses); ++i)
 	{

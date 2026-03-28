@@ -1283,7 +1283,7 @@ salloc_arena_type (struct salloc_arena* _arena)
  * @brief Вывод статистики по заданному кэшу
  */
 static void
-salloc_stat_cache (struct salloc_cache* _cache, struct tbuf* _out)
+salloc_cache_info (struct salloc_cache* _cache, struct tbuf* _out)
 {
 	assert (_cache);
 	assert (_out);
@@ -1337,7 +1337,7 @@ salloc_stat_cache (struct salloc_cache* _cache, struct tbuf* _out)
 }
 
 void
-salloc_stat (struct tbuf* _out)
+salloc_info (struct tbuf* _out)
 {
 	assert (_out);
 
@@ -1356,7 +1356,7 @@ salloc_stat (struct tbuf* _out)
 				used = 100.0*g_arena[i].used/g_arena[i].size;
 
 			tbuf_printf (_out, "    - { type: %s, used: %.2f, size: %zu, free_slabs: %i }" CRLF,
-					salloc_arena_type (&g_arena[i]), used, g_arena[i].size, g_arena[i].free_slabs_cnt);
+				salloc_arena_type (&g_arena[i]), used, g_arena[i].size, g_arena[i].free_slabs_cnt);
 		}
 	}
 
@@ -1365,14 +1365,14 @@ salloc_stat (struct tbuf* _out)
 	//
 	tbuf_printf (_out, "  caches:" CRLF);
 	for (uint32_t i = 0; i < g_slab_cache_series_count; ++i)
-		salloc_stat_cache (&g_slab_cache_series[i], _out);
+		salloc_cache_info (&g_slab_cache_series[i], _out);
 
 	//
 	// Выводим в буфер статистику по всем именованным кэшам
 	//
 	struct salloc_cache* cache;
 	SLIST_FOREACH (cache, &g_slab_named_caches, link)
-		salloc_stat_cache (cache, _out);
+		salloc_cache_info (cache, _out);
 
 	//
 	// Суммарные данные
@@ -1404,7 +1404,7 @@ stradd (char* _d, char const* _s)
 }
 
 void
-salloc_stat_report (void (*_report)(char const* _name, int _len, double _value))
+salloc_report (void (*_report)(char const* _name, int _len, double _value))
 {
 	assert (_report);
 
@@ -1445,7 +1445,7 @@ register_source ()
 #endif
 
 void
-salloc_cache_stat (struct salloc_cache* _cache, uint64_t* _bytes_used, uint64_t* _items)
+salloc_cache_total (struct salloc_cache* _cache, uint64_t* _bytes_used, uint64_t* _items)
 {
 	assert (_cache);
 	assert (_bytes_used);
@@ -1462,20 +1462,23 @@ salloc_cache_stat (struct salloc_cache* _cache, uint64_t* _bytes_used, uint64_t*
 }
 
 void
-salloc_total_stat (uint64_t* _bytes_used, uint64_t* _items)
+salloc_total (uint64_t* _bytes_used, uint64_t* _items)
 {
 	assert (_bytes_used);
 	assert (_items);
 
 	*_bytes_used = *_items = 0;
 
-	struct salloc_slab* slab;
 	for (uint32_t i = 0; i < nelem (g_arena); ++i)
 	{
-		SLIST_FOREACH (slab, &g_arena[i].slabs, link)
+		if (g_arena[i].inited)
 		{
-			*_bytes_used += slab->used;
-			*_items      += slab->items;
+			struct salloc_slab* slab;
+			SLIST_FOREACH (slab, &g_arena[i].slabs, link)
+			{
+				*_bytes_used += slab->used;
+				*_items      += slab->items;
+			}
 		}
 	}
 }
