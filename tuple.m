@@ -50,7 +50,7 @@ union box_phi_union
 /**
  * @brief slab-кэш для распределения объектов box_phi и box_phi_cell
  */
-static struct slab_cache g_phi_cache;
+static struct salloc_cache g_phi_cache;
 
 void __attribute__((noreturn))
 bad_object_type (void)
@@ -336,7 +336,7 @@ phi_alloc (Index<BasicIndex>* _idx, struct tnt_object* _obj, struct box_op* _bop
 	//
 	// Получаем блок памяти из фиксированного slab-кэша
 	//
-	struct box_phi* phi = slab_cache_alloc (&g_phi_cache);
+	struct box_phi* phi = salloc_cache_alloc (&g_phi_cache);
 	//
 	// ... и гарантируем его начальное состояние
 	//
@@ -365,7 +365,7 @@ phi_cell_alloc (struct box_phi* _phi, struct tnt_object* _obj, struct box_op* _b
 	//
 	// Получаем блок памяти из фиксированного slab-кэша
 	//
-	struct box_phi_cell* cell = slab_cache_alloc (&g_phi_cache);
+	struct box_phi_cell* cell = salloc_cache_alloc (&g_phi_cache);
 	//
 	// ... и гарантируем его начальное состояние
 	//
@@ -536,7 +536,7 @@ tuple_match (const struct index_conf* _ic, struct tnt_object* _obj)
 void
 phi_cache_init (void)
 {
-	slab_cache_init (&g_phi_cache, sizeof (union box_phi_union), SLAB_GROW, "box/phi");
+	salloc_cache_init (&g_phi_cache, sizeof (union box_phi_union), SALLOC_ARENA_GROW, "box/phi");
 }
 
 register_source ()
