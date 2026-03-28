@@ -100,7 +100,7 @@ net_ingress_iproto_received (net_io* _io, ssize_t _r)
 	//
 	// Буфер ввода
 	//
-	struct tbuf* rbuf = net_io_rbuf (_io);
+	struct tbuf* rbuf = &net_io_rbuf (_io)->buf;
 
 	//
 	// Если не успеваем выгребать запросы для обработки, то тормозим
@@ -135,7 +135,7 @@ net_ingress_iproto_sended (net_io* _io, ssize_t _r)
 	//
 	// Буфера вывода/вывода
 	//
-	struct tbuf*     rbuf = net_io_rbuf (_io);
+	struct tbuf*     rbuf = &net_io_rbuf (_io)->buf;
 	struct net_wbuf* wbuf = net_io_wbuf (_io);
 
 	//
@@ -338,7 +338,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 	//
 	// Входной буфер соединения
 	//
-	struct tbuf* rbuf = net_io_rbuf (_io);
+	struct tbuf* rbuf = &net_io_rbuf (_io)->buf;
 
 	//
 	// Первое сообщение в буфере
@@ -472,7 +472,7 @@ net_service_iproto_postprocess (net_service* _s, net_io* _io)
 	//
 	// Извлекаем сообщение из буфера и кладём себе в память нити
 	//
-	struct iproto* msg = iproto_copy (iproto_get (net_io_rbuf (_io)), NULL);
+	struct iproto* msg = iproto_copy (iproto_get (&net_io_rbuf (_io)->buf), NULL);
 	assert (msg);
 
 	//
@@ -696,7 +696,7 @@ net_service_iproto_msg_is_valid (net_io* _io)
 	//
 	// Входной буфер
 	//
-	struct tbuf* rbuf = net_io_rbuf (_io);
+	struct tbuf* rbuf = &net_io_rbuf (_io)->buf;
 
 	//
 	// Если во входном буфере содержится заголовок сообщения, то

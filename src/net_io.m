@@ -353,7 +353,7 @@ net_io_getio (net_io* _io)
 	return (_io->m_flags&NET_IO_FLAGS_IO) ? _io->m_io : nil;
 }
 
-struct tbuf*
+struct net_rbuf*
 net_io_rbuf (net_io* _io)
 {
 	assert (_io);
@@ -522,7 +522,7 @@ net_io_flush (net_io* _io)
 				// Переносим данные из выходного буфера данного соединения во
 				// входной буфер связанного
 				//
-				net_wbuf2buf (&_io->m_wbuf, net_io_rbuf (_io->m_io), true);
+				net_wbuf2buf (&_io->m_wbuf, &net_io_rbuf (_io->m_io)->buf, true);
 
 				//
 				// Если соединение не было закрыто то запускаем обработку

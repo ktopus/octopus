@@ -16,7 +16,7 @@
 /**
  * @brief slab-кэш для распределения mbox'ов
  */
-static struct slab_cache g_luaO_iproto_mbox_cache;
+static struct salloc_cache g_luaO_iproto_mbox_cache;
 
 //
 // Отладка многопоточной работы с боксом сообщений
@@ -44,7 +44,7 @@ luaO_iproto_mbox_init (struct luaO_iproto_mbox* _mbox)
 	assert (_mbox);
 	assert (!_mbox->mbox);
 
-	_mbox->mbox = slab_cache_alloc (&g_luaO_iproto_mbox_cache);
+	_mbox->mbox = salloc_cache_alloc (&g_luaO_iproto_mbox_cache);
 	iproto_mbox_init (_mbox->mbox, fiber->pool);
 	luaO_checkpool (_mbox);
 }
@@ -242,7 +242,7 @@ luaO_iproto_mbox_release (struct luaO_iproto_mbox* _mbox)
 	//
 
 	iproto_mbox_reset (_mbox->mbox);
-	slab_cache_free (&g_luaO_iproto_mbox_cache, _mbox->mbox);
+	salloc_cache_free (&g_luaO_iproto_mbox_cache, _mbox->mbox);
 	_mbox->mbox = NULL;
 }
 
@@ -860,8 +860,8 @@ luaO_module_iproto_init ()
 	//
 	// Регистрируем аллокатор для боксов
 	//
-	slab_cache_init (&g_luaO_iproto_mbox_cache, sizeof (struct iproto_mbox),
-					 SLAB_GROW, "lua/iproto/mbox");
+	salloc_cache_init (&g_luaO_iproto_mbox_cache, sizeof (struct iproto_mbox),
+						SALLOC_ARENA_GROW, "lua/iproto/mbox");
 
 	//
 	// Функции LUA-модуля iproto.lib

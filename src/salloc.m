@@ -10,20 +10,20 @@
 
 #include <third_party/salloc/salloc.c>
 
-static int g_slab_stat_report_base = -1;
+static int g_salloc_stat_report_base = -1;
 
 static void
-slab_stat_report_do (const char* _name, int _len, double _value)
+salloc_stat_report_do (const char* _name, int _len, double _value)
 {
-	assert (g_slab_stat_report_base >= 0);
+	assert (g_salloc_stat_report_base >= 0);
 
-	stat_report_gauge (g_slab_stat_report_base, _name, _len, _value);
+	stat_report_gauge (g_salloc_stat_report_base, _name, _len, _value);
 }
 
 void
-slab_stat_report_cb (int _base, void* _data _unused_)
+salloc_stat_report_cb (int _base, void* _data _unused_)
 {
-	g_slab_stat_report_base	= _base;
-	slab_stat_report (slab_stat_report_do);
-	g_slab_stat_report_base = -1;
+	g_salloc_stat_report_base	= _base;
+	salloc_stat_report (salloc_stat_report_do);
+	g_salloc_stat_report_base = -1;
 }

@@ -461,7 +461,7 @@ stat_accum_add (struct stat_accum* _sa, const struct accum* _av)
 /**
  * @brief Конфигурация пула памяти для имён переменных
  */
-static struct palloc_config g_stat_pool_cfg = {.name = "stat_names_pool"};
+static struct palloc_config g_stat_pool_cfg = {.name = "stat/names"};
 
 /**
  * @brief Блок переменных для сбора статистики
@@ -958,6 +958,8 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 	// Количество переменных
 	//
 	int accumn = mh_size (&_sa->values);
+	if (accumn == 0)
+		return;
 
 	//
 	// Массив указателей на собранные переменные

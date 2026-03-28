@@ -1,8 +1,15 @@
+/**
+ * @file
+ * @brief Реализация пулов памяти с подсчётом ссылок
+ * @author Roman Tokarev
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
+ *
+ * @copyright Mail.RU
+ */
 #include <config.h>
+
 #define malloc xmalloc
-#ifndef THREADS
-#define __thread
-#endif
 #define PALLOC_CHUNK_TTL 2048
 #include <third_party/palloc/palloc.c>
 

@@ -32,8 +32,8 @@ nih_index_key_cmp (const void* _a, const void* _b, void* _arg)
 static void*
 nih_realloc (void* _old, size_t _nsize, void* _arg)
 {
-	static int                 nih_slabs_n = 0;
-	static struct slab_cache** nih_slabs   = NULL;
+	static int                   nih_slabs_n = 0;
+	static struct salloc_cache** nih_slabs   = NULL;
 
 	NIHTree* t = (NIHTree*)_arg;
 
@@ -41,8 +41,7 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 	{
 		if (_old)
 		{
-			struct slab_cache* ocache = slab_cache_of_ptr (_old);
-			t->used_bytes -= ocache->item_size;
+			t->used_bytes -= salloc_usable_size (_old);
 			sfree (_old);
 		}
 
@@ -50,7 +49,7 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 	}
 
 	int i;
-	struct slab_cache *cache = NULL;
+	struct salloc_cache *cache = NULL;
 	for (i = 0; i < nih_slabs_n; ++i)
 	{
 		if (_nsize == nih_slabs[i]->item_size)
@@ -66,8 +65,8 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 
 	if (!cache)
 	{
-		cache = xmalloc (sizeof (struct slab_cache));
-		slab_cache_init (cache, _nsize, SLAB_GROW, "nih_tree");
+		cache = xmalloc (sizeof (struct salloc_cache));
+		salloc_cache_init (cache, _nsize, SALLOC_ARENA_GROW, "nih_tree");
 
 		nih_slabs = xrealloc (nih_slabs, sizeof (nih_slabs[0])*(nih_slabs_n + 1));
 		memmove (nih_slabs + i + 1, nih_slabs + i, sizeof(nih_slabs[0])*(nih_slabs_n - i));
@@ -76,16 +75,16 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 		++nih_slabs_n;
 	}
 
-	void* new = slab_cache_alloc (cache);
+	void* new = salloc_cache_alloc (cache);
 	if (!new)
 		panic ("Out of memory");
 
-	t->used_bytes += cache->item_size;
+	t->used_bytes += salloc_usable_size (new);
 	if (_old)
 	{
-		struct slab_cache* ocache = slab_cache_of_ptr (_old);
-		memcpy (new, _old, MIN (_nsize, ocache->item_size));
-		t->used_bytes -= ocache->item_size;
+		size_t osize = salloc_usable_size (_old);
+		memcpy (new, _old, MIN (_nsize, osize));
+		t->used_bytes -= osize;
 		sfree (_old);
 	}
 

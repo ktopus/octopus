@@ -69,7 +69,7 @@ typedef bool (net_io_action) (net_io* _io, ssize_t _bytes);
 		/**
 		 * @brief Загруженные данные
 		 */
-		struct tbuf m_rbuf;
+		struct net_rbuf m_rbuf;
 
 		/**
 		 * @brief Данные для отправки
@@ -208,7 +208,7 @@ net_io* net_io_getio (net_io* _io);
 /**
  * @brief Буфер ввода
  */
-struct tbuf* net_io_rbuf (net_io* _io);
+struct net_rbuf* net_io_rbuf (net_io* _io);
 
 /**
  * @brief Буфер вывода

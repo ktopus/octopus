@@ -165,7 +165,7 @@ static const char* g_rwlock_sgn = "rwlock dummy msg";
 /**
  * @brief slab-кэш для распределения объектов autorelease_chain
  */
-static struct slab_cache g_autorelease_cache;
+static struct salloc_cache g_autorelease_cache;
 
 #ifdef FIBER_EV_DEBUG
 void
@@ -825,7 +825,7 @@ fiber_autorelease_for (struct Fiber* _f, struct fiber_autorelease_pool* _pool)
 		//
 		// Удаляем сам блок
 		//
-		slab_cache_free (&g_autorelease_cache, c);
+		salloc_cache_free (&g_autorelease_cache, c);
 	}
 
 	//
@@ -1135,7 +1135,7 @@ fiber_autorelease (void* _o, fiber_release_t _f)
 		//
 		// Получаем блок памяти из фиксированного slab-кэша
 		//
-		struct fiber_autorelease_chain* c = slab_cache_alloc (&g_autorelease_cache);
+		struct fiber_autorelease_chain* c = salloc_cache_alloc (&g_autorelease_cache);
 		//
 		// ... и гарантируем его начальное состояние
 		//
@@ -1711,7 +1711,8 @@ fiber_init (const char* _sched_name)
 	//
 	// Инициализация блочного аллокатора для autorelease_chain
 	//
-	slab_cache_init (&g_autorelease_cache, sizeof (struct fiber_autorelease_chain), SLAB_GROW, "fiber/autorelease");
+	salloc_cache_init (&g_autorelease_cache, sizeof (struct fiber_autorelease_chain),
+					   SALLOC_ARENA_GROW, "fiber/autorelease");
 
 	//
 	// Регистрируем статистику по нитям

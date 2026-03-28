@@ -14,7 +14,7 @@
 /**
  * @brief Аллокатор для дескрипторов запросов
  */
-static struct slab_cache g_iproto_future_cache;
+static struct salloc_cache g_iproto_future_cache;
 
 /**
  * @brief Глобальная таблица трансляции идентификаторов шардов
@@ -157,7 +157,7 @@ iproto_error_fmt (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode,
 struct iproto_future*
 iproto_future_new ()
 {
-	struct iproto_future* f = slab_cache_alloc (&g_iproto_future_cache);
+	struct iproto_future* f = salloc_cache_alloc (&g_iproto_future_cache);
 	bzero (f, sizeof (*f));
 
 	return f;
@@ -170,7 +170,7 @@ iproto_future_free (struct iproto_future* _f)
 	assert (!_f->link.tqe_prev);
 	assert (!_f->link_waiting.le_prev);
 
-	slab_cache_free (&g_iproto_future_cache, _f);
+	salloc_cache_free (&g_iproto_future_cache, _f);
 }
 
 void
@@ -414,8 +414,8 @@ iproto_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _ne
 static void
 iproto_module_init (void)
 {
-	slab_cache_init (&g_iproto_future_cache, sizeof (struct iproto_future),
-					 SLAB_GROW, "iproto/future");
+	salloc_cache_init (&g_iproto_future_cache, sizeof (struct iproto_future),
+						SALLOC_ARENA_GROW, "iproto/future");
 
 	//
 	// Инициализация и загрузка таблицы трансляции идентификаторов шардов

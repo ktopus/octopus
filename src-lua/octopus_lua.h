@@ -93,20 +93,6 @@
 #include <third_party/luajit/src/lauxlib.h>
 
 /**
- * @brief Текущий размер используемой памяти
- *
- * В килобайтах для соответствия collectgarbage ("count").
- */
-double luaO_gc_used ();
-
-/**
- * @brief Текущий размер выделенной памяти
- *
- * В килобайтах для соответствия collectgarbage ("count").
- */
-double luaO_gc_allocated ();
-
-/**
  * @brief Глобальный контекст выполнения функций LUA
  *
  * Данный контекст можно использовать только если в данный момент либо нет

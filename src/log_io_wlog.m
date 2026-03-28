@@ -1341,7 +1341,7 @@ wlog_received (net_io* _io, ssize_t _r)
 		//
 		// Буфер с полученными данными
 		//
-		struct tbuf* rbuf = net_io_rbuf (self);
+		struct tbuf* rbuf = &net_io_rbuf (self)->buf;
 
 		//
 		// Пока в буфере есть полные необработанные ответы

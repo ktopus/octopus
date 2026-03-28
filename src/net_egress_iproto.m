@@ -656,12 +656,12 @@ net_egress_iproto_received (net_io* _io, ssize_t _bytes _unused_)
 	// При приходе данных разбираем все полностью полученные сообщения
 	// в соответствии с отправленными через данное соединение запросами
 	//
-	while (iproto_peek (net_io_rbuf (self)))
+	while (iproto_peek (&net_io_rbuf (self)->buf))
 	{
 		//
 		// Размер входящего сообщения
 		//
-		int sz = iproto_size (iproto_peek (net_io_rbuf (self)));
+		int sz = iproto_size (iproto_peek (&net_io_rbuf (self)->buf));
 
 		//
 		// Если в ответе пришло непонятно что, то сбрасываем все данные в
@@ -699,7 +699,7 @@ net_egress_iproto_received (net_io* _io, ssize_t _bytes _unused_)
 		//
 		// Извлекаем сообщение из буфера и отправляем на обработку
 		//
-		net_egress_iproto_resolve (self, iproto_get (net_io_rbuf (self)));
+		net_egress_iproto_resolve (self, iproto_get (&net_io_rbuf (self)->buf));
 	}
 
 	return true;

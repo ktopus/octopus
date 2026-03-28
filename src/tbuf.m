@@ -74,52 +74,37 @@ tbuf_alloc(struct palloc_pool *pool)
 }
 
 void
-tbuf_ensure_resize (struct tbuf* _e, int _req)
+tbuf_ensure_resize (struct tbuf* _b, int _req)
 {
-	tbuf_assert(_e);
-	assert (_e->pool != NULL); /* attemp to resize fixed size tbuf */
+	tbuf_assert (_b);
+	assert (_b->pool != NULL); /* attemp to resize fixed size tbuf */
 
-	int sze = tbuf_size (_e);
-	int len = tbuf_len (_e);
-	int req = _req - _e->free;
-	int add = sze/2;
-	if (add < req)
-		add = req + _req/2;
+	int sze = tbuf_size (_b);
+	int len = tbuf_len (_b);
+	int add = _req - _b->free;
 
 	assert ((sze + add) < TBUF_SIZE_MAX);
-	void *p = prealloc (_e->pool, _e->ptr, sze, sze + add);
+	void* p = prealloc (_b->pool, _b->ptr, sze, sze + add);
 
-	_e->ptr = p;
-	_e->end = p + len;
-	_e->free += add;
+	_b->ptr = p;
+	_b->end = p + len;
+	_b->free += add;
 
 	tbuf_assert (_e);
 }
 
-/**
- * @brief Проверка, что добавление данных заданного размера в буфер не приведёт
- *        к возникновению assert'а
- *
- * @param[in] _e буфер для проверки
- * @param[in] _required размер данных, добавляемых в буфер
- * @return 0 - если добавление данных в буфер приведёт к assert'у и 1 - если нет
- *
- * Выделение отдельной функции для проверки вызвано тем, что необходимо сохранить
- * поведение самой функции tbuf_append (завершение программы на assert, если размер
- * буфера превысит максимально допустимый). Это нужно, чтобы выявлять места, где ещё
- * будет наблюдаться "выжирание" памяти в буфере и исправлять такие места по мере
- * выявления не пытаясь сейчас исправить всё.
- */
 int
-tbuf_enough (struct tbuf* _e, int _req)
+tbuf_enough (struct tbuf* _b, int _req)
 {
+	tbuf_assert (_b);
+
 	//
 	// Не используем логику проверки приращения размера буфера для
 	// случая, когда места там достаточно для размещаемых данных,
 	// так как в этом случае tbuf_ensure_resize вызываться не будет
 	// и попытки нарастить буфер так же делаться не будет
 	//
-	if (_req <= (int)_e->free)
+	if (_req <= (int)_b->free)
 		return 1;
 
 	//
@@ -129,11 +114,8 @@ tbuf_enough (struct tbuf* _e, int _req)
 	// гарантировать, что tbuf_ensure_resize не упадёт на assert при
 	// вычислении приращения буфера
 	//
-	int sze = tbuf_size (_e);
-	int req = _req - (int)_e->free;
-	int add = sze/2;
-	if (add < req)
-		add = req + _req/2;
+	int sze = tbuf_size (_b);
+	int add = _req - _b->free;
 
 	return (sze + add) < TBUF_SIZE_MAX;
 }

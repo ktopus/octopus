@@ -263,7 +263,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 	//
 	// Входной буфер соединения
 	//
-	struct tbuf* rbuf = net_io_rbuf (_io);
+	struct tbuf* rbuf = &net_io_rbuf (_io)->buf;
 	//
 	// Выходной буфер соединения
 	//
@@ -502,7 +502,7 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 	//
 	// Входной буфер соединения
 	//
-	struct tbuf* rbuf = net_io_rbuf (_io);
+	struct tbuf* rbuf = &net_io_rbuf (_io)->buf;
 	//
 	// Выходной буфер соединения
 	//

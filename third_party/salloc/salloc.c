@@ -55,9 +55,9 @@
 #endif
 
 #if defined(__SANITIZE_ADDRESS__) || defined(SALLOC_DEBUG)
-uint8_t g_red_zone[8] = {0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa};
+static uint8_t g_red_zone[8] = {0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa, 0xfa};
 #else
-uint8_t g_red_zone[0] = {};
+static uint8_t g_red_zone[0] = {};
 #endif
 \
 #ifndef OCTOPUS
@@ -75,35 +75,43 @@ uint8_t g_red_zone[0] = {};
 #endif
 
 /**
- * @brief Все элементы внутри slab-блока выравниваем по 8 байт для
- *        корректной работы ASAN
+ * @brief Все элементы slab-блока выравниваем по 8 байт
+ *
+ * Это нужно для корректной работы ASAN, ну и для скорости доступа к памяти.
  */
-#define SALLOC_ITEM_ALIGN (8)
+#define SALLOC_ALIGN (8)
 
 /**
  * @brief Выровнять заданное значение @a _v по заданной границе @a _a в
- *        меньшую сторону или не менять, если оно уже выровнено
+ *        меньшую сторону или не менять, если оно уже выровнено или
+ *        выравнивание не задано
  */
 #define ALIGN_LO(_v, _a)                   \
 	({                                     \
 		uintptr_t __0_v = (uintptr_t)(_v); \
 		uintptr_t __0_a = (uintptr_t)(_a); \
-		__0_v &= ~(__0_a - 1);             \
+		if (__0_a)                         \
+			__0_v &= ~(__0_a - 1);         \
 		(__typeof__ (_v))__0_v;            \
 	})
 
 /**
  * @brief Выровнять заданное значение @a _v по заданной границе @a _a в
- *        большую сторону или не менять, если оно уже выровнено
+ *        большую сторону или не менять, если оно уже выровнено или
+ *        выравнивание не задано
  */
-#define ALIGN_UP(_v, _a)                        \
-	({                                          \
-		uintptr_t __0_v = (uintptr_t)(_v);      \
-		uintptr_t __0_a = (uintptr_t)(_a);      \
-		uintptr_t __0_n = __0_v&(~(__0_a - 1)); \
-		if (__0_n < __0_v)                      \
-			__0_n += __0_a;                     \
-		(__typeof__ (_v))__0_n;                 \
+#define ALIGN_UP(_v, _a)                   \
+	({                                     \
+		uintptr_t __0_v = (uintptr_t)(_v); \
+		uintptr_t __0_a = (uintptr_t)(_a); \
+		uintptr_t __0_n = __0_v;           \
+		if (__0_a)                         \
+		{                                  \
+			__0_n &= ~(__0_a - 1);         \
+			if (__0_n < __0_v)             \
+				__0_n += __0_a;            \
+		}                                  \
+		(__typeof__ (_v))__0_n;            \
 	})
 
 /**
@@ -140,20 +148,20 @@ static const uint64_t SALLOC_SLAB_MAGIC = 0xafafafafafafafaf;
  *        в подсистеме такой чтобы в одном slab-блоке можно было разместить
  *        четыре таких блока памяти
  */
-#define MAX_SLAB_ITEM ((SALLOC_PAGE_SIZE - sizeof (struct slab) - sizeof (g_red_zone))/4 - sizeof (g_red_zone))
+#define MAX_SLAB_ITEM ((SALLOC_PAGE_SIZE - sizeof (struct salloc_slab) - sizeof (g_red_zone))/4 - sizeof (g_red_zone))
 
 /**
  * @brief Связывание свободных блоков памяти в slab-блоке в список
  */
-struct slab_item
+struct salloc_slab_item
 {
-	struct slab_item* next;
+	struct salloc_slab_item* next;
 };
 
 /**
  * @brief Заголовок slab-блока
  */
-struct slab
+struct salloc_slab
 {
 	/**
 	 * @brief Признак того, что это память slab-блока
@@ -173,12 +181,12 @@ struct slab
 	/**
 	 * @brief Список свободных блоков памяти slab-блока размером item_size
 	 */
-	struct slab_item* free;
+	struct salloc_slab_item* free;
 
 	/**
 	 * @brief Кэш, к которому привязан данный slab-блок
 	 */
-	struct slab_cache* cache;
+	struct salloc_cache* cache;
 
 	/**
 	 * @brief Начало свободной оласти slab-блока
@@ -196,33 +204,33 @@ struct slab
 	/**
 	 * @brief Поле для связывания slab-блоков кэша в общий список
 	 */
-	SLIST_ENTRY(slab) link;
+	SLIST_ENTRY(salloc_slab) link;
 
 	/**
 	 * @brief Поле для связывание полностью свободных slab-блоков в общий
 	 *        список, доступный для всех кэшей
 	 */
-	SLIST_ENTRY(slab) free_link;
+	SLIST_ENTRY(salloc_slab) free_link;
 
 	/**
 	 * @brief Поле для связывания slab-блоков в список частично занятых
 	 *        блоков кэша
 	 */
-	TAILQ_ENTRY(slab) cache_partial_link;
+	TAILQ_ENTRY(salloc_slab) cache_partial_link;
 
 	/**
 	 * @brief Поле для связывания slab-блоков в полный список блоков кэша
 	 */
-	TAILQ_ENTRY(slab) cache_link;
+	TAILQ_ENTRY(salloc_slab) cache_link;
 };
 
-typedef SLIST_HEAD(slab_slist_head, slab) slab_slist_head;
-typedef SLIST_HEAD(slab_cache_head, slab_cache) slab_cache_head;
+typedef SLIST_HEAD(salloc_slab_slist, salloc_slab) salloc_slab_slist;
+typedef SLIST_HEAD(salloc_slab_cache_slist, salloc_cache) salloc_slab_cache_slist;
 
 /**
  * @brief Арена для распределения памяти
  */
-struct arena
+struct salloc_arena
 {
 	/**
 	 * @brief Арена активна и может быть использована для распределения
@@ -263,12 +271,12 @@ struct arena
 	/**
 	 * @brief Общий список slab-блоков арены
 	 */
-	struct slab_slist_head slabs;
+	struct salloc_slab_slist slabs;
 
 	/**
 	 * @brief Список полностью свободных slab-блоков арены
 	 */
-	struct slab_slist_head free_slabs;
+	struct salloc_slab_slist free_slabs;
 };
 
 /**
@@ -282,7 +290,7 @@ struct arena
  * размера вплоть до MAX_SLAB_ITEM. Память распределяется в кэше, наименьшим
  * размером элементов вмещающих память заданного размера.
  */
-static struct slab_cache g_slab_cache_series[256];
+static struct salloc_cache g_slab_cache_series[256];
 
 /**
  * @brief Общее число серии кэшей
@@ -292,22 +300,22 @@ static uint32_t g_slab_cache_series_count = 0;
 /**
  * @brief Глобальный список всех именованных кэшей во всех аренах
  */
-static struct slab_cache_head g_slab_named_caches = SLIST_HEAD_INITIALIZER (&g_slab_named_caches);
+static struct salloc_slab_cache_slist g_slab_named_caches = SLIST_HEAD_INITIALIZER (&g_slab_named_caches);
 
 /**
  * @brief Резервируем память под арены
  */
-static struct arena g_arena[2];
+static struct salloc_arena g_arena[2];
 
 /**
  * @brief Арена фиксированного размера
  */
-static struct arena* g_fixed_arena = &g_arena[0];
+static struct salloc_arena* g_fixed_arena = &g_arena[0];
 
 /**
  * @brief Арена динамического размера
  */
-static struct arena* g_grow_arena = &g_arena[1];
+static struct salloc_arena* g_grow_arena = &g_arena[1];
 
 /**
  * @brief Вычислить адрес slab-блока в котором распределён заданный
@@ -317,12 +325,12 @@ static struct arena* g_grow_arena = &g_arena[1];
  * распределяется внутри slab-блока, который выровнен по его размеру и
  * имеет определённый размер. Без этого данная функция работать не будет.
  */
-static struct slab*
-slab_of_ptr (const void* _ptr)
+static struct salloc_slab*
+salloc_slab_of (const void* _ptr)
 {
 	assert (_ptr);
 
-	const struct slab* slab = ALIGN_LO (_ptr, SALLOC_PAGE_SIZE);
+	const struct salloc_slab* slab = ALIGN_LO (_ptr, SALLOC_PAGE_SIZE);
 	ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
 	assert (slab->magic == SALLOC_SLAB_MAGIC);
 	ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
@@ -333,10 +341,10 @@ slab_of_ptr (const void* _ptr)
 /**
  * @brief Кэш, в котором расположен заданный адрес
  */
-struct slab_cache*
-slab_cache_of_ptr (const void* _ptr)
+struct salloc_cache*
+salloc_cache_of (const void* _ptr)
 {
-	return slab_of_ptr (_ptr)->cache;
+	return salloc_slab_of (_ptr)->cache;
 }
 
 /**
@@ -345,11 +353,11 @@ slab_cache_of_ptr (const void* _ptr)
 size_t
 salloc_usable_size (const void* _ptr)
 {
-	return slab_cache_of_ptr (_ptr)->item_size;
+	return salloc_cache_of (_ptr)->item_size;
 }
 
 size_t
-slab_cache_init (struct slab_cache* _cache, size_t _item_size, enum arena_type _type, const char* _name)
+salloc_cache_init (struct salloc_cache* _cache, size_t _item_size, enum salloc_arena_type _type, const char* _name)
 {
 	assert (_cache);
 	assert (_item_size <= MAX_SLAB_ITEM);
@@ -361,21 +369,21 @@ slab_cache_init (struct slab_cache* _cache, size_t _item_size, enum arena_type _
 	assert ((_name && (((_cache + 1) <= g_slab_cache_series) || ((_cache - g_slab_cache_series) >= nelem (g_slab_cache_series)))) ||
 			(!_name && (_cache == (g_slab_cache_series + g_slab_cache_series_count))));
 
-	_cache->item_size = ALIGN_UP (_item_size, SALLOC_ITEM_ALIGN);
-	if (_cache->item_size < sizeof (struct slab_item))
-		_cache->item_size = sizeof (struct slab_item);
+	_cache->item_size = ALIGN_UP (_item_size, SALLOC_ALIGN);
+	if (_cache->item_size < sizeof (struct salloc_slab_item))
+		_cache->item_size = sizeof (struct salloc_slab_item);
 
 	_cache->name = _name;
 	_cache->ctor = _cache->dtor = NULL;
 
 	switch (_type)
 	{
-		case SLAB_FIXED:
+		case SALLOC_ARENA_FIXED:
 			assert (g_fixed_arena->brk);
 			_cache->arena = g_fixed_arena;
 			break;
 
-		case SLAB_GROW:
+		case SALLOC_ARENA_GROW:
 			_cache->arena = g_grow_arena;
 			break;
 
@@ -402,31 +410,31 @@ slab_cache_init (struct slab_cache* _cache, size_t _item_size, enum arena_type _
  * @brief Инициализация серии кэшей в заданной арене
  */
 static void
-slab_cache_series_init (enum arena_type _arena_type, size_t _minimal, double _factor)
+salloc_cache_series_init (enum salloc_arena_type _arena_type, size_t _minimal, double _factor)
 {
 	assert (g_slab_cache_series_count == 0);
 
-	size_t size = ALIGN_UP (_minimal, SALLOC_ITEM_ALIGN);
+	size_t size = ALIGN_UP (_minimal, SALLOC_ALIGN);
 	while ((g_slab_cache_series_count < (nelem (g_slab_cache_series) - 1)) && (size < MAX_SLAB_ITEM))
 	{
 		//
 		// Кэши в серии никогда не имеют имени
 		//
-		size = slab_cache_init (&g_slab_cache_series[g_slab_cache_series_count], size, _arena_type, NULL);
+		size = salloc_cache_init (&g_slab_cache_series[g_slab_cache_series_count], size, _arena_type, NULL);
 		++g_slab_cache_series_count;
 
 		//
 		// Размер элементов следующего кэша в серии
 		//
-		size = ALIGN_UP ((size_t)(size*_factor), SALLOC_ITEM_ALIGN);
-		size = MAX (size, ALIGN_UP (size + SALLOC_ITEM_ALIGN, SALLOC_ITEM_ALIGN));
+		size = ALIGN_UP ((size_t)(size*_factor), SALLOC_ALIGN);
+		size = MAX (size, ALIGN_UP (size + SALLOC_ALIGN, SALLOC_ALIGN));
 	}
 
 	//
 	// Всегда замыкаем серию кэшей кэшем для элементов с максимально возможным
 	// размером
 	//
-	slab_cache_init (&g_slab_cache_series[g_slab_cache_series_count], MAX_SLAB_ITEM, _arena_type, NULL);
+	salloc_cache_init (&g_slab_cache_series[g_slab_cache_series_count], MAX_SLAB_ITEM, _arena_type, NULL);
 	++g_slab_cache_series_count;
 }
 
@@ -439,7 +447,7 @@ slab_cache_series_init (enum arena_type _arena_type, size_t _minimal, double _fa
  * на распределённый в нём блок памяти.
  */
 static bool
-arena_add_mmap (struct arena* _arena, size_t _size)
+salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
 {
 	assert (_arena);
 	assert ((_size%SALLOC_PAGE_SIZE) == 0);
@@ -529,12 +537,12 @@ arena_add_mmap (struct arena* _arena, size_t _size)
  * @brief Начальная инициализация арены
  */
 static bool
-arena_init (struct arena* _arena, size_t _size)
+salloc_arena_init (struct salloc_arena* _arena, size_t _size)
 {
 	assert (_arena);
 	assert (!_arena->inited);
 
-	if ((_size > 0) && !arena_add_mmap (_arena, _size))
+	if ((_size > 0) && !salloc_arena_add_mmap (_arena, _size))
 		return false;
 
 	_arena->inited = true;
@@ -547,7 +555,7 @@ arena_init (struct arena* _arena, size_t _size)
  * @brief Распределить новый slab-блок в заданной арене
  */
 static void*
-arena_alloc (struct arena* _arena)
+salloc_arena_alloc (struct salloc_arena* _arena)
 {
 	assert (_arena);
 	assert (_arena->inited);
@@ -573,7 +581,7 @@ arena_alloc (struct arena* _arena)
 		// Для арены динамического размера запрашиваем у системы память
 		// под новый slab-блок с выравниванием по решению системы
 		//
-		if (!arena_add_mmap (_arena, SALLOC_PAGE_SIZE))
+		if (!salloc_arena_add_mmap (_arena, SALLOC_PAGE_SIZE))
 			panic ("%s: can't enlarge grow_arena", __func__);
 	}
 
@@ -610,12 +618,12 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 	//
 	// Проверяем условия работы
 	//
-	if (ALIGN_LO (sizeof (struct slab), SALLOC_ITEM_ALIGN) != sizeof (struct slab))
+	if (ALIGN_LO (sizeof (struct salloc_slab), SALLOC_ALIGN) != sizeof (struct salloc_slab))
 		panic ("%s: SLAB header size:%zu is not aligned to %d byte", __func__,
-			   sizeof (struct slab), SALLOC_ITEM_ALIGN);
-	if (sizeof (struct slab) > g_pagesize)
+			   sizeof (struct salloc_slab), SALLOC_ALIGN);
+	if (sizeof (struct salloc_slab) > g_pagesize)
 		panic ("%s: SLAB header size:%zu doesn't fit into pagesize:%zu", __func__,
-			   sizeof (struct slab), g_pagesize);
+			   sizeof (struct salloc_slab), g_pagesize);
 	if ((SALLOC_PAGE_SIZE < g_pagesize) || ((SALLOC_PAGE_SIZE%g_pagesize) != 0))
 		panic ("%s: can't run with SALLOC_PAGE_SIZE:%zu and pagesize:%zu", __func__,
 			   SALLOC_PAGE_SIZE, g_pagesize);
@@ -650,7 +658,7 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 		//
 		// Инициализируем арену фиксированного размера
 		//
-		if (!arena_init (g_fixed_arena, _size))
+		if (!salloc_arena_init (g_fixed_arena, _size))
 			panic_syserror ("%s: can't initialize fixed_arena", __func__);
 
 #ifdef HAVE_MADVISE
@@ -697,15 +705,15 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 	//
 	// Инициализируем арену динамического размера
 	//
-	if (!arena_init (g_grow_arena, 0))
+	if (!salloc_arena_init (g_grow_arena, 0))
 		panic_syserror ("%s: can't initialize grow arena", __func__);
 
 	//
 	// Привязываем серию кэшей для распределения объектов произвольного
 	// размера к фиксированной или динамической арене
 	//
-	slab_cache_series_init (g_fixed_arena->inited ? SLAB_FIXED : SLAB_GROW,
-							MAX (sizeof (void*), _minimal), _factor);
+	salloc_cache_series_init (g_fixed_arena->inited ? SALLOC_ARENA_FIXED : SALLOC_ARENA_GROW,
+								MAX (sizeof (void*), _minimal), _factor);
 
 	//
 	// Сообщаем о конфигурации
@@ -718,10 +726,10 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 void
 salloc_destroy (void)
 {
-	struct slab* slab;
-	struct slab* next_slab;
-	struct slab_cache*cache;
-	struct slab_cache* tmp;
+	struct salloc_slab* slab;
+	struct salloc_slab* next_slab;
+	struct salloc_cache*cache;
+	struct salloc_cache* tmp;
 
 	//
 	// Освобождаем память арены фиксированного размера
@@ -736,7 +744,7 @@ salloc_destroy (void)
 	//
 	SLIST_FOREACH_SAFE (slab, &g_grow_arena->slabs, link, next_slab)
 	{
-		SLIST_REMOVE (&g_grow_arena->slabs, slab, slab, link);
+		SLIST_REMOVE (&g_grow_arena->slabs, slab, salloc_slab, link);
 		munmap (slab, SALLOC_PAGE_SIZE);
 	}
 	memset (g_grow_arena, 0, sizeof (*g_grow_arena));
@@ -769,7 +777,7 @@ salloc_destroy (void)
  * нового slab-блока ни на что не влияет.
  */
 static void
-format_slab (struct slab_cache* _cache, struct slab* _slab)
+salloc_slab_format (struct salloc_cache* _cache, struct salloc_slab* _slab)
 {
 	assert (_cache);
 	assert (_slab);
@@ -799,13 +807,15 @@ format_slab (struct slab_cache* _cache, struct slab* _slab)
  * @brief Является ли заданный slab-блок полностью заполненным
  */
 static inline bool
-fully_populated (const struct slab* _slab)
+salloc_slab_fully_populated (const struct salloc_slab* _slab)
 {
+	assert (_slab);
+
 	return !_slab->free && ((_slab->brk + _slab->cache->item_size + sizeof (g_red_zone)) >= ((void*)_slab + SALLOC_PAGE_SIZE));
 }
 
 void
-slab_validate (void)
+salloc_validate (void)
 {
 	for (uint32_t i = 0; i < nelem (g_arena); ++i)
 	{
@@ -814,7 +824,7 @@ slab_validate (void)
 
 		int free_slabs_cnt  = 0;
 		int free_slabs_cnt2 = 0;
-		struct slab* slab;
+		struct salloc_slab* slab;
 
 		//
 		// Проверяем все slab-блоки арены. В этом списке находятся и занятые
@@ -891,7 +901,7 @@ slab_validate (void)
 				// slab-блоке
 				//
 				int free_items_cnt = 0;
-				for (struct slab_item* p = slab->free; p;)
+				for (struct salloc_slab_item* p = slab->free; p;)
 				{
 					//
 					// Проверяем что не все блоки, распределёные в slab-блоке
@@ -972,8 +982,8 @@ slab_validate (void)
 /**
  * @brief Кэш из серии кэшей для элементов заданного размера
  */
-static struct slab_cache*
-cache_for (size_t _size)
+static struct salloc_cache*
+salloc_cache_for (size_t _size)
 {
 	for (uint32_t i = 0; i < g_slab_cache_series_count; ++i)
 	{
@@ -988,15 +998,17 @@ cache_for (size_t _size)
 /**
  * @brief Получить slab-блок для распределения элементов в заданном кэше
  */
-static struct slab*
-slab_of (struct slab_cache* _cache)
+static struct salloc_slab*
+salloc_slab_for (struct salloc_cache* _cache)
 {
+	assert (_cache);
+
 	//
 	// Сначало проверяем список частично заполненных slab-блоков для данного
 	// кэша (начинаем с последнего чтобы активнее использовать память одного
 	// и того же slab-блока)
 	//
-	struct slab* slab = TAILQ_LAST (&_cache->partial_populated_slabs, slab_tailq_head);
+	struct salloc_slab* slab = TAILQ_LAST (&_cache->partial_populated_slabs, salloc_slab_list);
 	if (slab)
 	{
 		ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
@@ -1022,7 +1034,7 @@ slab_of (struct slab_cache* _cache)
 		SLIST_REMOVE_HEAD (&_cache->arena->free_slabs, free_link);
 		--_cache->arena->free_slabs_cnt;
 
-		format_slab (_cache, slab);
+		salloc_slab_format (_cache, slab);
 		return slab;
 	}
 
@@ -1030,12 +1042,12 @@ slab_of (struct slab_cache* _cache)
 	// Если и у арены нет свободных блоков, то пытаемся распределить новый
 	// slab-блок в заданной арене
 	//
-	if ((slab = arena_alloc (_cache->arena)))
+	if ((slab = salloc_arena_alloc (_cache->arena)))
 	{
 		SLIST_INSERT_HEAD (&_cache->arena->slabs, slab, link);
-		_cache->arena->item_used += sizeof (struct slab);
+		_cache->arena->item_used += sizeof (struct salloc_slab);
 
-		format_slab (_cache, slab);
+		salloc_slab_format (_cache, slab);
 		return slab;
 	}
 
@@ -1048,7 +1060,7 @@ slab_of (struct slab_cache* _cache)
  * @brief Проверить принадлежность заданного блока памяти заданному slab-блоку
  */
 static bool
-valid_item (struct slab* _slab, void* _item)
+salloc_item_valid (struct salloc_slab* _slab, void* _item)
 {
 	assert (_slab);
 	assert (_slab->cache);
@@ -1063,19 +1075,19 @@ valid_item (struct slab* _slab, void* _item)
 #endif
 
 void*
-slab_cache_alloc (struct slab_cache* _cache)
+salloc_cache_alloc (struct salloc_cache* _cache)
 {
 	assert (_cache);
 	assert (_cache->arena);
 
-	struct slab* slab;
-	if (!(slab = slab_of (_cache)))
+	struct salloc_slab* slab;
+	if (!(slab = salloc_slab_for (_cache)))
 		return NULL;
 
 	//
 	// Если в slab-блоке есть свободные блоки, то используем первый из них
 	//
-	struct slab_item* item = NULL;
+	struct salloc_slab_item* item = NULL;
 	if (slab->free)
 	{
 		item = slab->free;
@@ -1096,7 +1108,7 @@ slab_cache_alloc (struct slab_cache* _cache)
 		ASAN_POISON_MEMORY_REGION ((void*)item + slab->cache->item_size, sizeof (g_red_zone));
 	}
 
-	assert (valid_item (slab, item));
+	assert (salloc_item_valid (slab, item));
 
 	//
 	// Инициализируем память элемента
@@ -1106,7 +1118,7 @@ slab_cache_alloc (struct slab_cache* _cache)
 
 	// Если slab-блок полностью заполнился
 	//
-	if (fully_populated (slab))
+	if (salloc_slab_fully_populated (slab))
 	{
 		//
 		// Убираем его из списка частично заполненных slab-блоков кэша, оставляя
@@ -1137,13 +1149,17 @@ slab_cache_alloc (struct slab_cache* _cache)
 void*
 salloc (size_t _size)
 {
-	struct slab_cache* cache;
-	if (!(cache = cache_for (_size)))
+	struct salloc_cache* cache;
+	if (!(cache = salloc_cache_for (_size)))
 		return NULL;
 
-	void* ptr = slab_cache_alloc (cache);
-	ASAN_POISON_MEMORY_REGION (ptr + _size, cache->item_size - _size);
-	return ptr;
+	//
+	// Пользователю разрещено использовать всю память в пределах item_size,
+	// даже если он изначально запросил меньше. Сколько можно использовать
+	// можно узнать через salloc_usable_size. Это удобно для оптимизации
+	// realloc
+	//
+	return salloc_cache_alloc (cache);
 }
 
 void
@@ -1151,11 +1167,11 @@ sfree (void* _ptr)
 {
 	assert (_ptr);
 
-	struct slab* slab = slab_of_ptr (_ptr);
-	struct slab_cache* cache = slab->cache;
-	struct slab_item* item = _ptr;
+	struct salloc_slab* slab = salloc_slab_of (_ptr);
+	struct salloc_cache* cache = slab->cache;
+	struct salloc_slab_item* item = _ptr;
 
-	assert (valid_item (slab, item));
+	assert (salloc_item_valid (slab, item));
 
 	//
 	// Чистим память элемента
@@ -1167,7 +1183,7 @@ sfree (void* _ptr)
 	// Если slab-блок был полностью заполнен то переносим его в список
 	// частично заполненных
 	//
-	if (fully_populated (slab))
+	if (salloc_slab_fully_populated (slab))
 		TAILQ_INSERT_TAIL (&cache->partial_populated_slabs, slab, cache_partial_link);
 
 	item->next = slab->free;
@@ -1243,16 +1259,18 @@ sfree (void* _ptr)
 }
 
 void
-slab_cache_free (struct slab_cache* _cache _unused_, void* _ptr)
+salloc_cache_free (struct salloc_cache* _cache _unused_, void* _ptr)
 {
 	assert (_cache);
+	assert (_ptr);
+	assert (salloc_cache_of (_ptr) == _cache);
 
 	sfree (_ptr);
 }
 
 #ifdef OCTOPUS
 const char*
-arena_type (struct arena* _arena)
+salloc_arena_type (struct salloc_arena* _arena)
 {
 	if (_arena == g_fixed_arena)
 		return "fixed";
@@ -1265,7 +1283,7 @@ arena_type (struct arena* _arena)
  * @brief Вывод статистики по заданному кэшу
  */
 static void
-cache_stat (struct slab_cache* _cache, struct tbuf* _out)
+salloc_stat_cache (struct salloc_cache* _cache, struct tbuf* _out)
 {
 	assert (_cache);
 	assert (_out);
@@ -1278,7 +1296,7 @@ cache_stat (struct slab_cache* _cache, struct tbuf* _out)
 	//
 	// Для всех slab-блоков в кэше
 	//
-	struct slab* slab;
+	struct salloc_slab* slab;
 	TAILQ_FOREACH (slab, &_cache->slabs, cache_link)
 	{
 		//
@@ -1314,16 +1332,16 @@ cache_stat (struct slab_cache* _cache, struct tbuf* _out)
 
 	tbuf_printf (_out, "    - { name: %s, arena: %s, item_size: %zu, slabs: %i, items: %zu, "
 					"bytes_used: %zu, bytes_free: %zu }" CRLF,
-					_cache->name ?: "series", arena_type (_cache->arena), _cache->item_size,
+					_cache->name ?: "series", salloc_arena_type (_cache->arena), _cache->item_size,
 					slabs, items, used, free);
 }
 
 void
-slab_stat (struct tbuf* _out)
+salloc_stat (struct tbuf* _out)
 {
 	assert (_out);
 
-	tbuf_printf (_out, "slab statistics:" CRLF);
+	tbuf_printf (_out, "salloc:" CRLF);
 
 	//
 	// Выводим статистику по аренам
@@ -1338,7 +1356,7 @@ slab_stat (struct tbuf* _out)
 				used = 100.0*g_arena[i].used/g_arena[i].size;
 
 			tbuf_printf (_out, "    - { type: %s, used: %.2f, size: %zu, free_slabs: %i }" CRLF,
-					arena_type (&g_arena[i]), used, g_arena[i].size, g_arena[i].free_slabs_cnt);
+					salloc_arena_type (&g_arena[i]), used, g_arena[i].size, g_arena[i].free_slabs_cnt);
 		}
 	}
 
@@ -1347,14 +1365,14 @@ slab_stat (struct tbuf* _out)
 	//
 	tbuf_printf (_out, "  caches:" CRLF);
 	for (uint32_t i = 0; i < g_slab_cache_series_count; ++i)
-		cache_stat (&g_slab_cache_series[i], _out);
+		salloc_stat_cache (&g_slab_cache_series[i], _out);
 
 	//
 	// Выводим в буфер статистику по всем именованным кэшам
 	//
-	struct slab_cache* cache;
+	struct salloc_cache* cache;
 	SLIST_FOREACH (cache, &g_slab_named_caches, link)
-		cache_stat (cache, _out);
+		salloc_stat_cache (cache, _out);
 
 	//
 	// Суммарные данные
@@ -1386,7 +1404,7 @@ stradd (char* _d, char const* _s)
 }
 
 void
-slab_stat_report (void (*_report)(char const* _name, int _len, double _value))
+salloc_stat_report (void (*_report)(char const* _name, int _len, double _value))
 {
 	assert (_report);
 
@@ -1427,7 +1445,7 @@ register_source ()
 #endif
 
 void
-slab_cache_stat (struct slab_cache* _cache, uint64_t* _bytes_used, uint64_t* _items)
+salloc_cache_stat (struct salloc_cache* _cache, uint64_t* _bytes_used, uint64_t* _items)
 {
 	assert (_cache);
 	assert (_bytes_used);
@@ -1435,7 +1453,7 @@ slab_cache_stat (struct slab_cache* _cache, uint64_t* _bytes_used, uint64_t* _it
 
 	*_bytes_used = *_items = 0;
 
-	struct slab* slab;
+	struct salloc_slab* slab;
 	TAILQ_FOREACH (slab, &_cache->slabs, cache_link)
 	{
 		*_bytes_used += slab->used;
@@ -1444,14 +1462,14 @@ slab_cache_stat (struct slab_cache* _cache, uint64_t* _bytes_used, uint64_t* _it
 }
 
 void
-slab_total_stat (uint64_t* _bytes_used, uint64_t* _items)
+salloc_total_stat (uint64_t* _bytes_used, uint64_t* _items)
 {
 	assert (_bytes_used);
 	assert (_items);
 
 	*_bytes_used = *_items = 0;
 
-	struct slab* slab;
+	struct salloc_slab* slab;
 	for (uint32_t i = 0; i < nelem (g_arena); ++i)
 	{
 		SLIST_FOREACH (slab, &g_arena[i].slabs, link)

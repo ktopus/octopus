@@ -3,6 +3,6 @@
 
 #include <third_party/salloc/salloc.h>
 
-void slab_stat_report_cb (int _base, void* _data);
+void salloc_stat_report_cb (int _base, void* _data);
 
 #endif

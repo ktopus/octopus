@@ -21,6 +21,45 @@
 #include "iproto_lua.h"
 
 /**
+ * @brief Определение кодов имён для статистики
+ */
+#define LUA_STAT(_)           \
+	_(LUA_GC_USED        , 0) \
+	_(LUA_GC_ALLOCATED   , 1) \
+	_(LUA_GC_FREE        , 2) \
+	_(LUA_GC_ALLOC       , 3) \
+	_(LUA_GC_REALLOC_HIT , 4) \
+	_(LUA_GC_REALLOC_MISS, 5)
+
+/**
+ * @brief Символические имена для кодов статистических переменных
+ */
+enum lua_stat ENUM_INITIALIZER(LUA_STAT);
+
+/**
+ * @brief Массив имён для статистических переменных
+ *
+ * Из-за того, что хочется дать статистическим переменным имена, отличные от
+ * наименований констант определяем массив имён вручную без использования
+ * ENUM_STR_INITIALIZER. Надо следить за соответствием констант из LUA_STAT
+ * позициям имён в этом массиве.
+ */
+static const char* const g_lua_stat_ops[] =
+	{
+		"gc_used",
+		"gc_allocated",
+		"gc_free",
+		"gc_alloc",
+		"gc_realloc_hit",
+		"gc_realloc_miss"
+	};
+
+/**
+ * @brief Блок статистики
+ */
+static int g_statbase = -1;
+
+/**
  * @brief Размер памяти, используемой объектами LUA
  */
 static size_t g_lua_gc_used = 0;
@@ -38,24 +77,27 @@ static size_t g_lua_gc_allocated = 0;
  */
 static lua_State* g_rootL = NULL;
 
-double
-luaO_gc_used ()
+/**
+ * @brief Статистика по использованию slab-памяти
+ *
+ * В килобайтах для соответствия collectgarbage ("count").
+ */
+static void
+luaO_stat_cb (int _base, void* _data _unused_)
 {
-	return (double)g_lua_gc_used/1024.0;
-}
-
-double
-luaO_gc_allocated ()
-{
-	return (double)g_lua_gc_allocated/1024.0;
+	stat_gauge_static (_base, LUA_GC_USED     , (double)g_lua_gc_used/1024.0     );
+	stat_gauge_static (_base, LUA_GC_ALLOCATED, (double)g_lua_gc_allocated/1024.0);
 }
 
 /**
  * @brief slab-аллокатор памяти для LUA
  */
 static void*
-luaO_realloc (void* _ud, void* _ptr, size_t _osize, size_t _nsize)
+luaO_realloc (void* _ud _unused_, void* _ptr, size_t _osize, size_t _nsize)
 {
+	//
+	// Удаление блока памяти
+	//
 	if (_nsize == 0)
 	{
 		if (_osize > 0)
@@ -64,12 +106,19 @@ luaO_realloc (void* _ud, void* _ptr, size_t _osize, size_t _nsize)
 
 			g_lua_gc_used      -= _osize;
 			g_lua_gc_allocated -= salloc_usable_size (_ptr);
+			stat_sum_static (g_statbase, LUA_GC_FREE, 1);
 
 			sfree (_ptr);
 			return NULL;
 		}
+
+		return NULL;
 	}
-	else if (_osize == 0)
+
+	//
+	// Распределение нового блока памяти
+	//
+	if (_osize == 0)
 	{
 		assert (!_ptr);
 
@@ -84,26 +133,46 @@ luaO_realloc (void* _ud, void* _ptr, size_t _osize, size_t _nsize)
 
 			g_lua_gc_used      += _nsize;
 			g_lua_gc_allocated += salloc_usable_size (ptr);
+			stat_sum_static (g_statbase, LUA_GC_ALLOC, 1);
+
 			return ptr;
 		}
+
+		return NULL;
 	}
-	else if (_nsize != _osize)
+
+	//
+	// Увеличение блока памяти если не хватает ранее выделенного блока
+	//
+	if ((_osize < _nsize) && (salloc_usable_size (_ptr) < _nsize ))
 	{
-		void* ptr = luaO_realloc (_ud, NULL, 0, _nsize);
-		if (ptr)
+		void* ptr = salloc (_nsize);
+		if (!ptr)
 		{
-			memcpy (ptr, _ptr, MIN (_osize, _nsize));
-			luaO_realloc (_ud, _ptr, _osize, 0);
-
-			return ptr;
+			say_error ("%s: can't allocate memory with size:%zu", __func__, _nsize);
+			return NULL;
 		}
-	}
-	else
-	{
-		return _ptr;
+
+		memcpy (ptr, _ptr, MIN (_osize, _nsize));
+
+		g_lua_gc_used -= _osize;
+		g_lua_gc_used += _nsize;
+		g_lua_gc_allocated -= salloc_usable_size (_ptr);
+		g_lua_gc_allocated += salloc_usable_size (ptr);
+		stat_sum_static (g_statbase, LUA_GC_REALLOC_MISS, 1);
+
+		sfree (_ptr);
+		return ptr;
 	}
 
-	return NULL;
+	//
+	// В остальных случаях ничего не делаем
+	//
+	g_lua_gc_used -= _osize;
+	g_lua_gc_used += _nsize;
+	stat_sum_static (g_statbase, LUA_GC_REALLOC_HIT, 1);
+
+	return _ptr;
 }
 
 /**
@@ -648,6 +717,11 @@ static void
 luaO_module_root_init ()
 {
 	assert (!g_rootL);
+
+	//
+	// Регистрируем блок для учёта статистики
+	//
+	g_statbase = stat_register_any ("lua", luaO_stat_cb, NULL, g_lua_stat_ops, nelem (g_lua_stat_ops));
 
 	//
 	// Создаём корневой контекст LUA с нашим аллокатором памяти

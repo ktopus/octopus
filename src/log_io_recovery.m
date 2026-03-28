@@ -1263,7 +1263,7 @@ rcvr_info_brief (struct tbuf* _out)
 
 	u64 slab_bytes_used;
 	u64 slab_items;
-	slab_total_stat (&slab_bytes_used, &slab_items);
+	salloc_total_stat (&slab_bytes_used, &slab_items);
 
 	tbuf_printf (_out, "info:"CRLF);
 	tbuf_printf (_out, "%sversion: '%s'"            CRLF, ind, octopus_version ());

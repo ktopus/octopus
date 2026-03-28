@@ -779,7 +779,7 @@ struct luaO_sbox_entry
 /**
  * @brief slab-кэш для распределения элементов списка сокетов
  */
-static struct slab_cache g_luaO_sbox_entry_cache;
+static struct salloc_cache g_luaO_sbox_entry_cache;
 
 /**
  * @brief Поиск заданного элемента списка по дескриптору сокета
@@ -845,7 +845,7 @@ luaO_sbox_add (struct luaO_sbox* _sb, int _fd, int _events)
 	struct luaO_sbox_entry* e = luaO_sbox_find_fd (_sb, _fd);
 	if (!e)
 	{
-		e = slab_cache_alloc (&g_luaO_sbox_entry_cache);
+		e = salloc_cache_alloc (&g_luaO_sbox_entry_cache);
 		e->io.coro  = 1;
 		e->io.epoch = _sb->epoch;
 		ev_init (&e->io, (void*)_sb->fb);
@@ -876,7 +876,7 @@ luaO_sbox_rm (struct luaO_sbox* _sb, int _fd)
 	{
 		ev_io_stop (&e->io);
 		TAILQ_REMOVE (&_sb->list, e, link);
-		slab_cache_free (&g_luaO_sbox_entry_cache, e);
+		salloc_cache_free (&g_luaO_sbox_entry_cache, e);
 	}
 }
 
@@ -1131,7 +1131,7 @@ luaO_sbox_reset (struct luaO_sbox* _sb)
 	{
 		ev_io_stop (&e->io);
 		TAILQ_REMOVE (&_sb->list, e, link);
-		slab_cache_free (&g_luaO_sbox_entry_cache, e);
+		salloc_cache_free (&g_luaO_sbox_entry_cache, e);
 	}
 
 	_sb->fb    = nil;
@@ -1385,8 +1385,8 @@ luaO_module_socket_init ()
 	//
 	// Регистрируем аллокатор для списка сокетов
 	//
-	slab_cache_init (&g_luaO_sbox_entry_cache, sizeof (struct luaO_sbox_entry),
-					 SLAB_GROW, "lua/sbox/entry");
+	salloc_cache_init (&g_luaO_sbox_entry_cache, sizeof (struct luaO_sbox_entry),
+						SALLOC_ARENA_GROW, "lua/sbox/entry");
 
 	//
 	// Функции LUA-модуля socket.lib

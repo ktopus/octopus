@@ -64,7 +64,7 @@ elapsedtime(struct timeval *begin) {
 	return timediff(begin,&end);
 }
 
-struct slab_cache **caches = NULL;
+struct salloc_cache **caches = NULL;
 int cachen = 0;
 
 
@@ -76,7 +76,7 @@ srealloc(void* p, size_t size, void *arg __attribute__((unused)))
 	if (size == 0) { sfree(p); return NULL; }
 	void* r;
 	//if (size == LEAF_MAX*sizeof(void*)+nihtree_leaf_header_size()) {
-		struct slab_cache *cache = NULL;
+		struct salloc_cache *cache = NULL;
 		int i;
 		for (i=0; i<cachen; i++) {
 			if (caches[i]->item_size == size) {
@@ -91,7 +91,7 @@ srealloc(void* p, size_t size, void *arg __attribute__((unused)))
 			printf("size: %zd\n", size);
 			caches = realloc(caches, (cachen+1)*sizeof(void*));
 			memmove(caches+i+1, caches+i, sizeof(void*)*(cachen-i));
-			cache = calloc(1, sizeof(struct slab_cache));
+			cache = calloc(1, sizeof(struct salloc_cache));
 			slab_cache_init(cache, size, SLAB_GROW, "alloc");
 			caches[i] = cache;
 			cachen++;

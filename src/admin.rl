@@ -350,10 +350,10 @@ admin_getline (net_io* _io)
 	// признаком принудительного закрытия соединения с клиентом (например
 	// при остановке сервиса)
 	//
-	if (net_ingress_service ((net_ingress*)_io) && (tbuf_len (net_io_rbuf (_io)) > 0))
+	if (net_ingress_service ((net_ingress*)_io) && (tbuf_len (&net_io_rbuf (_io)->buf) > 0))
 	{
-		char* ptr = net_io_rbuf (_io)->ptr;
-		char* end = net_io_rbuf (_io)->end;
+		char* ptr = net_io_rbuf (_io)->buf.ptr;
+		char* end = net_io_rbuf (_io)->buf.end;
 		while ((ptr != end) && (*ptr != '\r') && (*ptr != '\n'))
 			++ptr;
 
@@ -384,7 +384,7 @@ admin_preprocess (net_service* _s _unused_, net_io* _io)
 	// То есть приём входящего соединения (без данных) будет обработан максимально
 	// быстро и воркеры без необходимости запускаться не будут
 	//
-	return (tbuf_len (net_io_rbuf (_io)) != 0) ? NET_SERVICE_POSTPROCESS : 0;
+	return (tbuf_len (&net_io_rbuf (_io)->buf) != 0) ? NET_SERVICE_POSTPROCESS : 0;
 }
 
 /**
@@ -403,7 +403,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 {
 	assert (_s);
 	assert (_io);
-	assert (tbuf_len (net_io_rbuf (_io)) != 0);
+	assert (tbuf_len (&net_io_rbuf (_io)->buf) != 0);
 
 	//
 	// Получение состояния клиента (при подключении клиента состояние создаётся,
@@ -414,7 +414,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 	//
 	// Проверяем признак закрытия соединения Ctrl-D
 	//
-	if (*(char*)(net_io_rbuf (_io)->ptr) == 0x04/*Ctrl-D*/)
+	if (*(char*)(net_io_rbuf (_io)->buf.ptr) == 0x04/*Ctrl-D*/)
 	{
 		say_info ("%s: got Ctrl-D, closing connection", __func__);
 
@@ -447,12 +447,12 @@ admin_postprocess (net_service* _s, net_io* _io)
 		// Заменяем все '\r' и '\n' на '\0' и находим конец буфера или начало
 		// следующего запроса
 		//
-		while ((pe != net_io_rbuf (_io)->end) && ((*pe == '\r') || (*pe == '\n')))
+		while ((pe != net_io_rbuf (_io)->buf.end) && ((*pe == '\r') || (*pe == '\n')))
 			*(pe++) = '\0';
 		//
 		// Извлекаем весь запрос из входного буфера (включая все '\0')
 		//
-		char* p = read_bytes (net_io_rbuf (_io), (void*)pe - net_io_rbuf (_io)->ptr);
+		char* p = read_bytes (&net_io_rbuf (_io)->buf, (void*)pe - net_io_rbuf (_io)->buf.ptr);
 		//
 		// Ищем конец запроса пропуская все '\0'
 		//
@@ -654,6 +654,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 				shard = "sh"("a"("r"("d")?)?)?;
 				show = "sh"("o"("w")?)?;
 				slab = "sl"("a"("b")?)?;
+				salloc = "sa"("l"("l"("o"("c")?)?)?)?;
 				snapshot = "sn"("a"("p"("s"("h"("o"("t")?)?)?)?)?)?;
 				stat = "st"("a"("t")?)?;
 				string = [^\r\n]+ >{strstart = p;} %{ strend = p; };
@@ -675,8 +676,9 @@ admin_postprocess (net_service* _s, net_io* _io)
 					show " "+ info info_opt   %show_info                                                                    |
 					show " "+ fiber           %{ start (&out, IFMT_YAML); fiber_info (&out); end (&out, IFMT_YAML); }       |
 					show " "+ configuration   %show_configuration                                                           |
-					show " "+ slab            %{ start (&out, IFMT_YAML); slab_stat (&out); end (&out, IFMT_YAML); }        |
-					show " "+ palloc          %{ start (&out, IFMT_YAML); palloc_stat_info (&out); end (&out, IFMT_YAML); } |
+					show " "+ slab            %{ start (&out, IFMT_YAML); salloc_stat (&out); end (&out, IFMT_YAML); }      |
+					show " "+ salloc          %{ start (&out, IFMT_YAML); salloc_stat (&out); end (&out, IFMT_YAML); }      |
+					show " "+ palloc          %{ start (&out, IFMT_YAML); palloc_stat (&out); end (&out, IFMT_YAML); }      |
 					show " "+ stat stat_opt   %show_stat                                                                    |
 					show " "+ shard           %show_shard                                                                   |
 					enable " "+ coredump      %{ maximize_core_rlimit (); ok (&out, NULL); }                                |
@@ -688,7 +690,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 					decr " "+ log " "+ string %{log_level (&out, strstart, strend, -1); }                                   |
 					exec " "+ lua " "+ string %lua_exec                                                                     |
 					exec " "+ lua             %lua_repl                                                                     |
-					check " "+ slab           %{ slab_validate (); ok (&out, NULL); }                                       |
+					check " "+ salloc         %{ salloc_validate (); ok (&out, NULL); }                                     |
 					reload " "+ configuration %reload_configuration
 				);
 

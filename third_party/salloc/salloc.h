@@ -24,14 +24,18 @@
 # include "queue.h"
 #endif
 
-typedef TAILQ_HEAD(slab_tailq_head, slab) slab_tailq_head;
+struct salloc_arena;
+struct salloc_slab;
 
-struct arena;
+/**
+ * @brief salloc_slab_list
+ */
+typedef TAILQ_HEAD(salloc_slab_list, salloc_slab) salloc_slab_list;
 
 /**
  * @brief Память для распределения блоков заданного размера
  */
-struct slab_cache
+struct salloc_cache
 {
 	/**
 	 * @brief Имя данного кэша
@@ -41,7 +45,7 @@ struct slab_cache
 	/**
 	 * @brief Арена, в которой размешена память данного кэша
 	 */
-	struct arena* arena;
+	struct salloc_arena* arena;
 
 	/**
 	 * @brief Размер блоков, которые распределяются в данном кэше
@@ -52,13 +56,13 @@ struct slab_cache
 	 * @brief Общий список блоков памяти размером SLAB_SIZE, которые используются
 	 *        для хранения блоков размером item_size в данном кэше
 	 */
-	struct slab_tailq_head slabs;
+	struct salloc_slab_list slabs;
 
 	/**
 	 * @brief Список не полностью заполненных блоков размером SLAB_SIZE для
 	 *        данного кэша
 	 */
-	struct slab_tailq_head partial_populated_slabs;
+	struct salloc_slab_list partial_populated_slabs;
 
 	/**
 	 * @brief Конструктор блока памяти
@@ -81,13 +85,13 @@ struct slab_cache
 	/**
 	 * @brief Поле для связывания кэшей в список
 	 */
-	SLIST_ENTRY(slab_cache) link;
+	SLIST_ENTRY(salloc_cache) link;
 };
 
 /**
  * @brief Тип арены для распределения кэшей
  */
-enum arena_type
+enum salloc_arena_type
 {
 	/**
 	 * @brief Арена фиксированного размера
@@ -95,7 +99,7 @@ enum arena_type
 	 * Распределяется при старте программы, имеет заданный в конфигурации
 	 * размер, может использовать HUGEPAGE.
 	 */
-	SLAB_FIXED,
+	SALLOC_ARENA_FIXED,
 
 	/**
 	 * @brief Арена динамического размера
@@ -103,7 +107,7 @@ enum arena_type
 	 * При старте программы имеет нулевой размер, никогда не использует
 	 * HUGEPAGE.
 	 */
-	SLAB_GROW
+	SALLOC_ARENA_GROW
 };
 
 /**
@@ -144,17 +148,17 @@ void salloc_destroy (void);
  *
  * Внешний кэш обязан иметь имя. Возвращает реальный размер блоков памяти кэша.
  */
-size_t slab_cache_init (struct slab_cache* _cache, size_t _item_size, enum arena_type _type, const char* _name);
+size_t salloc_cache_init (struct salloc_cache* _cache, size_t _item_size, enum salloc_arena_type _type, const char* _name);
 
 /**
  * @brief Распределить память в заданном кэше
  */
-void* slab_cache_alloc (struct slab_cache* _cache);
+void* salloc_cache_alloc (struct salloc_cache* _cache);
 
 /**
  * @brief Освободить память в заданном кэше
  */
-void slab_cache_free (struct slab_cache* _cache, void* _ptr);
+void salloc_cache_free (struct salloc_cache* _cache, void* _ptr);
 
 /**
  * @brief Распределить память заданного размера в подходящем кэше
@@ -167,43 +171,43 @@ void* salloc (size_t _size);
 void sfree (void* _ptr);
 
 /**
- * @brief Проверить валидность структуры памяти
- *
- * В случае обнаружения проблем в структуре распределённой памяти программа
- * упадёт с сообщением. Но это лучше, чем работать с неисправной памятью.
- */
-void slab_validate ();
-
-#ifdef OCTOPUS
-/**
- * @brief Вывести статистику по подсистеме управления памятью в заданный буфер
- */
-void slab_stat (struct tbuf* _out);
-
-/**
- * @brief Задать функцию для вывода статистики
- */
-void slab_stat_report (void (*_report) (char const* _name, int _len, double _value));
-#endif
-
-/**
- * @brief Общая статистика по подсистеме управления памятью
- */
-void slab_total_stat (uint64_t* _bytes_used, uint64_t* _items);
-
-/**
- * @brief Статистика по заданному кэшу
- */
-void slab_cache_stat (struct slab_cache* _cache, uint64_t* _bytes_used, uint64_t* _items);
-
-/**
  * @brief Указатель на кэш по указателю на распределённый в нём блок памяти
  */
-struct slab_cache* slab_cache_of_ptr (const void* _ptr);
+struct salloc_cache* salloc_cache_of (const void* _ptr);
 
 /**
  * @brief Размер блока памяти, который можно использовать
  */
 size_t salloc_usable_size (const void* _ptr);
+
+/**
+ * @brief Проверить валидность структуры памяти
+ *
+ * В случае обнаружения проблем в структуре распределённой памяти программа
+ * упадёт с сообщением. Но это лучше, чем работать с неисправной памятью.
+ */
+void salloc_validate ();
+
+#ifdef OCTOPUS
+/**
+ * @brief Вывести статистику по подсистеме управления памятью в заданный буфер
+ */
+void salloc_stat (struct tbuf* _out);
+
+/**
+ * @brief Задать функцию для вывода статистики
+ */
+void salloc_stat_report (void (*_report) (char const* _name, int _len, double _value));
+#endif
+
+/**
+ * @brief Статистика по заданному кэшу
+ */
+void salloc_cache_stat (struct salloc_cache* _cache, uint64_t* _bytes_used, uint64_t* _items);
+
+/**
+ * @brief Общая статистика по подсистеме управления памятью
+ */
+void salloc_total_stat (uint64_t* _bytes_used, uint64_t* _items);
 
 #endif /* __SALLOC_H */

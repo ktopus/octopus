@@ -323,6 +323,11 @@ local __wbuf_op = {
 		if _move == nil then
 			_move = 1
 		end
+
+		if _wbuf:enough (_self.bytes + 1) == 0 then
+			error ("can't do tobuf")
+		end
+		_wbuf:willneed (_self.bytes + 1)
 		ffi.C.net_wbuf2buf (_self, _wbuf, _move)
 	end,
 

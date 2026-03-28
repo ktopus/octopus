@@ -128,8 +128,27 @@ static inline int __attribute__((pure)) tbuf_free (const struct tbuf* b)
  */
 struct tbuf* tbuf_alloc (struct palloc_pool* _pool);
 
-void tbuf_ensure_resize (struct tbuf* _e, int _req);
-int tbuf_enough (struct tbuf* _e, int _req);
+/**
+ * @brief При необходимости изменить размер буфера чтобы вместить данные
+ *        заданного размера
+ */
+void tbuf_ensure_resize (struct tbuf* _b, int _req);
+
+/**
+ * @brief Проверка, что добавление данных заданного размера в буфер не приведёт
+ *        к возникновению assert'а
+ *
+ * @param[in] _b буфер для проверки
+ * @param[in] _req размер данных, добавляемых в буфер
+ * @return 0 - если добавление данных в буфер приведёт к assert'у и 1 - если нет
+ *
+ * Выделение отдельной функции для проверки вызвано тем, что необходимо сохранить
+ * поведение самой функции tbuf_append (завершение программы на assert, если размер
+ * буфера превысит максимально допустимый). Это нужно, чтобы выявлять места, где ещё
+ * будет наблюдаться "выжирание" памяти в буфере и исправлять такие места по мере
+ * выявления не пытаясь сейчас исправить всё.
+ */
+int tbuf_enough (struct tbuf* _b, int _req);
 
 static __attribute__((always_inline)) inline void tbuf_ensure (struct tbuf* _e, int _required)
 {

@@ -1205,12 +1205,10 @@ octopus(int argc, char **argv)
 		// Потом грузим конфигурацию, заданную в параметре командной строки
 		// если есть
 		//
-		bool config_loaded = false;
 		if (gopt_arg (opt, 'c', &cfg_filename))
 		{
 			if (load_cfg (&cfg, 0) != 0)
 				panic ("can't load config: %s", cfg_err);
-			config_loaded = true;
 		}
 
 		//
@@ -1281,16 +1279,6 @@ octopus(int argc, char **argv)
 			if (lsn == 0)
 			{
 				say_error ("invalid scn:'%s'", cat_filename);
-				exit (EX_USAGE);
-			}
-
-			//
-			// Если не задана конфигурация, то использовать scn не получится,
-			// так как не от куда взять каталоги с журналами
-			//
-			if (!config_loaded)
-			{
-				say_error ("You must give config with -c option to use scn");
 				exit (EX_USAGE);
 			}
 
@@ -1591,7 +1579,7 @@ octopus(int argc, char **argv)
 	if ((size_t)fixed_arena != fixed_arena)
 		panic ("%s: slab_alloc_arena overflow", __func__);
 	salloc_init (fixed_arena, cfg.slab_alloc_minimal, cfg.slab_alloc_factor, cfg.slab_arena_hugepage != 0);
-	stat_register_callback ("slab", slab_stat_report_cb, NULL);
+	stat_register_callback ("slab", salloc_stat_report_cb, NULL);
 
 	//
 	// Инициализация всей подсистемы модулей

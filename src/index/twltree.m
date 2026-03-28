@@ -53,8 +53,8 @@ static struct twltree_conf_t twltree_compact_conf = {
 static void*
 twl_realloc (void* _old, size_t _nsize)
 {
-	static int                 twl_slabs_n = 0;
-	static struct slab_cache** twl_slabs   = NULL;
+	static int                   twl_slabs_n = 0;
+	static struct salloc_cache** twl_slabs   = NULL;
 
 	//
 	// Если память больше не нужна, то просто удаляем её
@@ -71,7 +71,7 @@ twl_realloc (void* _old, size_t _nsize)
 	// должен находиться
 	//
 	int i;
-	struct slab_cache* cache = NULL;
+	struct salloc_cache* cache = NULL;
 	for (i = 0; i < twl_slabs_n; ++i)
 	{
 		if (_nsize == twl_slabs[i]->item_size)
@@ -91,8 +91,8 @@ twl_realloc (void* _old, size_t _nsize)
 	//
 	if (!cache)
 	{
-		cache = xmalloc (sizeof (struct slab_cache));
-		slab_cache_init (cache, _nsize, SLAB_GROW, "twl_common");
+		cache = xmalloc (sizeof (struct salloc_cache));
+		salloc_cache_init (cache, _nsize, SALLOC_ARENA_GROW, "twl_common");
 
 		twl_slabs = xrealloc (twl_slabs, sizeof (twl_slabs[0])*(twl_slabs_n + 1));
 		memmove (twl_slabs + i + 1, twl_slabs + i, sizeof (twl_slabs[0])*(twl_slabs_n - i));
@@ -104,7 +104,7 @@ twl_realloc (void* _old, size_t _nsize)
 	//
 	// Распределяем память для страницы
 	//
-	void* new = slab_cache_alloc (cache);
+	void* new = salloc_cache_alloc (cache);
 	if (!new)
 		panic ("Out of memory");
 
@@ -113,8 +113,8 @@ twl_realloc (void* _old, size_t _nsize)
 	//
 	if (_old)
 	{
-		struct slab_cache* old_slab = slab_cache_of_ptr (_old);
-		memcpy (new, _old, MIN (_nsize, old_slab->item_size));
+		size_t osize = salloc_usable_size (_old);
+		memcpy (new, _old, MIN (_nsize, osize));
 		sfree (_old);
 	}
 
@@ -133,7 +133,7 @@ twl_realloc (void* _old, size_t _nsize)
 static void*
 twl_compact_realloc (void* _old, size_t _nsize)
 {
-	static struct slab_cache* twl_compact_slabs = NULL;
+	static struct salloc_cache* twl_compact_slabs = NULL;
 
 	//
 	// Если память больше не нужна, то просто удаляем её
@@ -156,9 +156,9 @@ twl_compact_realloc (void* _old, size_t _nsize)
 		twl_compact_slabs = xcalloc (twltree_compact_conf.page_sizes_n, sizeof (*twl_compact_slabs));
 		for (u_int32_t i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
 		{
-			slab_cache_init (&twl_compact_slabs[i],
-							 twltree_page_header_size () + sizeof (tnt_ptr)*twltree_compact_conf.page_sizes[i],
-							 SLAB_GROW, "twl_compact");
+			salloc_cache_init (&twl_compact_slabs[i],
+								twltree_page_header_size () + sizeof (tnt_ptr)*twltree_compact_conf.page_sizes[i],
+								SALLOC_ARENA_GROW, "twl_compact");
 		}
 	}
 
@@ -170,7 +170,7 @@ twl_compact_realloc (void* _old, size_t _nsize)
 	{
 		if (_nsize == twl_compact_slabs[i].item_size)
 		{
-			new = slab_cache_alloc (&twl_compact_slabs[i]);
+			new = salloc_cache_alloc (&twl_compact_slabs[i]);
 			if (!new)
 				panic ("Out of memory");
 			break;
@@ -189,8 +189,8 @@ twl_compact_realloc (void* _old, size_t _nsize)
 	//
 	if (_old)
 	{
-		struct slab_cache* old_slab = slab_cache_of_ptr (_old);
-		memcpy (new, _old, MIN (_nsize, old_slab->item_size));
+		size_t osize = salloc_usable_size (_old);
+		memcpy (new, _old, MIN (_nsize, osize));
 		sfree (_old);
 	}
 
