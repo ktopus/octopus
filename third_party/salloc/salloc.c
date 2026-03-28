@@ -987,7 +987,7 @@ salloc_cache_for (size_t _size)
 {
 	for (uint32_t i = 0; i < g_slab_cache_series_count; ++i)
 	{
-		if (g_slab_cache_series[i].item_size >= _size)
+		if (_size <= g_slab_cache_series[i].item_size)
 			return &g_slab_cache_series[i];
 	}
 
