@@ -823,7 +823,7 @@ chunk_klass_for (size_t _size)
 /**
  * @brief Получить адрес чанка по заданному указателю
  *
- * Данный метод работает только для памяти, распределённый с помощью
+ * Данный метод работает только для памяти, распределённой с помощью
  * pchunk_alloc.
  */
 static inline struct chunk*
@@ -882,10 +882,10 @@ pchunk_alloc (size_t _size)
 size_t
 pchunk_usable (void* _ptr)
 {
-	assert (_ptr);
+	if (!_ptr)
+		return 0;
 
-	struct chunk* chunk = chunk_of (_ptr);
-	return chunk->brk - _ptr - sizeof (g_red_zone);
+	return chunk_of (_ptr)->brk - _ptr - sizeof (g_red_zone);
 }
 
 bool
