@@ -81,28 +81,28 @@ ffi.cdef[[
 	i32 vbuf_read_fi32 (struct vbuf* _b);
 	i64 vbuf_read_fi64 (struct vbuf* _b);
 
-	void vbuf_write_varint32 (struct vbuf* _b, u32 _v);
-	void vbuf_write_fs (struct vbuf* _b, const u8* _s, u32 _n);
+	void* vbuf_write_varint32 (struct vbuf* _b, u32 _v);
+	void* vbuf_write_fs (struct vbuf* _b, const u8* _s, u32 _n);
 
-	void vbuf_write_u8  (struct vbuf* _b, u8  _v);
-	void vbuf_write_u16 (struct vbuf* _b, u16 _v);
-	void vbuf_write_u32 (struct vbuf* _b, u32 _v);
-	void vbuf_write_u64 (struct vbuf* _b, u64 _v);
+	void* vbuf_write_u8  (struct vbuf* _b, u8  _v);
+	void* vbuf_write_u16 (struct vbuf* _b, u16 _v);
+	void* vbuf_write_u32 (struct vbuf* _b, u32 _v);
+	void* vbuf_write_u64 (struct vbuf* _b, u64 _v);
 
-	void vbuf_write_i8  (struct vbuf* _b, i8  _v);
-	void vbuf_write_i16 (struct vbuf* _b, i16 _v);
-	void vbuf_write_i32 (struct vbuf* _b, i32 _v);
-	void vbuf_write_i64 (struct vbuf* _b, i64 _v);
+	void* vbuf_write_i8  (struct vbuf* _b, i8  _v);
+	void* vbuf_write_i16 (struct vbuf* _b, i16 _v);
+	void* vbuf_write_i32 (struct vbuf* _b, i32 _v);
+	void* vbuf_write_i64 (struct vbuf* _b, i64 _v);
 
-	void vbuf_write_fu8  (struct vbuf* _b, u8  _v);
-	void vbuf_write_fu16 (struct vbuf* _b, u16 _v);
-	void vbuf_write_fu32 (struct vbuf* _b, u32 _v);
-	void vbuf_write_fu64 (struct vbuf* _b, u64 _v);
+	void* vbuf_write_fu8  (struct vbuf* _b, u8  _v);
+	void* vbuf_write_fu16 (struct vbuf* _b, u16 _v);
+	void* vbuf_write_fu32 (struct vbuf* _b, u32 _v);
+	void* vbuf_write_fu64 (struct vbuf* _b, u64 _v);
 
-	void vbuf_write_fi8  (struct vbuf* _b, i8  _v);
-	void vbuf_write_fi16 (struct vbuf* _b, i16 _v);
-	void vbuf_write_fi32 (struct vbuf* _b, i32 _v);
-	void vbuf_write_fi64 (struct vbuf* _b, i64 _v);
+	void* vbuf_write_fi8  (struct vbuf* _b, i8  _v);
+	void* vbuf_write_fi16 (struct vbuf* _b, i16 _v);
+	void* vbuf_write_fi32 (struct vbuf* _b, i32 _v);
+	void* vbuf_write_fi64 (struct vbuf* _b, i64 _v);
 ]]
 
 --
