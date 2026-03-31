@@ -33,6 +33,11 @@ ffi.cdef[[
 local ptg = ffi.new ("pack_it_gently")
 
 --
+-- Буфер для функци преобразования tovarint32 и tofield
+--
+local sbuf = tbf.rwnew ()
+
+--
 -- Преобразование числа в строку, содержащую представление числа как
 -- 8-битного беззнакового целого
 --
@@ -121,16 +126,15 @@ function string.toi64 (_i)
 end
 
 function string.tovarint32 (_i)
-	local b = tbf.rwnew ()
+	sbuf:reset ()
+
 	if (type (_i) == "string") then
-		b:varint32 (tonumber (_i))
+		sbuf:varint32 (tonumber (_i))
 	else
-		b:varint32 (_i)
+		sbuf:varint32 (_i)
 	end
 
-	local s = b:read_string ()
-	b:destroy ()
-	return s
+	return sbuf:read_string ()
 end
 
 function string.getu8 (_s, _i)
@@ -215,11 +219,7 @@ end
 -- и вернуть как новую строку
 --
 function string.tofield (_s)
-	local b = tbf.rwnew ()
-
-	b:field (_s)
-	_s = b:read_string ()
-
-	b:destroy ()
-	return _s
+	sbuf:reset ()
+	sbuf:field (_s)
+	return b:read_string ()
 end

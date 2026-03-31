@@ -140,7 +140,7 @@ struct chunk_klass
 };
 
 /**
- * @brief Чанк для распределения блоков памяти
+ * @brief Заголовок чанка
  */
 struct chunk
 {
@@ -810,7 +810,7 @@ chunk_klass_for (size_t _size)
 	struct chunk_klass* klass = NULL;
 	for (size_t i = 0; i < nelem (g_chunk_klasses); ++i)
 	{
-		if (need_size < g_chunk_klasses[i].size)
+		if (need_size <= g_chunk_klasses[i].size)
 		{
 			klass = &g_chunk_klasses[i];
 			break;
@@ -948,6 +948,7 @@ palloc_info (struct vbuf* _out)
 	vbuf_printf (_out, "palloc:" CRLF);
 	vbuf_printf (_out, "  allocated: %zu" CRLF, g_allocated);
 	vbuf_printf (_out, "  page_size: %zu" CRLF, g_pagesize);
+	vbuf_printf (_out, "  head_size: %zu" CRLF, sizeof (struct chunk));
 	vbuf_printf (_out, "  redz_size: %zu" CRLF, sizeof (g_red_zone));
 	vbuf_printf (_out, "  align: %d"      CRLF, PALLOC_ALIGN);
 

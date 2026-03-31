@@ -1394,6 +1394,7 @@ salloc_info (struct vbuf* _out)
 	vbuf_printf (_out, "  slab_size: %zu"   CRLF, SALLOC_PAGE_SIZE);
 	vbuf_printf (_out, "  smax_size: %zu"   CRLF, MAX_SLAB_ITEM);
 	vbuf_printf (_out, "  page_size: %zu"   CRLF, g_pagesize);
+	vbuf_printf (_out, "  head_size: %zu"   CRLF, sizeof (struct salloc_slab));
 	vbuf_printf (_out, "  redz_size: %zu"   CRLF, sizeof (g_red_zone));
 	vbuf_printf (_out, "  align: %d"        CRLF, SALLOC_ALIGN);
 }
