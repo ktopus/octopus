@@ -302,16 +302,16 @@ end
 -- что просто ничего не задаём
 --
 fbr.loop ("reloadfile", function ()
-		for name, _ in pairs (__M_reloadfile.files) do
-			check_and_reload (name)
-		end
+	for name, _ in pairs (__M_reloadfile.files) do
+		check_and_reload (name)
+	end
 
-		--
-		-- Возвращаем state, sleep. Поскольку состояние нас не интересует,
-		-- то просто возвращаем хоть что-то чтобы задать значение для sleep
-		--
-		return true, 1
-	end)
+	--
+	-- Возвращаем state, sleep. Поскольку состояние нас не интересует,
+	-- то просто возвращаем хоть что-то чтобы задать значение для sleep
+	--
+	return true, 1
+end)
 
 --
 -- Первоначальная загрузка файла
