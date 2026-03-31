@@ -35,7 +35,7 @@ ffi.cdef[[
 		void* end;
 		uint32_t free;
 		void* mem;
-		int (*ensure) (struct vbuf*, int _add);
+		int (*enlarge) (struct vbuf*, int _add);
 	};
 
 	long long strtoll (const char* b, char** e, int base);
