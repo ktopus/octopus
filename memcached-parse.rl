@@ -11,7 +11,7 @@
 #include <octopus_ev.h>
 #include <fiber.h>
 #include <util.h>
-#include <tbuf.h>
+#include <vbuf.h>
 #include <net_io.h>
 #include <say.h>
 #include <log_io_xlog.h>
@@ -163,7 +163,7 @@ memcached_quote (char* _out, const char* _p, int _len)
  */
 static void
 memcached_parseError (const struct MC_Config* _config, struct MC_Param* _param,
-					  struct tbuf* _rbuf, struct net_wbuf* _wbuf, const char* _b,
+					  struct vbuf* _rbuf, struct net_wbuf* _wbuf, const char* _b,
 					  const char* _p, const char* _e, const char* _msg)
 {
 	static char prefix[40*2 + 3 + 1];
@@ -182,8 +182,9 @@ memcached_parseError (const struct MC_Config* _config, struct MC_Param* _param,
 	//
 	// Сообщение об ошибке
 	//
-	struct tbuf msg = TBUF (NULL, 0, fiber->pool);
-	tbuf_printf (&msg, "parse failed at: '%s[%s]%s' %s",
+	struct vbuf msg;
+	vbuf_rwpool (&msg, fiber->pool);
+	vbuf_printf (&msg, "parse failed at: '%s[%s]%s' %s",
 				 memcached_quote (prefix, _b, (int)(_p - _b)),
 				 (_p       < _e) ? memcached_quote (errorm, _p, 1) : "",
 				 ((_p + 1) < _e) ? memcached_quote (suffix, _p + 1, (int)(_e - (_p + 1))) : "",
@@ -192,14 +193,14 @@ memcached_parseError (const struct MC_Config* _config, struct MC_Param* _param,
 	//
 	// Выводим сообщение об ошибке в лог
 	//
-	say_warn ("%s: %.*s", __func__, tbuf_len (&msg), (char*)msg.ptr);
+	say_warn ("%s: %.*s", __func__, vbuf_len (&msg), (char*)msg.ptr);
 
 	//
 	// Выбрасываем из буфера данные до точки, с которой можно попытаться
 	// снова попробовать разбор команды или ждать данные от клиента
 	//
 	memcached_statsAddRead (_config, _e - _b);
-	tbuf_ltrim (_rbuf, _e - _b);
+	vbuf_ltrim (_rbuf, _e - _b);
 
 	//
 	// Отдаём сообщение клиенту
@@ -216,10 +217,11 @@ memcached_parseError (const struct MC_Config* _config, struct MC_Param* _param,
 		{
 			g_ERROR_LEN -= g_CRLF_LEN;
 
-			struct tbuf out = TBUF (NULL, 0, fiber->pool);
-			tbuf_printf (&out, "%.*s: %.*s"CRLF, g_ERROR_LEN, g_ERROR,
-						 tbuf_len (&msg), (char*)msg.ptr);
-			net_wbuf_add_dup (_wbuf, out.ptr, tbuf_len (&out));
+			struct vbuf out;
+			vbuf_rwpool (&out, fiber->pool);
+			vbuf_printf (&out, "%.*s: %.*s"CRLF, g_ERROR_LEN, g_ERROR,
+						 vbuf_len (&msg), (char*)msg.ptr);
+			net_wbuf_add_dup (_wbuf, out.ptr, vbuf_len (&out));
 		}
 	}
 }
@@ -228,7 +230,7 @@ memcached_parseError (const struct MC_Config* _config, struct MC_Param* _param,
 %%write data;
 
 int
-memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
+memcached_dispatch (const struct MC_Config* _config, struct vbuf* _rbuf,
 					struct net_wbuf* _wbuf)
 {
 	assert (_config);
@@ -549,7 +551,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 		action done
 		{
 			memcached_statsAddRead (_config, p - (char*)_rbuf->ptr);
-			tbuf_ltrim (_rbuf, p - (char*)_rbuf->ptr);
+			vbuf_ltrim (_rbuf, p - (char*)_rbuf->ptr);
 
 			done = true;
 		}

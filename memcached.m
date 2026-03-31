@@ -15,7 +15,7 @@
 #include <fiber.h>
 #include <index.h>
 #include <say.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <salloc.h>
 #include <stat.h>
 #include <util.h>
@@ -497,7 +497,7 @@ static ev_tstamp g_mc_balancer_full_sweep = 3600;
 	/** @{*/
 	-(const struct tnt_module*) module;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source;
-	-(void) info:(struct tbuf*)_out ind:(u8)_ind;
+	-(void) info:(struct vbuf*)_out ind:(u8)_ind;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	-(id) free;
 	/** @}*/
@@ -592,7 +592,7 @@ static const char g_CRLF[] = CRLF;
 //
 static void memcached_init ();
 static void memcached_restart ();
-static void memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op);
+static void* memcached_print_row (struct vbuf* _out, u16 _tag, struct vbuf* _op);
 static id<Executor> memcached_create (id<Shard> _shard);
 
 //
@@ -788,12 +788,12 @@ mc_op_expired (const struct MC_OP* _op)
  *        для формирования читабельного сообщения
  */
 static void
-mc_o_print (struct tbuf* _out, struct MC_Object* _m)
+mc_o_print (struct vbuf* _out, struct MC_Object* _m)
 {
 	assert (_out);
 	assert (_m);
 
-	tbuf_printf (_out, " [key:'%s' exptime:%"PRIu32" uflags:0x%"PRIx16
+	vbuf_printf (_out, " [key:'%s' exptime:%"PRIu32" uflags:0x%"PRIx16
 					   " mflags:0x%"PRIx16" version:%"PRIu64" value:%s]",
 				 mc_o_key (_m), _m->exptime, _m->uflags, _m->mflags, _m->version,
 				 buf2prn (_m->vlen, (const u8*)mc_o_val (_m), NULL));
@@ -804,13 +804,13 @@ mc_o_print (struct tbuf* _out, struct MC_Object* _m)
  *        для формирования читабельного сообщения
  */
 static void
-mc_op_print (struct tbuf* _out, struct MC_OP* _op)
+mc_op_print (struct vbuf* _out, struct MC_OP* _op)
 {
 	assert (_out);
 	assert (_op);
 	assert (_op->exists);
 
-	tbuf_printf (_out, " [exptime:%"PRIu32" uflags:0x%"PRIx16
+	vbuf_printf (_out, " [exptime:%"PRIu32" uflags:0x%"PRIx16
 					   " mflags:0x%"PRIx16" version:%"PRIu64"]",
 				 _op->exptime, _op->uflags, _op->mflags, _op->version);
 }
@@ -820,7 +820,7 @@ mc_op_print (struct tbuf* _out, struct MC_OP* _op)
  *        заданном буфере
  */
 static struct MC_Object*
-mc_o_construct (struct tbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
+mc_o_construct (struct vbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
 				u32 _exptime, u64 _version, u32 _vlen, const char* _value)
 {
 	assert (_out);
@@ -868,12 +868,12 @@ mc_o_construct (struct tbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
 	//
 	// Теперь можно зарезервировать достаточно памяти под версию объекта
 	//
-	tbuf_ensure (_out, sizeof (struct MC_Object) + klen + slen + vlen);
+	vbuf_ensure (_out, sizeof (struct MC_Object) + klen + slen + vlen);
 
 	//
 	// Добавляем и инициализируем заголовок версии объекта
 	//
-	tbuf_append (_out, NULL, sizeof (struct MC_Object));
+	vbuf_append (_out, NULL, sizeof (struct MC_Object));
 	{
 		struct MC_Object* m = (struct MC_Object*)_out->ptr;
 		m->exptime = _exptime;
@@ -888,9 +888,9 @@ mc_o_construct (struct tbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
 	//
 	// Добавляем данные переменного размера
 	//
-	tbuf_append (_out, _key, klen);
-	tbuf_append (_out, suffix, slen);
-	tbuf_append (_out, _value, vlen);
+	vbuf_append (_out, _key, klen);
+	vbuf_append (_out, suffix, slen);
+	vbuf_append (_out, _value, vlen);
 
 	//
 	// Возвращаем указатель на сформированную в буфере версию объект
@@ -902,7 +902,7 @@ mc_o_construct (struct tbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
  * @brief Создать копию объекта в заданном буфере
  */
 static inline struct MC_Object*
-mc_o_copy (struct tbuf* _out, const struct MC_Object* _m)
+mc_o_copy (struct vbuf* _out, const struct MC_Object* _m)
 {
 	return mc_o_construct (_out, mc_o_key (_m), _m->uflags, _m->mflags,
 						   _m->exptime, _m->version, _m->vlen, mc_o_val (_m));
@@ -925,7 +925,8 @@ mc_o_new (const char* _key, u16 _uflags, u16 _mflags, u32 _exptime, u64 _version
 	//
 	// Буфер для конструирования версии объекта
 	//
-	struct tbuf b = TBUF (NULL, 0, fiber->pool);
+	struct vbuf b;
+	vbuf_rwpool (&b, fiber->pool);
 	//
 	// Конструируем версию объекта в буфере
 	//
@@ -935,8 +936,8 @@ mc_o_new (const char* _key, u16 _uflags, u16 _mflags, u32 _exptime, u64 _version
 	// Создаём локальную версию объекта и копируем туда данные из буфера. Всегда
 	// используем для версий объектов подсчёт ссылок
 	//
-	struct tnt_object* o = object_alloc (MC_OBJECT, 1/*USE REF CNT*/, tbuf_len (&b));
-	memcpy (o->data, b.ptr, tbuf_len (&b));
+	struct tnt_object* o = object_alloc (MC_OBJECT, 1/*USE REF CNT*/, vbuf_len (&b));
+	memcpy (o->data, b.ptr, vbuf_len (&b));
 	object_incr_ref_autorelease (o);
 
 	//
@@ -1324,8 +1325,9 @@ memcached_write (const struct MC_Config* _config, struct MC_Object* _o, i8 _nove
 	MC_ADD_DUP (_config, NULL, _wbuf, mc_o_sfx (_o), _o->slen);
 	if (_nover < 0)
 	{
-		struct tbuf b = TBUF (NULL, 0, fiber->pool);
-		tbuf_printf (&b, " %"PRIu64, _o->version);
+		struct vbuf b;
+		vbuf_rwpool (&b, fiber->pool);
+		vbuf_printf (&b, " %"PRIu64, _o->version);
 
 		//
 		// Если _nover < -1, то выводим дополнительную отладочную информацию
@@ -1336,12 +1338,12 @@ memcached_write (const struct MC_Config* _config, struct MC_Object* _o, i8 _nove
 			u64 hsh;
 			u16 six = memcached_config_sidx (_config, _o, &hsh);
 
-			tbuf_printf (&b, " hashing=%i sharding=%i onmaster=%s scount=%"PRIu16" hsh=%020"PRIu64" sid=%04"PRIu16,
+			vbuf_printf (&b, " hashing=%i sharding=%i onmaster=%s scount=%"PRIu16" hsh=%020"PRIu64" sid=%04"PRIu16,
 						 _config->hashing, _config->sharding, _config->onmaster ? "t" : "f", _config->scount, hsh,
 						 _config->sids[six]);
 		}
 
-		MC_ADD_DUP (_config, NULL, _wbuf, b.ptr, tbuf_len (&b));
+		MC_ADD_DUP (_config, NULL, _wbuf, b.ptr, vbuf_len (&b));
 	}
 	MC_ADD_LIT (_config, NULL, _wbuf, g_CRLF);
 	MC_ADD_DUP (_config, NULL, _wbuf, mc_o_val (_o), _o->vlen);
@@ -1420,18 +1422,19 @@ memcached_keysparse (struct MC_Param* _params, u16 _kcount)
 	assert (_params);
 	assert (_params->keys);
 
-	struct tbuf b = TBUF (NULL, 0, fiber->pool);
+	struct vbuf b;
+	vbuf_rwpool (&b, fiber->pool);
 
 	const char* key = NULL;
 	for (u16 i = 0; ((_kcount == 0) || (i < _kcount)) && (key = memcached_keynext (&_params->keys)); ++i)
 	{
 		u16 keylen = strlen (key) + 1;
 
-		write_u16 (&b, keylen);
-		tbuf_append (&b, key, keylen);
+		vbuf_write_u16 (&b, keylen);
+		vbuf_append (&b, key, keylen);
 	}
 
-	write_u16 (&b, 0);
+	vbuf_write_u16 (&b, 0);
 	return b.ptr;
 }
 
@@ -1480,14 +1483,14 @@ memcached_keyscount (const u8* _keys)
  * memcached_keysparse.
  */
 static u16
-memcached_keyscount_tbuf (struct tbuf* _b)
+memcached_keyscount_buf (struct vbuf* _b)
 {
 	assert (_b);
 
 	u16 kcount = 0;
 
 	const char* key = NULL;
-	while ((key = read_cstring_u16 (_b)))
+	while ((key = vbuf_read_u16cstring (_b)))
 		++kcount;
 
 	return kcount;
@@ -1514,8 +1517,8 @@ memcached_keys (const u8* _keys, const char* _akeys[])
 /**
  * @brief Расшифровка команд журнала транзакций из бинарного формата в текстовый
  */
-static void
-memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
+static void*
+memcached_print_row (struct vbuf* _out, u16 _tag, struct vbuf* _op)
 {
 	assert (_out);
 	assert (_op);
@@ -1524,11 +1527,11 @@ memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 	{
 		case mc_add_or_replace|TAG_TYPE_SNAP:
 		case mc_add_or_replace|TAG_TYPE_XLOG:
-			tbuf_append_lit (_out, "add_or_replace");
-			while (tbuf_len (_op) > 0)
+			vbuf_append_lit (_out, "add_or_replace");
+			while (vbuf_len (_op) > 0)
 			{
-				struct MC_Object* m = read_bytes (_op, sizeof (struct MC_Object));
-				read_bytes (_op, mc_o_len (m) - sizeof (*m));
+				struct MC_Object* m = vbuf_read_bytes (_op, sizeof (struct MC_Object));
+				vbuf_read_bytes (_op, mc_o_len (m) - sizeof (*m));
 				if (mc_o_key (m)[m->klen - 1] != '\0')
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "key '%.*s' is not "
 									  "'\\0' terminated", (int)m->klen, mc_o_key (m));
@@ -1542,22 +1545,24 @@ memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 			// Проверяем, что последний ключ завершается '\0' чтобы гарантировать,
 			// что дальнейший код не упадёт на strlen при выходе за границы буфера
 			//
-			if (((const char*)_op->ptr)[tbuf_len (_op) - 1] != '\0')
+			if (((const char*)_op->ptr)[vbuf_len (_op) - 1] != '\0')
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "erase(v00) argument is not '\\0' terminated");
 
-			tbuf_append_lit (_out, "erase(v00)");
-			while (tbuf_len (_op) > 0)
-				tbuf_printf (_out, " key:'%s'", (const char*)read_bytes (_op, strlen (_op->ptr) + 1));
+			vbuf_append_lit (_out, "erase(v00)");
+			while (vbuf_len (_op) > 0)
+				vbuf_printf (_out, " key:'%s'", (const char*)vbuf_read_bytes (_op, strlen (_op->ptr) + 1));
 			break;
 
 		case mc_flush_all|TAG_TYPE_XLOG:
-			tbuf_printf (_out, "flush_all");
+			vbuf_printf (_out, "flush_all");
 			break;
 
 		default:
-			tbuf_append_lit (_out, "!!!UNKNOWN!!!");
-			return;
+			vbuf_append_lit (_out, "!!!UNKNOWN!!!");
+			break;
 	}
+
+	return _out->ptr;
 }
 
 /**
@@ -1829,16 +1834,18 @@ memcached_gets_merge (u16 _ocount, struct MC_Object** _oos0, struct MC_Object** 
 				//
 				if (mc_o_len (_oos0[i]) != mc_o_len (_oos[i]))
 				{
-					struct tbuf boo = TBUF (NULL, 0, fiber->pool);
-					struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+					struct vbuf boo;
+					struct vbuf bno;
+					vbuf_rwpool (&boo, fiber->pool);
+					vbuf_rwpool (&bno, fiber->pool);
 
 					mc_o_print (&boo, _oos0[i]);
 					mc_o_print (&bno, _oos[i]);
 
 					say_warn ("%s: object%.*s and%.*s have equal version %"PRIu64
 							  ", but different size", __func__,
-							  tbuf_len (&boo), (const char*)boo.ptr,
-							  tbuf_len (&bno), (const char*)bno.ptr,
+							  vbuf_len (&boo), (const char*)boo.ptr,
+							  vbuf_len (&bno), (const char*)bno.ptr,
 							  _oos0[i]->version);
 				}
 				//
@@ -1847,16 +1854,18 @@ memcached_gets_merge (u16 _ocount, struct MC_Object** _oos0, struct MC_Object** 
 				//
 				else if (memcmp (_oos0[i], _oos[i], mc_o_len (_oos[i])) != 0)
 				{
-					struct tbuf boo = TBUF (NULL, 0, fiber->pool);
-					struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+					struct vbuf boo;
+					struct vbuf bno;
+					vbuf_rwpool (&boo, fiber->pool);
+					vbuf_rwpool (&bno, fiber->pool);
 
 					mc_o_print (&boo, _oos0[i]);
 					mc_o_print (&bno, _oos[i]);
 
 					say_warn ("%s: object%.*s and%.*s have equal version %"PRIu64
 							  ", but different content", __func__,
-							  tbuf_len (&boo), (const char*)boo.ptr,
-							  tbuf_len (&bno), (const char*)bno.ptr,
+							  vbuf_len (&boo), (const char*)boo.ptr,
+							  vbuf_len (&bno), (const char*)bno.ptr,
 							  _oos0[i]->version);
 				}
 
@@ -1906,16 +1915,18 @@ memcached_gets_op_merge (u16 _ocount, struct MC_OP* _ops0, struct MC_OP* _ops)
 				//
 				if (memcmp (&_ops0[i], &_ops[i], sizeof (_ops[i])) != 0)
 				{
-					struct tbuf boo = TBUF (NULL, 0, fiber->pool);
-					struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+					struct vbuf boo;
+					vbuf_rwpool (&boo, fiber->pool);
+					struct vbuf bno;
+					vbuf_rwpool (&bno, fiber->pool);
 
 					mc_op_print (&boo, &_ops0[i]);
 					mc_op_print (&bno, &_ops[i]);
 
 					say_warn ("%s: object%.*s and%.*s have equal version %"PRIu64
 							  ", but different content", __func__,
-							  tbuf_len (&boo), (const char*)boo.ptr,
-							  tbuf_len (&bno), (const char*)bno.ptr,
+							  vbuf_len (&boo), (const char*)boo.ptr,
+							  vbuf_len (&bno), (const char*)bno.ptr,
 							  _ops0[i].version);
 				}
 
@@ -2300,7 +2311,8 @@ memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[]
 		// Пишем в буфер все новые версии объектов для записи информации об
 		// операции в журнал
 		//
-		struct tbuf b = TBUF (NULL, 0, fiber->pool);
+		struct vbuf b;
+		vbuf_rwpool (&b, fiber->pool);
 		for (int j = 0; j < i; ++j)
 		{
 			if (_nos[j])
@@ -2310,14 +2322,14 @@ memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[]
 				assert (!_oos[j] ||  mc_o_moved (m) || (mc_o_get (_oos[j])->version <  m->version));
 				assert (!_oos[j] || !mc_o_moved (m) || (mc_o_get (_oos[j])->version == m->version));
 
-				tbuf_append (&b, m, mc_o_len (m));
+				vbuf_append (&b, m, mc_o_len (m));
 			}
 		}
 
 		//
 		// Пишем данные о новых версиях объектов в журнал одной записью
 		//
-		if ((tbuf_len (&b) > 0) && ![[_self shard] submit:mc_add_or_replace|TAG_TYPE_XLOG len:tbuf_len (&b) data:b.ptr])
+		if ((vbuf_len (&b) > 0) && ![[_self shard] submit:mc_add_or_replace|TAG_TYPE_XLOG len:vbuf_len (&b) data:b.ptr])
 			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit to WLOG");
 
 		//
@@ -2482,13 +2494,14 @@ memcached_gets_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _dat
 	//
 	// Ключи из запроса
 	//
-	struct tbuf keys = TBUF (_req->data, _req->data_len, NULL);
+	struct vbuf keys;
+	vbuf_ro (&keys, _req->data, _req->data_len);
 
 	//
 	// Проверяем и подсчитываем число ключей, чтобы зарезервировать нужный
 	// объем памяти под результаты
 	//
-	u16 kcount = memcached_keyscount_tbuf (&keys);
+	u16 kcount = memcached_keyscount_buf (&keys);
 	if (kcount == 0)
 	{
 		struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
@@ -2582,13 +2595,14 @@ memcached_gets_op_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _
 	//
 	// Ключи из запроса
 	//
-	struct tbuf keys = TBUF (_req->data, _req->data_len, NULL);
+	struct vbuf keys;
+	vbuf_ro (&keys, _req->data, _req->data_len);
 
 	//
 	// Проверяем и подсчитываем число ключей, чтобы зарезервировать нужный
 	// объем памяти под результаты
 	//
-	u16 kcount = memcached_keyscount_tbuf (&keys);
+	u16 kcount = memcached_keyscount_buf (&keys);
 	if (kcount == 0)
 	{
 		struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
@@ -2740,16 +2754,18 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 			//
 			if (oo->version > _nos[i]->version)
 			{
-				struct tbuf boo = TBUF (NULL, 0, fiber->pool);
-				struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+				struct vbuf boo;
+				struct vbuf bno;
+				vbuf_rwpool (&boo, fiber->pool);
+				vbuf_rwpool (&bno, fiber->pool);
 
 				mc_o_print (&boo, oo);
 				mc_o_print (&bno, _nos[i]);
 
 				say_warn ("%s: shard:%"PRIu16" cached version%.*s is newer than "
 						  "new version%.*s, new version skipped", __func__,
-						  [[self shard] id], tbuf_len (&boo), (const char*)boo.ptr,
-											 tbuf_len (&bno), (const char*)bno.ptr);
+						  [[self shard] id], vbuf_len (&boo), (const char*)boo.ptr,
+											 vbuf_len (&bno), (const char*)bno.ptr);
 				continue;
 			}
 
@@ -2776,8 +2792,10 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 				//
 				if (mc_o_len (oo) != mc_o_len (_nos[i]))
 				{
-					struct tbuf boo = TBUF (NULL, 0, fiber->pool);
-					struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+					struct vbuf boo;
+					struct vbuf bno;
+					vbuf_rwpool (&boo, fiber->pool);
+					vbuf_rwpool (&bno, fiber->pool);
 
 					mc_o_print (&boo, oo);
 					mc_o_print (&bno, _nos[i]);
@@ -2785,8 +2803,8 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "shard:%"PRIu16" cached version%.*s "
 															  "and new version%.*s have equal "
 															  "version number, but different size",
-									  [[self shard] id], tbuf_len (&boo), (const char*)boo.ptr,
-														 tbuf_len (&bno), (const char*)bno.ptr);
+									  [[self shard] id], vbuf_len (&boo), (const char*)boo.ptr,
+														 vbuf_len (&bno), (const char*)bno.ptr);
 				}
 
 				//
@@ -2794,8 +2812,10 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 				//
 				if (memcmp (oo, _nos[i], mc_o_len (oo)) != 0)
 				{
-					struct tbuf boo = TBUF (NULL, 0, fiber->pool);
-					struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+					struct vbuf boo;
+					struct vbuf bno;
+					vbuf_rwpool (&boo, fiber->pool);
+					vbuf_rwpool (&bno, fiber->pool);
 
 					mc_o_print (&boo, oo);
 					mc_o_print (&bno, _nos[i]);
@@ -2803,8 +2823,8 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "shard:%"PRIu16" cached version%.*s "
 															  "and new version%.*s have equal "
 															  "version number, but different content",
-									  [[self shard] id], tbuf_len (&boo), (const char*)boo.ptr,
-														 tbuf_len (&bno), (const char*)bno.ptr);
+									  [[self shard] id], vbuf_len (&boo), (const char*)boo.ptr,
+														 vbuf_len (&bno), (const char*)bno.ptr);
 				}
 
 				//
@@ -2875,12 +2895,13 @@ memcached_store_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _da
 	//
 	// Буфер для чтения запроса
 	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+	struct vbuf req;
+	vbuf_ro (&req, _req->data, _req->data_len);
 
 	//
 	// Число объектов в запросе
 	//
-	u16 ocount = read_u16 (&req);
+	u16 ocount = vbuf_read_u16 (&req);
 	if (ocount == 0)
 	{
 		struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
@@ -2896,10 +2917,10 @@ memcached_store_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _da
 	for (u16 i = 0; i < ocount; ++i)
 	{
 		nos[i] = NULL;
-		if (read_u8 (&req))
+		if (vbuf_read_u8 (&req))
 		{
-			nos[i] = read_bytes (&req, sizeof (struct MC_Object));
-			read_bytes (&req, mc_o_len (nos[i]) - sizeof (*nos[i]));
+			nos[i] = vbuf_read_bytes (&req, sizeof (struct MC_Object));
+			vbuf_read_bytes (&req, mc_o_len (nos[i]) - sizeof (*nos[i]));
 		}
 	}
 
@@ -2944,7 +2965,8 @@ memcached_store_remote (const struct MC_Config* _config, u16 _sid, u16 _ocount, 
 	//
 	// Буфер для упаковки новых версий объектов
 	//
-	struct tbuf b = TBUF (NULL, 0, fiber->pool);
+	struct vbuf b;
+	vbuf_rwpool (&b, fiber->pool);
 	//
 	// Вычисляем и резервируем сразу нужный объём памяти под версии объектов
 	//
@@ -2953,10 +2975,10 @@ memcached_store_remote (const struct MC_Config* _config, u16 _sid, u16 _ocount, 
 		for (u16 i = 0; i < _ocount; ++i)
 			blen += 1 + ((_nos[i]) ? mc_o_len (_nos[i]) : 0);
 
-		if (!tbuf_enough (&b, blen))
+		if (!vbuf_enough (&b, blen + 1))
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't allocate buffer with "
-													   "%"PRIu16" bytes long", blen);
-		tbuf_ensure (&b, blen);
+													   "%"PRIu16" bytes long", blen + 1);
+		vbuf_ensure (&b, blen);
 	}
 
 	//
@@ -2965,9 +2987,9 @@ memcached_store_remote (const struct MC_Config* _config, u16 _sid, u16 _ocount, 
 	for (u16 i = 0; i < _ocount; ++i)
 	{
 		u8 exists = (_nos[i]) ? 1 : 0;
-		tbuf_append (&b, &exists, sizeof (exists));
+		vbuf_append (&b, &exists, sizeof (exists));
 		if (exists)
-			tbuf_append (&b, _nos[i], mc_o_len (_nos[i]));
+			vbuf_append (&b, _nos[i], mc_o_len (_nos[i]));
 	}
 
 	//
@@ -2977,7 +2999,7 @@ memcached_store_remote (const struct MC_Config* _config, u16 _sid, u16 _ocount, 
 	struct iovec data[] =
 		{
 			{&_ocount, sizeof (_ocount)},
-			{b.ptr   , tbuf_len (&b)   },
+			{b.ptr   , vbuf_len (&b)   },
 		};
 
 	//
@@ -2989,13 +3011,14 @@ memcached_store_remote (const struct MC_Config* _config, u16 _sid, u16 _ocount, 
 	//
 	// Буфер для разбора ответа
 	//
-	struct tbuf rbuf = TBUF (reply->data, reply->data_len - sizeof (reply->ret_code), NULL);
+	struct vbuf rbuf;
+	vbuf_ro (&rbuf, reply->data, reply->data_len - sizeof (reply->ret_code));
 	//
 	// Читаем количество записей и копируем результат
 	//
-	u16 rcount = read_u16 (&rbuf);
+	u16 rcount = vbuf_read_u16 (&rbuf);
 	assert (_ocount == rcount);
-	memcpy (_results, read_bytes (&rbuf, rcount), rcount);
+	memcpy (_results, vbuf_read_bytes (&rbuf, rcount), rcount);
 
 	//
 	// Размер сохранённых результатов _result
@@ -3278,11 +3301,11 @@ memcached_balancer (va_list _ap)
 		// объекты и такой буфер обрабатывать больше никак не нужно не смотря
 		// на то, что формально он не пуст
 		//
-		struct tbuf sbufs      [config->scount];
+		struct vbuf sbufs      [config->scount];
 		int         sbufs_count[config->scount];
 		for (u16 s = 0; s < config->scount; ++s)
 		{
-			sbufs      [s] = TBUF (NULL, 0, fiber->pool);
+			vbuf_rwpool (&sbufs[s], fiber->pool);
 			sbufs_count[s] = 0;
 		}
 
@@ -3337,7 +3360,7 @@ memcached_balancer (va_list _ap)
 				// Запихиваем указатель на версию объекта в буфер, соответствующий
 				// шарду, на котором должна храниться версия объекта
 				//
-				tbuf_append (&sbufs[sidx], &m, sizeof (m));
+				vbuf_append (&sbufs[sidx], &m, sizeof (m));
 				++sbufs_count[sidx];
 			}
 		}
@@ -3364,7 +3387,7 @@ memcached_balancer (va_list _ap)
 			//
 			// ... и их количество
 			//
-			int ocount = tbuf_len (&sbufs[j])/sizeof (struct MC_Object*);
+			int ocount = vbuf_len (&sbufs[j])/sizeof (struct MC_Object*);
 
 			//
 			// Чистим список от всех уже ненужных версий объектов с удалением
@@ -3480,7 +3503,7 @@ memcached_balancer (va_list _ap)
 					//
 					// ... и их количество (включая NULL)
 					//
-					int ocount = tbuf_len (&sbufs[j])/sizeof (struct MC_Object*);
+					int ocount = vbuf_len (&sbufs[j])/sizeof (struct MC_Object*);
 
 					//
 					// Пытаемся сохранить копии версий объектов на лидере другого
@@ -3568,7 +3591,8 @@ memcached_balancer (va_list _ap)
 							nos[k] = NULL;
 							if (oos[k])
 							{
-								struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+								struct vbuf bno;
+								vbuf_rwpool (&bno, fiber->pool);
 								nos[k] = mc_o_construct (&bno, mc_o_key (oos[k]), oos[k]->uflags,
 														 oos[k]->mflags|MC_OBJECT_MFLAGS_MOVED,
 														 oos[k]->exptime, oos[k]->version,
@@ -3747,11 +3771,12 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 			case mc_add_or_replace|TAG_TYPE_SNAP:
 			case mc_add_or_replace|TAG_TYPE_XLOG:
 			{
-				struct tbuf op = TBUF (_data, _len, NULL);
-				while (tbuf_len (&op) > 0)
+				struct vbuf op;
+				vbuf_ro (&op, _data, _len);
+				while (vbuf_len (&op) > 0)
 				{
-					struct MC_Object* m = read_bytes (&op, sizeof (struct MC_Object));
-					read_bytes (&op, mc_o_len (m) - sizeof (*m));
+					struct MC_Object* m = vbuf_read_bytes (&op, sizeof (struct MC_Object));
+					vbuf_read_bytes (&op, mc_o_len (m) - sizeof (*m));
 					if (mc_o_key (m)[m->klen - 1] != '\0')
 						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "key '%.*s' is not '\\0' terminated",
 										  (int)m->klen, mc_o_key (m));
@@ -3777,17 +3802,18 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 			//
 			case mc_erase_v00|TAG_TYPE_XLOG:
 			{
-				struct tbuf op = TBUF (_data, _len, NULL);
+				struct vbuf op;
+				vbuf_ro (&op, _data, _len);
 				//
 				// Проверяем, что последний ключ завершается '\0' чтобы гарантировать,
 				// что дальнейший код не упадёт на strlen при выходе за границы буфера
 				//
-				if (((const char*)op.ptr)[tbuf_len (&op) - 1] != '\0')
+				if (((const char*)op.ptr)[vbuf_len (&op) - 1] != '\0')
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "ERASE(v00) argument is not '\\0' terminated");
 
-				while (tbuf_len (&op) > 0)
+				while (vbuf_len (&op) > 0)
 				{
-					const char* key = read_bytes (&op, strlen (op.ptr) + 1);
+					const char* key = vbuf_read_bytes (&op, strlen (op.ptr) + 1);
 
 					say_debug3 ("%s: ERASE(v00) key:'%s'", __func__, key);
 					memcached_eraseOne_do (self, key);
@@ -3827,7 +3853,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 }
 
 -(void)
-info:(struct tbuf*)_out ind:(u8)_ind
+info:(struct vbuf*)_out ind:(u8)_ind
 {
 	assert (_out);
 	(void)_out;
@@ -3835,12 +3861,12 @@ info:(struct tbuf*)_out ind:(u8)_ind
 
 	const char* ind = indent (_ind, IFMT_YAML);
 
-	tbuf_printf (_out, "%smemcached:" CRLF, ind);
-	tbuf_printf (_out, "%s  objects: %"PRIu32   CRLF, ind, [m_index size]);
-	tbuf_printf (_out, "%s  obj_bytes: %zu"     CRLF, ind, m_stats.obj_bytes);
-	tbuf_printf (_out, "%s  slab_bytes: %zu"    CRLF, ind, m_stats.slab_bytes);
-	tbuf_printf (_out, "%s  idx_slots: %"PRIu32 CRLF, ind, [m_index slots]);
-	tbuf_printf (_out, "%s  idx_bytes: %zu"     CRLF, ind, [m_index bytes]);
+	vbuf_printf (_out, "%smemcached:" CRLF, ind);
+	vbuf_printf (_out, "%s  objects: %"PRIu32   CRLF, ind, [m_index size]);
+	vbuf_printf (_out, "%s  obj_bytes: %zu"     CRLF, ind, m_stats.obj_bytes);
+	vbuf_printf (_out, "%s  slab_bytes: %zu"    CRLF, ind, m_stats.slab_bytes);
+	vbuf_printf (_out, "%s  idx_slots: %"PRIu32 CRLF, ind, [m_index slots]);
+	vbuf_printf (_out, "%s  idx_bytes: %zu"     CRLF, ind, [m_index bytes]);
 }
 
 -(u64)
@@ -4138,7 +4164,8 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			{
 				if (_oos[i])
 				{
-					struct tbuf boo = TBUF (NULL, 0, fiber->pool);
+					struct vbuf boo;
+					vbuf_rwpool (&boo, fiber->pool);
 					_oos[i] = mc_o_copy (&boo, _oos[i]);
 				}
 			}
@@ -4173,11 +4200,12 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			//
 			// Буфер для разбора ответа
 			//
-			struct tbuf rbuf = TBUF (reply->data, reply->data_len - sizeof (reply->ret_code), NULL);
+			struct vbuf rbuf;
+			vbuf_ro (&rbuf, reply->data, reply->data_len - sizeof (reply->ret_code));
 			//
 			// Читаем количество объектов в ответе
 			//
-			u16 ocount = read_u16 (&rbuf);
+			u16 ocount = vbuf_read_u16 (&rbuf);
 			assert (ocount == kcount);
 
 			//
@@ -4187,10 +4215,10 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			for (u16 i = 0; i < ocount; ++i)
 			{
 				oos[i] = NULL;
-				if (read_u8 (&rbuf))
+				if (vbuf_read_u8 (&rbuf))
 				{
-					oos[i] = read_bytes (&rbuf, sizeof (struct MC_Object));
-					read_bytes (&rbuf, mc_o_len (oos[i]) - sizeof (*oos[i]));
+					oos[i] = vbuf_read_bytes (&rbuf, sizeof (struct MC_Object));
+					vbuf_read_bytes (&rbuf, mc_o_len (oos[i]) - sizeof (*oos[i]));
 				}
 			}
 
@@ -4293,20 +4321,21 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 			struct iproto_retcode* reply = (void*)iproto_mbox_get (&mbox);
 			MC_IPROTO_REPLY_CHECK (reply);
 
-			struct tbuf rbuf = TBUF (reply->data, reply->data_len - sizeof (reply->ret_code), NULL);
-			u16 ocount = read_u16 (&rbuf);
+			struct vbuf rbuf;
+			vbuf_ro (&rbuf, reply->data, reply->data_len - sizeof (reply->ret_code));
+			u16 ocount = vbuf_read_u16 (&rbuf);
 			assert (ocount == kcount);
 
 			struct MC_OP ops[ocount];
 			for (u16 i = 0; i < ocount; ++i)
 			{
-				ops[i].exists = read_u8 (&rbuf);
+				ops[i].exists = vbuf_read_u8 (&rbuf);
 				if (ops[i].exists)
 				{
-					ops[i].exptime = read_u32 (&rbuf);
-					ops[i].uflags  = read_u16 (&rbuf);
-					ops[i].mflags  = read_u16 (&rbuf);
-					ops[i].version = read_u64 (&rbuf);
+					ops[i].exptime = vbuf_read_u32 (&rbuf);
+					ops[i].uflags  = vbuf_read_u16 (&rbuf);
+					ops[i].mflags  = vbuf_read_u16 (&rbuf);
+					ops[i].version = vbuf_read_u64 (&rbuf);
 				}
 			}
 
@@ -4427,7 +4456,8 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		struct MC_Object* nos[akcount];
 		for (u16 i = 0; i < akcount; ++i)
 		{
-			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+			struct vbuf bno;
+			vbuf_rwpool (&bno, fiber->pool);
 			nos[i] = mc_o_construct (&bno, akeys[i], _param->uflags, 0, _param->exptime,
 									 versions[i] + 1, _param->bytes, _param->data);
 		}
@@ -4507,7 +4537,8 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		struct MC_Object* nos[akcount];
 		for (u16 i = 0; i < akcount; ++i)
 		{
-			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+			struct vbuf bno;
+			vbuf_rwpool (&bno, fiber->pool);
 			nos[i] = mc_o_construct (&bno, akeys[i], _param->uflags, 0, _param->exptime,
 									 versions[i] + 1, _param->bytes, _param->data);
 		}
@@ -4575,7 +4606,8 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 		struct MC_Object* nos[akcount];
 		for (u16 i = 0; i < akcount; ++i)
 		{
-			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+			struct vbuf bno;
+			vbuf_rwpool (&bno, fiber->pool);
 			nos[i] = mc_o_construct (&bno, akeys[i], _param->uflags, 0, _param->exptime,
 									 ops[i].version + 1, _param->bytes, _param->data);
 		}
@@ -4649,7 +4681,8 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		struct MC_Object* nos[akcount];
 		for (u16 i = 0; i < akcount; ++i)
 		{
-			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+			struct vbuf bno;
+			vbuf_rwpool (&bno, fiber->pool);
 			nos[i] = mc_o_construct (&bno, akeys[i], _param->uflags, 0, _param->exptime,
 									 ops[i].version + 1, _param->bytes, _param->data);
 		}
@@ -4712,30 +4745,30 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 			CHECK_VLEN (oos[i]->vlen + _param->bytes);
 		}
 
-		struct tbuf values[ocount];
+		struct vbuf values[ocount];
 		for (u16 i = 0; i < ocount; ++i)
 		{
-			values[i] = TBUF (NULL, 0, fiber->pool);
-
-			tbuf_ensure (&values[i], oos[i]->vlen + _param->bytes);
+			vbuf_rwpool (&values[i], fiber->pool);
+			vbuf_ensure (&values[i], oos[i]->vlen + _param->bytes);
 			if (_back > 0)
 			{
-				tbuf_append (&values[i], mc_o_val (oos[i]), oos[i]->vlen);
-				tbuf_append (&values[i], _param->data, _param->bytes);
+				vbuf_append (&values[i], mc_o_val (oos[i]), oos[i]->vlen);
+				vbuf_append (&values[i], _param->data, _param->bytes);
 			}
 			else
 			{
-				tbuf_append (&values[i], _param->data, _param->bytes);
-				tbuf_append (&values[i], mc_o_val (oos[i]), oos[i]->vlen);
+				vbuf_append (&values[i], _param->data, _param->bytes);
+				vbuf_append (&values[i], mc_o_val (oos[i]), oos[i]->vlen);
 			}
 		}
 
 		struct MC_Object* nos[ocount];
 		for (u16 i = 0; i < ocount; ++i)
 		{
-			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+			struct vbuf bno;
+			vbuf_rwpool (&bno, fiber->pool);
 			nos[i] = mc_o_construct (&bno, mc_o_key (oos[i]), _param->uflags, 0, _param->exptime,
-									 oos[i]->version + 1, tbuf_len (&values[i]), values[i].ptr);
+									 oos[i]->version + 1, vbuf_len (&values[i]), values[i].ptr);
 		}
 
 		u8 results[ocount];
@@ -4799,10 +4832,10 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 			}
 		}
 
-		struct tbuf values[ocount];
+		struct vbuf values[ocount];
 		for (u16 i = 0; i < ocount; ++i)
 		{
-			values[i] = TBUF (NULL, 0, fiber->pool);
+			vbuf_rwpool (&values[i], fiber->pool);
 
 			u64 value;
 			if (!na2u64 (mc_o_val (oos[i]), mc_o_val (oos[i]) + oos[i]->vlen, &value))
@@ -4835,15 +4868,16 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 					value -= _param->value;
 			}
 
-			tbuf_printf (&values[i], "%"PRIu64, value);
+			vbuf_printf (&values[i], "%"PRIu64, value);
 		}
 
 		struct MC_Object* nos[ocount];
 		for (u16 i = 0; i < ocount; ++i)
 		{
-			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+			struct vbuf bno;
+			vbuf_rwpool (&bno, fiber->pool);
 			nos[i] = mc_o_construct (&bno, mc_o_key (oos[i]), oos[i]->uflags, 0, oos[i]->exptime,
-									 oos[i]->version + 1, tbuf_len (&values[i]), values[i].ptr);
+									 oos[i]->version + 1, vbuf_len (&values[i]), values[i].ptr);
 		}
 
 		u8 results[ocount];
@@ -4856,7 +4890,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_DUP (_config, _param, _wbuf, values[i].ptr, tbuf_len (&values[i]));
+				MC_ADD_DUP (_config, _param, _wbuf, values[i].ptr, vbuf_len (&values[i]));
 				MC_ADD_LIT (_config, _param, _wbuf, g_CRLF);
 				++hits;
 			}
@@ -4905,7 +4939,8 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 		struct MC_Object* nos[ocount];
 		for (u16 i = 0; i < ocount; ++i)
 		{
-			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+			struct vbuf bno;
+			vbuf_rwpool (&bno, fiber->pool);
 			nos[i] = mc_o_construct (&bno, mc_o_key (oos[i]), oos[i]->uflags, 0, _param->exptime,
 									 oos[i]->version + 1, oos[i]->vlen, mc_o_val (oos[i]));
 		}
@@ -4972,7 +5007,8 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		struct MC_Object* nos[akcount];
 		for (u16 i = 0; i < akcount; ++i)
 		{
-			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+			struct vbuf bno;
+			vbuf_rwpool (&bno, fiber->pool);
 			nos[i] = mc_o_construct (&bno, akeys[i], ops[i].uflags, MC_OBJECT_MFLAGS_DELETED,
 									 ops[i].exptime, ops[i].version + 1, 0, NULL);
 		}
@@ -5073,7 +5109,8 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 			nos[i] = NULL;
 			if (oos[i] && !mc_o_deleted (oos[i]) && !mc_o_expired (oos[i]))
 			{
-				struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+				struct vbuf bno;
+				vbuf_rwpool (&bno, fiber->pool);
 				nos[i] = mc_o_construct (&bno, mc_o_key (oos[i]), oos[i]->uflags, 0,
 										 _param->exptime, oos[i]->version + 1,
 										 oos[i]->vlen, mc_o_val (oos[i]));
@@ -5168,27 +5205,28 @@ memcached_stats (const struct MC_Config* _config _unused_, struct MC_Param* _par
 	assert (_wbuf);
 	(void)_param;
 
-	struct tbuf out = TBUF (NULL, 0, fiber->pool);
+	struct vbuf out;
+	vbuf_rwpool (&out, fiber->pool);
 
 	//
 	// Выводим данные в заданный буфер
 	//
-	tbuf_printf (&out, "STAT config %s"       CRLF, cfgFileName ());
-	tbuf_printf (&out, "STAT pid %"PRIu32     CRLF, (u32)getpid ());
-	tbuf_printf (&out, "STAT time %"PRIu32    CRLF, (u32)ev_now ());
-	tbuf_printf (&out, "STAT uptime %"PRIu32  CRLF, (u32)tnt_uptime ());
-	tbuf_printf (&out, "STAT pointer_size %zu"CRLF, sizeof (void*)*8/*bits*/);
-	tbuf_printf (&out, "STAT threads 1"       CRLF);
-	tbuf_printf (&out, "STAT hostname %s"     CRLF, (cfg.hostname ? cfg.hostname : ""));
+	vbuf_printf (&out, "STAT config %s"       CRLF, cfgFileName ());
+	vbuf_printf (&out, "STAT pid %"PRIu32     CRLF, (u32)getpid ());
+	vbuf_printf (&out, "STAT time %"PRIu32    CRLF, (u32)ev_now ());
+	vbuf_printf (&out, "STAT uptime %"PRIu32  CRLF, (u32)tnt_uptime ());
+	vbuf_printf (&out, "STAT pointer_size %zu"CRLF, sizeof (void*)*8/*bits*/);
+	vbuf_printf (&out, "STAT threads 1"       CRLF);
+	vbuf_printf (&out, "STAT hostname %s"     CRLF, (cfg.hostname ? cfg.hostname : ""));
 
-	tbuf_printf (&out, "STAT shards {");
+	vbuf_printf (&out, "STAT shards {");
 	for (u16 i = 0; i < _config->scount_all; ++i)
 	{
 		if (i > 0)
-			tbuf_append_lit (&out, ", ");
-		tbuf_printf (&out, "%"PRIu16, _config->sids[i]);
+			vbuf_append_lit (&out, ", ");
+		vbuf_printf (&out, "%"PRIu16, _config->sids[i]);
 	}
-	tbuf_append_lit (&out, "}"CRLF);
+	vbuf_append_lit (&out, "}"CRLF);
 
 	//
 	// Статистика по мемкэшу в целом на данном инстансе
@@ -5199,8 +5237,8 @@ memcached_stats (const struct MC_Config* _config _unused_, struct MC_Param* _par
 		stat_info (&out, 0, IFMT_STAT, buf);
 	}
 
-	tbuf_append_lit (&out, g_END);
-	MC_ADD_DUP (_config, NULL, _wbuf, out.ptr, tbuf_len (&out));
+	vbuf_append_lit (&out, g_END);
+	MC_ADD_DUP (_config, NULL, _wbuf, out.ptr, vbuf_len (&out));
 }
 
 void
@@ -5209,9 +5247,10 @@ memcached_version (const struct MC_Config* _config _unused_, struct MC_Param* _p
 	assert (_config);
 	assert (_wbuf);
 
-	struct tbuf out = TBUF (NULL, 0, fiber->pool);
-	tbuf_printf (&out, "VERSION %s"CRLF, octopus_version ());
-	MC_ADD_DUP (_config, NULL, _wbuf, out.ptr, tbuf_len (&out));
+	struct vbuf out;
+	vbuf_rwpool (&out, fiber->pool);
+	vbuf_printf (&out, "VERSION %s"CRLF, octopus_version ());
+	MC_ADD_DUP (_config, NULL, _wbuf, out.ptr, vbuf_len (&out));
 }
 
 void
@@ -5385,7 +5424,7 @@ memcached_preprocess (net_service* _s _unused_, net_io* _io)
 	// То есть приём входящего соединения (без данных) будет обработан максимально
 	// быстро и воркеры без необходимости запускаться не будут
 	//
-	return (tbuf_len (&net_io_rbuf (_io)->buf) != 0) ? NET_SERVICE_POSTPROCESS : 0;
+	return (vbuf_len (net_io_rbuf (_io)) > 0) ? NET_SERVICE_POSTPROCESS : 0;
 }
 
 /**
@@ -5408,7 +5447,7 @@ memcached_postprocess (net_service* _s, net_io* _io)
 {
 	assert (_s);
 	assert (_io);
-	assert (tbuf_len (&net_io_rbuf (_io)->buf) != 0);
+	assert (vbuf_len (net_io_rbuf (_io)) > 0);
 
 	//
 	// Останавливаем приём данных от клиента чтобы пока мы обрабатываем
@@ -5423,7 +5462,7 @@ memcached_postprocess (net_service* _s, net_io* _io)
 	//
 	// Проверяем признак закрытия соединения Ctrl-D
 	//
-	if (*(char*)(net_io_rbuf (_io)->buf.ptr) == 0x04/*Ctrl-D*/)
+	if (*(char*)(net_io_rbuf (_io)->ptr) == 0x04/*Ctrl-D*/)
 	{
 		say_info ("%s: got Ctrl-D, closing connection", __func__);
 
@@ -5455,7 +5494,7 @@ memcached_postprocess (net_service* _s, net_io* _io)
 		//
 		// Пытаемся разобрать и выполнить очередную команду
 		//
-		int r = memcached_dispatch (config, &net_io_rbuf (_io)->buf, net_io_wbuf (_io));
+		int r = memcached_dispatch (config, net_io_rbuf (_io), net_io_wbuf (_io));
 		//
 		// Пришла команда закрытия соединения с клиентом, отправляем все данные
 		// из буфера и закрываем соединение
@@ -5552,8 +5591,9 @@ memcached_config_reload (const char* _name)
 		//
 		// Разбираем строку наименований мемкэшей на список
 		//
-		struct tbuf names = TBUF (NULL, 0, fiber->pool);
-		int names_n = tbuf_parsenames (&names, r.str, r.len, field_sizeof (struct MC_Config, name));
+		struct vbuf names;
+		vbuf_rwpool (&names, fiber->pool);
+		int names_n = vbuf_parsenames (&names, r.str, r.len, field_sizeof (struct MC_Config, name));
 		if (names_n < 0)
 		{
 			say_error ("%s: can't parse %s.services, break reloading",
@@ -5599,19 +5639,23 @@ memcached_config_reload (const char* _name)
 		//
 		// Буфер для генерации имён параметров конфигурации
 		//
-		struct tbuf keyname = TBUF (NULL, 0, fiber->pool);
+		struct vbuf keyname;
+		vbuf_rwpool (&keyname, fiber->pool);
 		//
 		// Буфер для адреса
 		//
-		struct tbuf addr = TBUF (NULL, 0, fiber->pool);
+		struct vbuf addr;
+		vbuf_rwpool (&addr, fiber->pool);
 		//
 		// Буфер для формирования списка шардов хранения
 		//
-		struct tbuf storages = TBUF (NULL, 0, fiber->pool);
+		struct vbuf storages;
+		vbuf_rwpool (&storages, fiber->pool);
 		//
 		// Буфер для формирования списка дополнительных шардов
 		//
-		struct tbuf externs = TBUF (NULL, 0, fiber->pool);
+		struct vbuf externs;
+		vbuf_rwpool (&externs, fiber->pool);
 
 		//
 		// Список конфигураций
@@ -5635,7 +5679,7 @@ memcached_config_reload (const char* _name)
 			//
 			// Получаем адрес мемкэша
 			//
-			if (!onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r))
+			if (!onlineconf_get (_name, VBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r))
 			{
 				say_error ("%s: no %s.%s is defined, break reloading", __func__, _name,
 						   (char*)keyname.ptr);
@@ -5644,7 +5688,7 @@ memcached_config_reload (const char* _name)
 			//
 			// Проверяем адрес
 			//
-			if (!net_addr_is_valid (TBUF_PRINTF (&addr, "%.*s", r.len, r.str)))
+			if (!net_addr_is_valid (VBUF_PRINTF (&addr, "%.*s", r.len, r.str)))
 			{
 				say_error ("%s: invalid address '%s' in %s.%s, break reloading", __func__,
 						   (char*)addr.ptr, _name, (char*)keyname.ptr);
@@ -5654,7 +5698,7 @@ memcached_config_reload (const char* _name)
 			//
 			// Идентификатор мастер-шарда
 			//
-			int master = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.master", namelen, name), -1);
+			int master = onlineconf_geti (_name, VBUF_PRINTF (&keyname, "%.*s.master", namelen, name), -1);
 			if ((master < 0) || (master >= MAX_SHARDS))
 			{
 				say_error ("%s: wrong master shard %i of %s.%s, break reloading",
@@ -5665,19 +5709,19 @@ memcached_config_reload (const char* _name)
 			//
 			// Использование мастер-шарда для хранения данных
 			//
-			bool onmaster = onlineconf_getb (_name, TBUF_PRINTF (&keyname, "%.*s.onmaster", namelen, name), true);
+			bool onmaster = onlineconf_getb (_name, VBUF_PRINTF (&keyname, "%.*s.onmaster", namelen, name), true);
 
 			//
 			// Список шардов хранения
 			//
 			int storages_n = 0;
-			tbuf_reset (&storages);
-			if (onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.storages", namelen, name), &r))
+			vbuf_reset (&storages);
+			if (onlineconf_get (_name, VBUF_PRINTF (&keyname, "%.*s.storages", namelen, name), &r))
 			{
 				//
 				// Разбираем список шардов хранения
 				//
-				storages_n = tbuf_parseshards (&storages, r.str, r.len, MAX_SHARDS);
+				storages_n = vbuf_parseshards (&storages, r.str, r.len, MAX_SHARDS);
 				if (storages_n < 0)
 				{
 					say_error ("%s: can't parse %s.%s, break reloading",
@@ -5702,13 +5746,13 @@ memcached_config_reload (const char* _name)
 			// Список дополнительных шардов
 			//
 			int externs_n = 0;
-			tbuf_reset (&externs);
-			if (onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.externs", namelen, name), &r))
+			vbuf_reset (&externs);
+			if (onlineconf_get (_name, VBUF_PRINTF (&keyname, "%.*s.externs", namelen, name), &r))
 			{
 				//
 				// Разбираем список дополнительных шардов
 				//
-				externs_n = tbuf_parseshards (&externs, r.str, r.len, MAX_SHARDS);
+				externs_n = vbuf_parseshards (&externs, r.str, r.len, MAX_SHARDS);
 				if (externs_n < 0)
 				{
 					say_error ("%s: can't parse %s.%s, break reloading",
@@ -5787,21 +5831,21 @@ memcached_config_reload (const char* _name)
 			//
 			// Грузим и проверяем дополнительные параметры мемкэшей
 			//
-			int hashing = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.hashing", namelen, name), 3);
+			int hashing = onlineconf_geti (_name, VBUF_PRINTF (&keyname, "%.*s.hashing", namelen, name), 3);
 			if ((hashing != 0) && (hashing != 1) && (hashing != 2) && (hashing != 3))
 			{
 				say_error ("%s: invalid %s.%s value %i, break reloading",
 						   __func__, _name, (char*)keyname.ptr, hashing);
 				return;
 			}
-			int sharding = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.sharding", namelen, name), 0);
+			int sharding = onlineconf_geti (_name, VBUF_PRINTF (&keyname, "%.*s.sharding", namelen, name), 0);
 			if ((sharding != 0) && (sharding != 1))
 			{
 				say_error ("%s: invalid %s.%s value %i, break reloading",
 						   __func__, _name, (char*)keyname.ptr, sharding);
 				return;
 			}
-			int wlimit = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.wlimit", namelen, name), 1024);
+			int wlimit = onlineconf_geti (_name, VBUF_PRINTF (&keyname, "%.*s.wlimit", namelen, name), 1024);
 			if (wlimit < 1)
 			{
 				say_error ("%s: invalid %s.%s value %i, break reloading. "
@@ -5809,7 +5853,7 @@ memcached_config_reload (const char* _name)
 						   __func__, _name, (char*)keyname.ptr, sharding);
 				return;
 			}
-			int ptype = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.ptype", namelen, name), PORT_PRIMARY);
+			int ptype = onlineconf_geti (_name, VBUF_PRINTF (&keyname, "%.*s.ptype", namelen, name), PORT_PRIMARY);
 			if ((ptype != PORT_PRIMARY) && (ptype != PORT_SECONDARY) && (ptype != PORT_TERTIARY))
 			{
 				say_error ("%s: invalid %s.%s value %i, break reloading. "
@@ -5817,10 +5861,10 @@ memcached_config_reload (const char* _name)
 						   __func__, _name, (char*)keyname.ptr, ptype);
 				return;
 			}
-			int  climit      = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.climit", namelen, name), 0);
-			bool read_only   = onlineconf_getb (_name, TBUF_PRINTF (&keyname, "%.*s.read_only", namelen, name), false);
-			bool leader_only = onlineconf_getb (_name, TBUF_PRINTF (&keyname, "%.*s.leader_only", namelen, name), false);
-			bool query_all   = onlineconf_getb (_name, TBUF_PRINTF (&keyname, "%.*s.query_all", namelen, name), false);
+			int  climit      = onlineconf_geti (_name, VBUF_PRINTF (&keyname, "%.*s.climit", namelen, name), 0);
+			bool read_only   = onlineconf_getb (_name, VBUF_PRINTF (&keyname, "%.*s.read_only", namelen, name), false);
+			bool leader_only = onlineconf_getb (_name, VBUF_PRINTF (&keyname, "%.*s.leader_only", namelen, name), false);
+			bool query_all   = onlineconf_getb (_name, VBUF_PRINTF (&keyname, "%.*s.query_all", namelen, name), false);
 
 			//
 			// Создаём конфигурацию

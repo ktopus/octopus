@@ -289,6 +289,6 @@ void memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param,
  *
  * Реализован в memcached-parse.rl с использованием Ragel
  */
-int memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf, struct net_wbuf* _wbuf);
+int memcached_dispatch (const struct MC_Config* _config, struct vbuf* _rbuf, struct net_wbuf* _wbuf);
 
 #endif /* __MEMCACHED_H */
