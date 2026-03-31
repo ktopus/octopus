@@ -215,14 +215,15 @@ vbuf_enlarge_chunk (struct vbuf* _b, int _add)
 
 		//
 		// Распределяем новый чанк под буфер с уменьшением или увеличением
-		// его размера. Использовать будем всю свободную область чанка
+		// его размера
 		//
 		void* nmem = pchunk_alloc (len + _b->free + _add);
 		if (!nmem)
 			raise_fmt ("chunk: can't allocate %d bytes", len + _b->free + _add);
 
 		//
-		// Устанавливаем новую память
+		// Устанавливаем новую память. Использовать будем всю свободную
+		// область чанка
 		//
 		_b->mem  = nmem;
 		_b->free = pchunk_usable (_b->mem);
