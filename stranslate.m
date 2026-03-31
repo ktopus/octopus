@@ -10,7 +10,6 @@
 #include <ctype.h>
 #include <stdlib.h>
 
-#include <pickle.h>
 #include <say.h>
 #include <net.h>
 #include <net_service_iproto_sharded.h>
@@ -193,8 +192,9 @@ stranslate_config_reload (const char* _name)
 		//
 		// Разбираем строку наименований трансляторов на список
 		//
-		struct tbuf names = TBUF (NULL, 0, fiber->pool);
-		int names_n = tbuf_parsenames (&names, r.str, r.len, 16);
+		struct vbuf names;
+		vbuf_rwpool (&names, fiber->pool);
+		int names_n = vbuf_parsenames (&names, r.str, r.len, 16);
 		if (names_n < 0)
 		{
 			say_error ("%s: can't parse %s.services, break reloading",
@@ -240,19 +240,23 @@ stranslate_config_reload (const char* _name)
 		//
 		// Буфер для генерации имён параметров конфигурации
 		//
-		struct tbuf keyname = TBUF (NULL, 0, fiber->pool);
+		struct vbuf keyname;
+		vbuf_rwpool (&keyname, fiber->pool);
 		//
 		// Буфер для адреса
 		//
-		struct tbuf addr = TBUF (NULL, 0, fiber->pool);
+		struct vbuf addr;
+		vbuf_rwpool (&addr, fiber->pool);
 		//
 		// Буфер для формирования списка исходных шардов
 		//
-		struct tbuf from = TBUF (NULL, 0, fiber->pool);
+		struct vbuf from;
+		vbuf_rwpool (&from, fiber->pool);
 		//
 		// Буфер для формирования списка целевых шардов
 		//
-		struct tbuf to = TBUF (NULL, 0, fiber->pool);
+		struct vbuf to;
+		vbuf_rwpool (&to, fiber->pool);
 		//
 		// Первым проходом проверяем конфигурацию трансляторов. Если
 		// конфигурация имеет ошибки, то ничего не рестартуем
@@ -270,7 +274,7 @@ stranslate_config_reload (const char* _name)
 				//
 				// Получаем адрес транслятора
 				//
-				if (!onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r))
+				if (!onlineconf_get (_name, VBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r))
 				{
 					say_error ("%s: no %s.%s is defined, break reloading", __func__, _name,
 							   (char*)keyname.ptr);
@@ -279,7 +283,7 @@ stranslate_config_reload (const char* _name)
 				//
 				// Проверяем адрес
 				//
-				if (!net_addr_is_valid (TBUF_PRINTF (&addr, "%.*s", r.len, r.str)))
+				if (!net_addr_is_valid (VBUF_PRINTF (&addr, "%.*s", r.len, r.str)))
 				{
 					say_error ("%s: invalid address '%s' in %s.%s, break reloading", __func__,
 							   (char*)addr.ptr, _name, (char*)keyname.ptr);
@@ -290,7 +294,7 @@ stranslate_config_reload (const char* _name)
 				// Проверяем код очереди для клиентов
 				//
 				{
-					int ptype = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.ptype", namelen, name), 0);
+					int ptype = onlineconf_geti (_name, VBUF_PRINTF (&keyname, "%.*s.ptype", namelen, name), 0);
 					if ((ptype != PORT_PRIMARY) && (ptype != PORT_SECONDARY) && (ptype != PORT_TERTIARY))
 					{
 						say_error ("%s: invalid %s.%s value %i, break reloading. "
@@ -326,7 +330,7 @@ stranslate_config_reload (const char* _name)
 				//
 				// Список исходных шардов для трансляции
 				//
-				if (!onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.from", namelen, name), &r))
+				if (!onlineconf_get (_name, VBUF_PRINTF (&keyname, "%.*s.from", namelen, name), &r))
 				{
 					say_error ("%s: no %s.%s is defined , break reloading",
 							   __func__, _name, (char*)keyname.ptr);
@@ -336,8 +340,8 @@ stranslate_config_reload (const char* _name)
 				// Разбираем список исходных шардов
 				//
 				int from_n = 0;
-				tbuf_reset (&from);
-				from_n = tbuf_parseshards (&from, r.str, r.len, MAX_SHARDS);
+				vbuf_reset (&from);
+				from_n = vbuf_parseshards (&from, r.str, r.len, MAX_SHARDS);
 				if (from_n < 0)
 				{
 					say_error ("%s: can't parse %s.%s, break reloading",
@@ -378,15 +382,15 @@ stranslate_config_reload (const char* _name)
 					// Список целевых шардов
 					//
 					int to_n = 0;
-					tbuf_reset (&to);
-					if (onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.%"PRIu16,
+					vbuf_reset (&to);
+					if (onlineconf_get (_name, VBUF_PRINTF (&keyname, "%.*s.%"PRIu16,
 															namelen, name, ((const u16*)from.ptr)[f]),
 										&r))
 					{
 						//
 						// Разбираем список целевых шардов
 						//
-						to_n = tbuf_parseshards (&to, r.str, r.len, MAX_SHARDS);
+						to_n = vbuf_parseshards (&to, r.str, r.len, MAX_SHARDS);
 						if (to_n < 0)
 						{
 							say_error ("%s: can't parse %s.%s.%"PRIu16", break reloading",
@@ -429,8 +433,9 @@ stranslate_config_reload (const char* _name)
 		//
 		// Буфер для генерации имён трансляторов
 		//
-		struct tbuf nameb = TBUF (NULL, 0, fiber->pool);
-		tbuf_ensure (&nameb, 1024);
+		struct vbuf nameb;
+		vbuf_rwpool (&nameb, fiber->pool);
+		vbuf_ensure (&nameb, 1024);
 
 		//
 		// Снова проходим по конфигурации. Двойной проход по конфигурации
@@ -454,21 +459,21 @@ stranslate_config_reload (const char* _name)
 				//
 				// Получаем адрес транслятора
 				//
-				onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r);
-				TBUF_PRINTF (&addr, "%.*s", r.len, r.str);
+				onlineconf_get (_name, VBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r);
+				VBUF_PRINTF (&addr, "%.*s", r.len, r.str);
 
 				//
 				// Назначаем код очереди для клиентов
 				//
-				g_stranslators[n].ptype = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.ptype", namelen, name), 0);
+				g_stranslators[n].ptype = onlineconf_geti (_name, VBUF_PRINTF (&keyname, "%.*s.ptype", namelen, name), 0);
 
 				//
 				// Список исходных шардов
 				//
 				int from_n = 0;
-				tbuf_reset (&from);
-				onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.from", namelen, name), &r);
-				from_n = tbuf_parseshards (&from, r.str, r.len, MAX_SHARDS);
+				vbuf_reset (&from);
+				onlineconf_get (_name, VBUF_PRINTF (&keyname, "%.*s.from", namelen, name), &r);
+				from_n = vbuf_parseshards (&from, r.str, r.len, MAX_SHARDS);
 
 				//
 				// Заполняем таблицу трансляции
@@ -478,11 +483,11 @@ stranslate_config_reload (const char* _name)
 					//
 					// Список целевых шардов
 					//
-					tbuf_reset (&to);
-					onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.%"PRIu16,
+					vbuf_reset (&to);
+					onlineconf_get (_name, VBUF_PRINTF (&keyname, "%.*s.%"PRIu16,
 															namelen, name, ((const u16*)from.ptr)[f]),
 									&r);
-					tbuf_parseshards (&to, r.str, r.len, MAX_SHARDS);
+					vbuf_parseshards (&to, r.str, r.len, MAX_SHARDS);
 
 					//
 					// Запоминаем трансляцию для исходного шарда в таблице
@@ -495,8 +500,8 @@ stranslate_config_reload (const char* _name)
 				// Создаём индивидуальное имя для нити для удобства просмотра
 				// логов и списка запущенных нитей
 				//
-				tbuf_reset (&nameb);
-				tbuf_printf (&nameb, "stranslate/%.*s(%s)", namelen, name, (char*)addr.ptr);
+				vbuf_reset (&nameb);
+				vbuf_printf (&nameb, "stranslate/%.*s(%s)", namelen, name, (char*)addr.ptr);
 				g_stranslators[n].name = xstrdup (nameb.ptr);
 				say_info ("%s(%s): run %s", __func__, _name, g_stranslators[n].name);
 
