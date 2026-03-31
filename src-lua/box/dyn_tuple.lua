@@ -64,6 +64,11 @@ local box_small_tuple_t     = ffi.typeof ("struct box_small_tuple")
 local box_small_tuple_ptr_t = ffi.typeof ("struct box_small_tuple*")
 
 --
+-- Локальный буфер для эффективного использования памяти
+--
+local dtb = tbf.rwnew ()
+
+--
 -- Кэш типов указателей на заданные типы. Тип может быть задан строкой
 -- или переменной ffi.ctype
 --
@@ -515,20 +520,47 @@ local __tuple_table_op = {
 	key = tuple2key,
 
 	--
-	-- Вывести таблицу как запись в буфер
+	-- Вывести таблицу как запись в буфер и вернуть указатель на его
+	-- начало в виде записи
 	--
 	tobuf = function (_self, _buf)
 		assert (ffi.istype (tbf.tbuf_t, _buf))
 
-		local tuple       = ffi.cast (box_tuple_ptr_t, _buf:need (ffi.sizeof (box_tuple_t)))
-		tuple.cardinality = #_self
+		--
+		-- Добавляем в буфер место под заголовок записи и получаем указатель
+		-- на него
+		--
+		local tuple = ffi.cast (box_tuple_ptr_t, _buf:need (ffi.sizeof (box_tuple_t)))
 
-		tuple.bsize = _buf:len ()
+		--
+		-- Заполняем параметры заголовка. bsize сейчас используем для расчёта
+		-- размера данных записи
+		--
+		tuple.cardinality = #_self
+		tuple.bsize       = _buf:len ()
+
+		--
+		-- Формируем поля записи. В процессе этого память записи может
+		-- перераспределиться и переменная tuple может оказаться невалидной
+		--
 		for i = 1, #_self do
 			_buf:field_raw (_self:ptrfield (i))
 		end
+
+		--
+		-- Снова получаем указатель на запись, так как память в буфере при
+		-- упаковке полей могла перераспределиться
+		--
+		tuple = ffi.cast (box_tuple_ptr_t, _buf.ptr)
+
+		--
+		-- Устанавливаем реальный размер данных записи
+		--
 		tuple.bsize = _buf:len () - tuple.bsize
 
+		--
+		-- Возвращаем указатель на начало записи
+		--
 		return tuple
 	end,
 
@@ -558,11 +590,17 @@ local __tuple_table_op = {
 	-- Представить запись как набор cardinality, data, bsize для возможной
 	-- передачи в функцию new
 	--
-	-- Память распределяется в пуле памяти нити
-	--
 	tuple = function (_self)
-		local b = tbf.rwnew ()
-		local tuple = _self:tobuf (b)
+		dtb:reset ()
+		local tuple = _self:tobuf (dtb)
+
+		--
+		-- Копируем данные из буфера в блок памяти под управление LUA, так
+		-- как буфер может быть перезаписан
+		--
+		local data = ffi.new ('char[?]', dtb:len ())
+		ffi.copy (data, dtb.ptr, dtb:len ())
+
 		return tuple.cardinality, tuple.data, tuple.bsize
 	end
 }

@@ -26,6 +26,17 @@ local op = {
 }
 
 --
+-- Глобальные буфера для формирования операций
+--
+-- Глобальный буфер позволяет чуть ускорить работу и, главное, сократить
+-- объём используемой оперативной памяти
+--
+-- Второй буфер нужен для формирования аргументов операций
+--
+local opb = tbf.rwnew ()
+local spb = tbf.rwnew ()
+
+--
 -- Записать в буфер переменную в соответствии с её типом
 --
 -- Если типом переменной для упаковки является число, то упаковываем её
@@ -86,24 +97,24 @@ end
 local function insert (_osp, _flags, ...)
 	assert (_osp ~= nil)
 
-	local b = tbf.rwnew ()
-	b:u32 (_osp.n)
-	b:u32 (_flags)
+	opb:reset ()
+	opb:u32 (_osp.n)
+	opb:u32 (_flags)
 
 	if (select ('#', ...) == 1) and (type (select (1, ...)) == "table") then
 		local t = select (1, ...)
-		b:u32 (#t)
+		opb:u32 (#t)
 		for i, v in ipairs (t) do
-			packfield (b, v, i)
+			packfield (opb, v, i)
 		end
 	else
-		b:u32 (select ('#', ...))
+		opb:u32 (select ('#', ...))
 		for i = 1, select ('#', ...) do
-			packfield (b, select (i, ...), i)
+			packfield (opb, select (i, ...), i)
 		end
 	end
 
-	return op.INSERT, b:pack ()
+	return op.INSERT, opb:pack ()
 end
 
 --
@@ -195,19 +206,19 @@ local function mop (_b, _osp, _op)
 		_b:field_u64 (_op[3])
 	elseif (_op[2] == "splice") then
 		_b:u8 (5)
-		local s = tbf.rwnew ()
+		spb:reset ()
 		if _op[3] then
-			s:field_u32 (_op[3])
+			spb:field_u32 (_op[3])
 		else
-			s:u8 (0)
+			spb:u8 (0)
 		end
 		if _op[4] then
-			s:field_u32 (_op[4])
+			spb:field_u32 (_op[4])
 		else
-			s:u8 (0)
+			spb:u8 (0)
 		end
-		packfield (s, _op[5], 5)
-		_b:field_raw (s:pack ())
+		packfield (spb, _op[5], 5)
+		_b:field_raw (spb:pack ())
 	elseif (_op[2] == "delete") then
 		_b:u8 (6)
 		_b:u8 (0)
@@ -241,12 +252,12 @@ end
 function __M.delete (_osp, _flags, _key)
 	assert (_osp ~= nil)
 
-	local b = tbf.rwnew ()
-	b:u32 (_osp.n)
-	b:u32 (_flags)
-	packkey (b, _osp:index (0), _key)
+	opb:reset ()
+	opb:u32 (_osp.n)
+	opb:u32 (_flags)
+	packkey (opb, _osp:index (0), _key)
 
-	return op.DELETE, b:pack ()
+	return op.DELETE, opb:pack ()
 end
 
 --
@@ -265,23 +276,23 @@ function __M.update (_osp, _flags, _key, ...)
 		end
 	end
 
-	local b = tbf.rwnew ()
-	b:u32 (_osp.n)
-	b:u32 (_flags)
-	packkey (b, _osp:index (0), _key)
+	opb:reset ()
+	opb:u32 (_osp.n)
+	opb:u32 (_flags)
+	packkey (opb, _osp:index (0), _key)
 
-	b:u32 (nmops)
+	opb:u32 (nmops)
 	if targs then
 		for _, op in ipairs (targs) do
-			mop (b, _osp, op)
+			mop (opb, _osp, op)
 		end
 	else
 		for k = 1, nmops do
-			mop (b, _osp, select (k, ...))
+			mop (opb, _osp, select (k, ...))
 		end
 	end
 
-	return op.UPDATE_FIELDS, b:pack ()
+	return op.UPDATE_FIELDS, opb:pack ()
 end
 
 --
