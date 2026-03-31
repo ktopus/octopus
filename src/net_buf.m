@@ -14,7 +14,7 @@
 #include <palloc.h>
 #include <objc.h>
 #include <say.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <net_buf.h>
 
 #if CFG_lua_path
@@ -108,36 +108,6 @@ net_buf_wbuf_pool_get ()
 	if (!g_pool || (palloc_allocated (g_pool) > (size_t)((cfg.net_palloc_limit < 256) ? 256 : cfg.net_palloc_limit)*1024))
 	{
 		static const struct palloc_config pool_cfg = { .name = "net_buf/wbuf" };
-
-		if (g_pool)
-			palloc_pool_ref_release (g_pool);
-		g_pool = palloc_pool_ref_create (pool_cfg);
-	}
-
-	return g_pool;
-}
-
-/**
- * @brief Получить текущий глобальный пул памяти для буферов ввода
- *
- * Характер использования памяти отличается для буферов ввода и вывода, поэтому
- * используем разные пулы.
- */
-static struct palloc_pool*
-net_buf_rbuf_pool_get ()
-{
-	//
-	// Текущий пул памяти, в котором распределяются новые данные для
-	// буферов ввода/вывода
-	//
-	static struct palloc_pool* g_pool = NULL;
-
-	//
-	// Переключение на следующий пул памяти
-	//
-	if (!g_pool || (palloc_allocated (g_pool) > (size_t)((cfg.net_palloc_limit < 256) ? 256 : cfg.net_palloc_limit)*1024))
-	{
-		static const struct palloc_config pool_cfg = { .name = "net_buf/rbuf" };
 
 		if (g_pool)
 			palloc_pool_ref_release (g_pool);
@@ -708,7 +678,7 @@ net_wbuf_add_varint32 (struct net_wbuf* _wbuf, u32 _len)
 	// дополнительным вычислениям при сомнительной экономии памяти
 	//
 	u8  buf[5];
-	u8* end = save_varint32 (buf, _len);
+	u8* end = varint32_save (buf, _len);
 	u32 vsz = end - buf;
 
 	return net_wbuf_add_dup (_wbuf, buf, vsz);
@@ -727,7 +697,7 @@ net_wbuf_add_field (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
 	// дополнительным вычислениям при сомнительной экономии памяти
 	//
 	u8  buf[5];
-	u8* end = save_varint32 (buf, (_buf ? _len : 0));
+	u8* end = varint32_save (buf, (_buf ? _len : 0));
 	u32 vsz = end - buf;
 
 	void* p = net_wbuf_add_alloc (_wbuf, vsz + _len);
@@ -1012,11 +982,15 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 }
 
 void*
-net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf, bool _move)
+net_wbuf2buf (struct net_wbuf* _wbuf, struct vbuf* _buf, bool _move)
 {
 	assert (_wbuf);
 	assert (_buf);
-	assert (tbuf_free (_buf) > _wbuf->bytes);
+
+	//
+	// Гарантируем необходимое количество свободной памяти в конце буфера
+	//
+	vbuf_ensure (_buf, _wbuf->bytes + 1);
 
 	//
 	// Начало области данных. Поскольку мы сразу зарезервировали достаточно
@@ -1066,161 +1040,6 @@ net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf, bool _move)
 		net_wbuf_reset (_wbuf);
 
 	return p;
-}
-
-void
-net_rbuf_init (struct net_rbuf* _rbuf)
-{
-	assert (_rbuf);
-
-	bzero (_rbuf, sizeof (*_rbuf));
-}
-
-void
-net_rbuf_reset (struct net_rbuf* _rbuf)
-{
-	assert (_rbuf);
-
-	if (_rbuf->buf.pool)
-		palloc_pool_ref_release (_rbuf->buf.pool);
-	net_rbuf_init (_rbuf);
-}
-
-/**
- * @brief Полный размер свободной памяти
- */
-static inline int
-net_rbuf_free (struct net_rbuf* _rbuf)
-{
-	assert (_rbuf);
-	assert (_rbuf->base);
-	assert (_rbuf->buf.ptr);
-
-	return _rbuf->buf.ptr - _rbuf->base + tbuf_free (&_rbuf->buf);
-}
-
-/**
- * @brief Дефрагментация буфера
- */
-static void
-net_rbuf_defrag (struct net_rbuf* _rbuf)
-{
-	assert (_rbuf);
-	assert (_rbuf->base);
-	assert (_rbuf->buf.ptr);
-
-	if (_rbuf->base < _rbuf->buf.ptr)
-	{
-		int len = tbuf_len (&_rbuf->buf);
-		memmove (_rbuf->base, _rbuf->buf.ptr, len);
-		_rbuf->buf.free += _rbuf->buf.ptr - _rbuf->base;
-		_rbuf->buf.ptr   = _rbuf->base;
-		_rbuf->buf.end   = _rbuf->buf.ptr + len;
-	}
-}
-
-/**
- * @brief Инициализировать буфер блоком памяти заданного размера
- */
-static void
-net_rbuf_alloc (struct net_rbuf* _rbuf, int _size)
-{
-	assert (_rbuf);
-	assert (_size > 0);
-
-	struct palloc_pool* pool = net_buf_rbuf_pool_get ();
-	palloc_pool_ref_retain (pool);
-
-	void* buf = palloc (pool, _size);
-	_rbuf->buf.free = _size;
-	_rbuf->buf.ptr  = buf;
-	_rbuf->buf.end  = buf;
-	_rbuf->buf.pool = pool;
-	_rbuf->base = _rbuf->buf.ptr;
-}
-
-void
-net_rbuf_ensure (struct net_rbuf* _rbuf, int _size)
-{
-	assert (_rbuf);
-	assert (_size > 0);
-
-	//
-	// Если буфер не связан с пулом памяти значит он пуст. Распределяем
-	// новый
-	//
-	if (!_rbuf->buf.pool)
-	{
-		net_rbuf_alloc (_rbuf, _size);
-	}
-	//
-	// Если памяти в буфере не хватает
-	//
-	else if (tbuf_free (&_rbuf->buf) < _size)
-	{
-		//
-		// Если общей свободной памяти в буфере хватает, то просто
-		// дефрагментируем буфер
-		//
-		if (_size <= net_rbuf_free (_rbuf))
-		{
-			net_rbuf_defrag (_rbuf);
-		}
-		//
-		// Если пул памяти не поменялся, то распределяем свободную память
-		// в нём же. Предварительно выполняем дефрагментацию, так как память
-		// перераспределяется с помощью prealloc и при удаче она просто
-		// добавится за счёт свободной области чанка на недостающий размер
-		//
-		else if (_rbuf->buf.pool == net_buf_rbuf_pool_get ())
-		{
-			net_rbuf_defrag (_rbuf);
-			if (!tbuf_enough (&_rbuf->buf, _size))
-				raise_fmt ("%s: can't enlarge rbuf to %d bytes", __func__, _size);
-			tbuf_ensure (&_rbuf->buf, _size);
-			_rbuf->base = _rbuf->buf.ptr;
-		}
-		//
-		// Если и памяти не хватает и пул памяти поменялся, то копируем
-		// данные в новый пул с увеличением размера буфера
-		//
-		else
-		{
-			if (!tbuf_enough (&_rbuf->buf, _size))
-				raise_fmt ("%s: can't enlarge rbuf to %d bytes", __func__, _size);
-
-			//
-			// Текущие параметры буфера
-			//
-			struct palloc_pool* pool = _rbuf->buf.pool;
-			void* ptr = _rbuf->buf.ptr;
-			int   len = tbuf_len (&_rbuf->buf);
-
-			//
-			// Распределяем новый буфер в пуле памяти и копируем туда
-			// актуальные данные
-			//
-			net_rbuf_alloc (_rbuf, len + _size);
-			tbuf_append (&_rbuf->buf, ptr, len);
-
-			//
-			// Освобождаем ссылку на старый пул. Если это последняя
-			// ссылка, то вся память пула будет освобождена
-			//
-			palloc_pool_ref_release (pool);
-		}
-	}
-}
-
-ssize_t
-net_rbuf_recv (int _fd, struct net_rbuf* _rbuf, int _size)
-{
-	assert (_fd >= 0);
-	assert (_rbuf);
-	assert (_size > 0);
-
-	net_rbuf_ensure (_rbuf, _size);
-	return tbuf_recv (&_rbuf->buf, _fd);
 }
 
 /**

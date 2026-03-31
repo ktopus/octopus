@@ -14,9 +14,10 @@
 #define STAT_H
 
 #include <cfg/defs.h>
-#include <tbuf.h>
 #include <palloc.h>
+#include <vbuf.h>
 #include <octopus_ev.h>
+#include <util.h>
 
 //
 // Предобъявление типа
@@ -340,6 +341,6 @@ void stat_collect_double (int _base, int _name, double _value);
  * которые начинаются с заданного префикса, иначе выводятся только блоки,
  * имена которых в точности равны @a _pfx.
  */
-void stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx);
+void stat_info (struct vbuf* _out, u8 _ind, u8 _fmt, const char* _pfx);
 
 #endif

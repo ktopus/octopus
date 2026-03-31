@@ -12,8 +12,7 @@
 
 #include <net_io.h>
 #include <palloc.h>
-#include <tbuf.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <say.h>
 #include <spawn_child.h>
 
@@ -449,12 +448,12 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
  * @brief Размер пакета или -1, если в буфере нет полного пакета
  */
 static int
-_wlog_pack_size (struct tbuf* _rbuf)
+_wlog_pack_size (struct vbuf* _rbuf)
 {
 	//
 	// Размер буфера
 	//
-	int len = tbuf_len (_rbuf);
+	int len = vbuf_len (_rbuf);
 
 	//
 	// Если размер буфера недостаточен для хранения заголовка пакета
@@ -483,7 +482,7 @@ _wlog_pack_size (struct tbuf* _rbuf)
  * @brief Разбор пакета на составные части
  */
 static int
-_wlog_pack_parse (struct _Pack* _pack, struct tbuf* _rbuf)
+_wlog_pack_parse (struct _Pack* _pack, struct vbuf* _rbuf)
 {
 	//
 	// Проверяем наличие целого пакета в буфере
@@ -494,7 +493,7 @@ _wlog_pack_parse (struct _Pack* _pack, struct tbuf* _rbuf)
 	//
 	// Читаем заголовок пакета
 	//
-	const struct wlog_request* req = read_bytes (_rbuf, sizeof (*req));
+	const struct wlog_request* req = vbuf_read_bytes (_rbuf, sizeof (*req));
 
 	//
 	// Данные пакета
@@ -531,12 +530,12 @@ _wlog_pack_parse (struct _Pack* _pack, struct tbuf* _rbuf)
 		//
 		// Заголовок записи
 		//
-		_pack->rows[i] = read_bytes (_rbuf, sizeof (struct row_v14));
+		_pack->rows[i] = vbuf_read_bytes (_rbuf, sizeof (struct row_v14));
 
 		//
 		// Данные записи просто скипаем, они нам здесь не нужны
 		//
-		(void)read_bytes (_rbuf, _pack->rows[i]->len);
+		(void)vbuf_read_bytes (_rbuf, _pack->rows[i]->len);
 	}
 
 	//
@@ -580,12 +579,13 @@ _wlog_commit_row (_WLog* _wlog, struct wlog_reply* _reply, const struct row_v14*
 	//
 	if (will_say (DEBUG3))
 	{
-		struct tbuf out = TBUF (NULL, 0, fiber->pool);
+		struct vbuf out;
+		vbuf_rwpool (&out, fiber->pool);
 		print_row (&out, _row, NULL, NULL);
 
 		say_debug3 ("%s: host:%s shard:%"PRIu16" wstate::scn:%"PRIu64" row:%.*s",
 					__func__, cfg.hostname, _row->shard_id, (scn ? *scn : 0),
-					(int)tbuf_len (&out), (const char*)out.ptr);
+					vbuf_len (&out), (const char*)out.ptr);
 	}
 
 	//
@@ -599,11 +599,13 @@ _wlog_commit_row (_WLog* _wlog, struct wlog_reply* _reply, const struct row_v14*
 	//
 	if (cfg.panic_on_scn_gap && scn && (_row->scn > 0) && (_row->scn < *scn))
 	{
-		struct tbuf out = TBUF (NULL, 0, fiber->pool);
+		struct vbuf out;
+		vbuf_rwpool (&out, fiber->pool);
 		print_row (&out, _row, NULL, NULL);
 
-		panic ("%s host:%s state->scns[%"PRIu16"]:%"PRIu64" row:%.*s", __func__, cfg.hostname,
-			   _row->shard_id, (scn ? *scn : 0), (int)tbuf_len (&out), (const char*)out.ptr);
+		panic ("%s host:%s gap in scn found state->scns[%"PRIu16"]:%"PRIu64" row:%.*s",
+			   __func__, cfg.hostname, _row->shard_id, (scn ? *scn : 0),
+			   vbuf_len (&out), (const char*)out.ptr);
 	}
 
 	//
@@ -681,12 +683,10 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 
 	//
 	// Буфер, в котором будем накапливать принятые от родительского процесса
-	// пакеты с регистрацией его в модуле освобождения памяти со специальной
-	// функцией, которая будет гарантировать, что необработанная память буфера
-	// будет корректно сохранена при чистке памяти
+	// пакеты
 	//
-	struct tbuf rbuf = TBUF (NULL, 0, fiber->pool);
-	palloc_register_gc_root (fiber->pool, &rbuf, tbuf_gc);
+	struct vbuf rbuf;
+	vbuf_rwchunk (&rbuf);
 
 	//
 	// Небольшой отладочный вывод
@@ -760,13 +760,13 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 			// Каждый раз перед приёмом данных гарантируем, что у нас не менее
 			// 16Кбайт свободной памяти в буфере
 			//
-			tbuf_ensure (&rbuf, 16*1024);
+			vbuf_ensure (&rbuf, 16*1024);
 
 			//
 			// Здесь повисаем в блокирующем режиме, пока не придут данные, так
 			// как всё равно _wlog_run работает в отдельном процессе
 			//
-			ssize_t r = tbuf_recv (&rbuf, _parent_fd);
+			ssize_t r = vbuf_recv (_parent_fd, &rbuf);
 			if ((r < 0) && (errno == EINTR))
 				continue;
 
@@ -1023,9 +1023,7 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 		}
 
 		//
-		// Чистим всю распределённую память. Здесь же будет очищена и более
-		// не нужная память в буфере, в который загружались данные от
-		// родительского процесса
+		// Чистим всю распределённую память
 		//
 		fiber_gc ();
 	}
@@ -1036,6 +1034,7 @@ exit:
 	//
 	[wlog free];
 
+	vbuf_destroy (&rbuf);
 	return result;
 }
 
@@ -1341,12 +1340,12 @@ wlog_received (net_io* _io, ssize_t _r)
 		//
 		// Буфер с полученными данными
 		//
-		struct tbuf* rbuf = &net_io_rbuf (self)->buf;
+		struct vbuf* rbuf = net_io_rbuf (self);
 
 		//
 		// Пока в буфере есть полные необработанные ответы
 		//
-		while ((tbuf_len (rbuf) >= (int)sizeof (u32)) && (tbuf_len (rbuf) >= (int)*(u32*)rbuf->ptr))
+		while ((vbuf_len (rbuf) >= (int)sizeof (u32)) && (vbuf_len (rbuf) >= (int)*(u32*)rbuf->ptr))
 		{
 			//
 			// Размер принятого ответа должен соответствовать размеру структуры
@@ -1550,7 +1549,7 @@ wlog_received (net_io* _io, ssize_t _r)
 			//
 			// Выбрасываем обработанный ответ из буфера
 			//
-			tbuf_ltrim (rbuf, len);
+			vbuf_ltrim (rbuf, len);
 		}
 	}
 

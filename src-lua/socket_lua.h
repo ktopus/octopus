@@ -8,7 +8,7 @@
 #ifndef __SOCKET_LUA_H
 #define __SOCKET_LUA_H
 
-#include <tbuf.h>
+#include <vbuf.h>
 #include <fiber.h>
 
 /**
@@ -48,7 +48,7 @@ int luaO_socket_detach (struct luaO_socket* _s);
  * Буфер должен иметь свободную память. Данная функция не передаёт управление
  * другим нитям, поэтому вызывается через ffi API.
  */
-ssize_t luaO_socket_read (struct luaO_socket* _s, struct tbuf* _buf);
+ssize_t luaO_socket_read (struct luaO_socket* _s, struct vbuf* _buf);
 
 /**
  * @brief Закрыть сокет

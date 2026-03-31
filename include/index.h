@@ -9,9 +9,9 @@
 #ifndef __INDEX_H
 #define __INDEX_H
 
-#include <util.h>
-#include <pickle.h>
 #include <objc.h>
+#include <util.h>
+#include <vbuf.h>
 
 #include <stdbool.h>
 #include <string.h>
@@ -333,17 +333,17 @@ void index_conf_merge_unique (struct index_conf* _to, struct index_conf* _from);
 /**
  * @brief Сохранить конфигурацию индекса в буфере
  */
-void index_conf_write (struct tbuf* _b, struct index_conf* _ic);
+void index_conf_write (struct vbuf* _b, struct index_conf* _ic);
 
 /**
  * @brief Загрузить конфигурацию индекса из буфера
  */
-void index_conf_read (struct tbuf* _b, struct index_conf* _ic);
+void index_conf_read (struct vbuf* _b, struct index_conf* _ic);
 
 /**
  * @brief Вывести конфигурацию индекса в буфер в читабельном виде
  */
-void index_conf_print (struct tbuf* _b, const struct index_conf* _ic);
+void index_conf_print (struct vbuf* _b, const struct index_conf* _ic);
 
 /**
  * @brief Тип функции генерации ключа индекса для объекта
@@ -474,7 +474,7 @@ void* index_node2ptr (void* _nodes, size_t _count, size_t _nmemb);
 	 * Описание полей в @a _key должно быть закодировано парами {varint32,
 	 * value} и соответствовать типам и порядку полей в индексе.
 	 */
-	-(struct tnt_object*) find_key:(struct tbuf*)_key cardinalty:(u32)_c;
+	-(struct tnt_object*) find_key:(struct vbuf*)_key cardinalty:(u32)_c;
 
 	/**
 	 * @brief Удалить из индекса заданный объект
@@ -498,7 +498,7 @@ void* index_node2ptr (void* _nodes, size_t _count, size_t _nmemb);
 	 * @brief Инициализация обхода индекса начиная с объекта, идентифицируемого
 	 *        заданным ключом
 	 */
-	-(void) iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c;
+	-(void) iterator_init_with_key:(struct vbuf*)_key cardinalty:(u32)_c;
 
 	/**
 	 * @brief Инициализация обхода индекса начиная с заданного объекта
@@ -616,7 +616,7 @@ void* index_node2ptr (void* _nodes, size_t _count, size_t _nmemb);
 		/**
 		 * @brief Указатель на функцию генерации ключа из данных буфера
 		 */
-		void (*init_pattern) (struct tbuf*, int, struct index_node*, void*);
+		void (*init_pattern) (struct vbuf*, int, struct index_node*, void*);
 
 		/**
 		 * @brief Буфер для генерации ключа объекта
@@ -733,7 +733,7 @@ typedef int (*index_cmp_t) (const void*, const void*, void*);
  */
 @protocol IterIndex
 	-(void) iterator_init_with_direction:(enum iterator_direction)_d;
-	-(void) iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c direction:(enum iterator_direction)_d;
+	-(void) iterator_init_with_key:(struct vbuf*)_key cardinalty:(u32)_c direction:(enum iterator_direction)_d;
 	-(void) iterator_init_with_object:(struct tnt_object*)_obj direction:(enum iterator_direction)_d;
 	-(void) iterator_init_with_node:(const struct index_node*)_n direction:(enum iterator_direction)_d;
 
@@ -918,12 +918,12 @@ int gen_eq_with_addr (struct index_node* _na, struct index_node* _nb, struct ind
  * @name Конструкторы ключа по заданному значению
  */
 /** @{*/
-void i32_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x);
-void u32_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x);
-void i64_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x);
-void u64_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x);
-void str_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x);
-void gen_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x);
+void i32_init_pattern (struct vbuf* _key, int _c, struct index_node* _n, void* _x);
+void u32_init_pattern (struct vbuf* _key, int _c, struct index_node* _n, void* _x);
+void i64_init_pattern (struct vbuf* _key, int _c, struct index_node* _n, void* _x);
+void u64_init_pattern (struct vbuf* _key, int _c, struct index_node* _n, void* _x);
+void str_init_pattern (struct vbuf* _key, int _c, struct index_node* _n, void* _x);
+void gen_init_pattern (struct vbuf* _key, int _c, struct index_node* _n, void* _x);
 /** @}*/
 
 /**

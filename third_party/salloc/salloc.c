@@ -9,7 +9,7 @@
  */
 #ifdef OCTOPUS
 #include <util.h>
-#include <tbuf.h>
+#include <vbuf.h>
 #include <say.h>
 #include <salloc.h>
 #else
@@ -119,7 +119,7 @@ static uint8_t g_red_zone[0] = {};
  *
  * Здесь имеется в виду базовый размер страницы, а не HUGEPAGE.
  */
-static size_t g_pagesize;
+static size_t g_pagesize = 0;
 
 /**
  * @brief Текущее значение подсказки для mmap
@@ -1283,7 +1283,7 @@ salloc_arena_type (struct salloc_arena* _arena)
  * @brief Вывод статистики по заданному кэшу
  */
 static void
-salloc_cache_info (struct salloc_cache* _cache, struct tbuf* _out)
+salloc_cache_info (struct salloc_cache* _cache, struct vbuf* _out)
 {
 	assert (_cache);
 	assert (_out);
@@ -1330,23 +1330,23 @@ salloc_cache_info (struct salloc_cache* _cache, struct tbuf* _out)
 	if ((slabs == 0) && !_cache->name)
 		return;
 
-	tbuf_printf (_out, "    - { name: %s, arena: %s, item_size: %zu, slabs: %i, items: %zu, "
+	vbuf_printf (_out, "    - { name: %s, arena: %s, item_size: %zu, slabs: %i, items: %zu, "
 					"bytes_used: %zu, bytes_free: %zu }" CRLF,
 					_cache->name ?: "series", salloc_arena_type (_cache->arena), _cache->item_size,
 					slabs, items, used, free);
 }
 
 void
-salloc_info (struct tbuf* _out)
+salloc_info (struct vbuf* _out)
 {
 	assert (_out);
 
-	tbuf_printf (_out, "salloc:" CRLF);
+	vbuf_printf (_out, "salloc:" CRLF);
 
 	//
 	// Выводим статистику по аренам
 	//
-	tbuf_printf (_out, "  arenas:" CRLF);
+	vbuf_printf (_out, "  arenas:" CRLF);
 	for (int i = 0; i < nelem (g_arena); ++i)
 	{
 		if (g_arena[i].inited)
@@ -1355,7 +1355,7 @@ salloc_info (struct tbuf* _out)
 			if (g_arena[i].size > 0)
 				used = 100.0*g_arena[i].used/g_arena[i].size;
 
-			tbuf_printf (_out, "    - { type: %s, used: %.2f, size: %zu, free_slabs: %i }" CRLF,
+			vbuf_printf (_out, "    - { type: %s, used: %.2f, size: %zu, free_slabs: %i }" CRLF,
 				salloc_arena_type (&g_arena[i]), used, g_arena[i].size, g_arena[i].free_slabs_cnt);
 		}
 	}
@@ -1363,7 +1363,7 @@ salloc_info (struct tbuf* _out)
 	//
 	// Выводим статистику по серии кэшей
 	//
-	tbuf_printf (_out, "  caches:" CRLF);
+	vbuf_printf (_out, "  caches:" CRLF);
 	for (uint32_t i = 0; i < g_slab_cache_series_count; ++i)
 		salloc_cache_info (&g_slab_cache_series[i], _out);
 
@@ -1389,12 +1389,13 @@ salloc_info (struct tbuf* _out)
 			size       += g_arena[i].size;
 		}
 	}
-	tbuf_printf (_out, "  items_used: %.2f" CRLF, (double)total/size*100.0);
-	tbuf_printf (_out, "  arena_used: %.2f" CRLF, (double)used/size*100.0);
-	tbuf_printf (_out, "  slab_size: %zu"   CRLF, SALLOC_PAGE_SIZE);
-	tbuf_printf (_out, "  page_size: %zu"   CRLF, g_pagesize);
-	tbuf_printf (_out, "  redz_size: %zu"   CRLF, sizeof (g_red_zone));
-	tbuf_printf (_out, "  smax_size: %zu"   CRLF, MAX_SLAB_ITEM);
+	vbuf_printf (_out, "  items_used: %.2f" CRLF, (double)total/size*100.0);
+	vbuf_printf (_out, "  arena_used: %.2f" CRLF, (double)used/size*100.0);
+	vbuf_printf (_out, "  slab_size: %zu"   CRLF, SALLOC_PAGE_SIZE);
+	vbuf_printf (_out, "  smax_size: %zu"   CRLF, MAX_SLAB_ITEM);
+	vbuf_printf (_out, "  page_size: %zu"   CRLF, g_pagesize);
+	vbuf_printf (_out, "  redz_size: %zu"   CRLF, sizeof (g_red_zone));
+	vbuf_printf (_out, "  align: %d"        CRLF, SALLOC_ALIGN);
 }
 
 static inline int

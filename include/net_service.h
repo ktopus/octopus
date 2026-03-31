@@ -8,6 +8,7 @@
 
 #include <third_party/queue.h>
 
+#include <vbuf.h>
 #include <fiber.h>
 #include <net_io.h>
 
@@ -481,12 +482,12 @@ void net_service_state_set (net_service* _s, void* _state, void (*_releaser) (vo
 /**
  * @brief Вывести в заданный буфер информацию о сервисе
  */
-void net_service_info (struct tbuf* _out, net_service* _s);
+void net_service_info (struct vbuf* _out, net_service* _s);
 
 /**
  * @brief Вывести в заданный буфер информацию обо всех сервисах
  */
-void net_service_info_all (struct tbuf* _out);
+void net_service_info_all (struct vbuf* _out);
 
 /**
  * @brief Остановить работу сервиса

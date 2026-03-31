@@ -183,12 +183,12 @@ void rcvr_shard_log (u16 _sid, const char* _msg);
 /**
  * @brief Вывести информацию по всем шардам в заданный буфер
  */
-void rcvr_shard_info (struct tbuf* _out);
+void rcvr_shard_info (struct vbuf* _out);
 
 /**
  * @brief Вывести информацию по общему состоянию системы в формате YAML
  */
-void rcvr_info (struct tbuf* _out, const char* _what);
+void rcvr_info (struct vbuf* _out, const char* _what);
 
 /**
  * @brief Создать шард с записью в журнал

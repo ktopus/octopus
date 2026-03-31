@@ -16,7 +16,7 @@
 #include <palloc.h>
 
 #include <objc.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <fiber.h>
 #include <net_buf.h>
 #include <iproto_def.h>
@@ -291,11 +291,11 @@ iproto_copy (const struct iproto* _msg, struct palloc_pool* _pool)
  * буфере что-то есть и оно слишком большое (и даже выходящее за его границы).
  */
 static inline struct iproto*
-iproto_peek (struct tbuf* _b)
+iproto_peek (struct vbuf* _b)
 {
 	assert (_b);
 
-	int len = tbuf_len (_b);
+	int len = vbuf_len (_b);
 	if (len < (int)sizeof (struct iproto))
 		return NULL;
 
@@ -317,12 +317,12 @@ iproto_peek (struct tbuf* _b)
  * здесь возникнет исключение что размер буфера недостаточен.
  */
 static inline struct iproto*
-iproto_get (struct tbuf* _b)
+iproto_get (struct vbuf* _b)
 {
 	assert (_b);
 
 	struct iproto* msg = iproto_peek (_b);
-	return msg ? read_bytes (_b, iproto_size (msg)) : NULL;
+	return msg ? vbuf_read_bytes (_b, iproto_size (msg)) : NULL;
 }
 
 /**
@@ -332,7 +332,7 @@ iproto_get (struct tbuf* _b)
  * После возврата результата сообщение остаётся в буфере.
  */
 static inline struct iproto_retcode*
-iproto_retcode_peek (struct tbuf* _b)
+iproto_retcode_peek (struct vbuf* _b)
 {
 	assert (_b);
 
@@ -348,12 +348,12 @@ iproto_retcode_peek (struct tbuf* _b)
  * память под сообщение остаётся частью памяти распределённой буферу.
  */
 static inline struct iproto_retcode*
-iproto_retcode_get (struct tbuf* _b)
+iproto_retcode_get (struct vbuf* _b)
 {
 	assert (_b);
 
 	struct iproto_retcode* msg = iproto_retcode_peek (_b);
-	return msg ? read_bytes (_b, iproto_size ((struct iproto*)msg)) : NULL;
+	return msg ? vbuf_read_bytes (_b, iproto_size ((struct iproto*)msg)) : NULL;
 }
 
 /**

@@ -27,7 +27,7 @@
 #define OCTOPUS_H
 
 #include <util.h>
-#include <tbuf.h>
+#include <vbuf.h>
 #include <stdbool.h>
 
 #include <cfg/octopus.h>
@@ -202,7 +202,7 @@ struct tnt_module
 	 * Используется в команде --cat для расшифровки данных журнала, сгенерированных
 	 * модулем.
 	 */
-	void (*print_row) (struct tbuf* _out, u16 _tag, struct tbuf* _data);
+	void* (*print_row) (struct vbuf* _out, u16 _tag, struct vbuf* _data);
 
 	/**
 	 * @brief Функция создания объекта управления состоянием для заданного шарда

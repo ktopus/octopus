@@ -400,7 +400,7 @@ typedef TAILQ_HEAD(log_queue, log_entry) log_queue;
 	-(void) force_follower;
 	-(void) force_leader:(ev_tstamp)_delay;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
-	-(void) info:(struct tbuf*)_out ind:(u8)_ind;
+	-(void) info:(struct vbuf*)_out ind:(u8)_ind;
 	-(void) run;
 	-(void) run:(u8)_peer;
 	-(void) remove;

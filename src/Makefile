@@ -5,7 +5,6 @@ obj += src/coro.o
 obj += src/fiber.o
 
 obj += src/palloc.o
-obj += src/pickle.o
 obj += src/salloc.o
 obj += src/say.o
 obj += src/stat.o
@@ -14,7 +13,7 @@ obj += src/sysstat.o
 obj += src/graphite.o
 
 obj += src/octopus_ev.o
-obj += src/tbuf.o
+obj += src/vbuf.o
 obj += src/util.o
 obj += src/assoc.o
 obj += src/octopus.o

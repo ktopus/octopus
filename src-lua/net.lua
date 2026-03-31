@@ -34,7 +34,7 @@ local bit = require ("bit")
 -- Генерируются: cpp -DOCT_OBJECT=1 -I. -I.. net_buf.h
 --
 ffi.cdef[[
-	struct tbuf;
+	struct vbuf;
 
 	struct netmsg;
 	struct iovec;
@@ -61,7 +61,7 @@ ffi.cdef[[
 	const void* net_wbuf_add_ref (struct net_wbuf* _wbuf, uintptr_t _o, const void* _buf, size_t _len);
 	const void* net_wbuf_add_obj (struct net_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len);
 	ssize_t net_wbuf_writev (int _fd, struct net_wbuf* _wbuf);
-	void* net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf, bool _move);
+	void* net_wbuf2buf (struct net_wbuf* _wbuf, struct vbuf* _buf, bool _move);
 
 	struct iproto;
 	struct iproto_retcode;

@@ -100,7 +100,7 @@ net_ingress_iproto_received (net_io* _io, ssize_t _r)
 	//
 	// Буфер ввода
 	//
-	struct tbuf* rbuf = &net_io_rbuf (_io)->buf;
+	struct vbuf* rbuf = net_io_rbuf (_io);
 
 	//
 	// Если не успеваем выгребать запросы для обработки, то тормозим
@@ -111,10 +111,10 @@ net_ingress_iproto_received (net_io* _io, ssize_t _r)
 	// размера или с ошибками будут отфильтрованы далее на этапе
 	// обработки сообщений
 	//
-	if ((tbuf_len (rbuf) > cfg.input_high_watermark) && iproto_peek (rbuf))
+	if ((vbuf_len (rbuf) > cfg.input_high_watermark) && iproto_peek (rbuf))
 	{
 		say_warn ("%s: input buffer overflow %i (%i), temporarely stop "
-				  "receiving data from %s", __func__, tbuf_len (rbuf),
+				  "receiving data from %s", __func__, vbuf_len (rbuf),
 				  cfg.input_high_watermark, net_io_peer (_io));
 		net_io_stop (_io, EV_READ);
 	}
@@ -135,7 +135,7 @@ net_ingress_iproto_sended (net_io* _io, ssize_t _r)
 	//
 	// Буфера вывода/вывода
 	//
-	struct tbuf*     rbuf = &net_io_rbuf (_io)->buf;
+	struct vbuf*     rbuf = net_io_rbuf (_io);
 	struct net_wbuf* wbuf = net_io_wbuf (_io);
 
 	//
@@ -160,7 +160,7 @@ net_ingress_iproto_sended (net_io* _io, ssize_t _r)
 	// Как только объём входных и выходных данных снизился до безопасного
 	// размера снова запускаем приём данных
 	//
-	if (((tbuf_len (rbuf) < cfg.input_low_watermark) || !iproto_peek (rbuf)) && (wbuf->bytes < cfg.output_low_watermark))
+	if (((vbuf_len (rbuf) < cfg.input_low_watermark) || !iproto_peek (rbuf)) && (wbuf->bytes < cfg.output_low_watermark))
 	{
 		//
 		// Выводим сообщение в лог только если до этого приём данных был
@@ -338,7 +338,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 	//
 	// Входной буфер соединения
 	//
-	struct tbuf* rbuf = &net_io_rbuf (_io)->buf;
+	struct vbuf* rbuf = net_io_rbuf (_io);
 
 	//
 	// Первое сообщение в буфере
@@ -436,7 +436,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 			// Если в буфере остался заголовок следующего сообщения, то его
 			// нужно проверить
 			//
-			return (tbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
+			return (vbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
 						NET_SERVICE_PROCESS_AGAIN : 0;
 		}
 
@@ -444,7 +444,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 		// Иначе передаём обработку исполнителю
 		//
 		u16 f = NET_SERVICE_POSTPROCESS;
-		if (tbuf_len (rbuf) >= (iproto_size (msg) + (int)sizeof (struct iproto)))
+		if (vbuf_len (rbuf) >= (iproto_size (msg) + (int)sizeof (struct iproto)))
 			f |= NET_SERVICE_PROCESS_AGAIN;
 		return f;
 	}
@@ -454,7 +454,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 	// из буфера
 	//
 	net_service_iproto_unknown (net_io_wbuf (_io), iproto_get (rbuf));
-	return (tbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
+	return (vbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
 				NET_SERVICE_PROCESS_AGAIN : 0;
 }
 
@@ -472,7 +472,7 @@ net_service_iproto_postprocess (net_service* _s, net_io* _io)
 	//
 	// Извлекаем сообщение из буфера и кладём себе в память нити
 	//
-	struct iproto* msg = iproto_copy (iproto_get (&net_io_rbuf (_io)->buf), NULL);
+	struct iproto* msg = iproto_copy (iproto_get (net_io_rbuf (_io)), NULL);
 	assert (msg);
 
 	//
@@ -696,14 +696,14 @@ net_service_iproto_msg_is_valid (net_io* _io)
 	//
 	// Входной буфер
 	//
-	struct tbuf* rbuf = &net_io_rbuf (_io)->buf;
+	struct vbuf* rbuf = net_io_rbuf (_io);
 
 	//
 	// Если во входном буфере содержится заголовок сообщения, то
 	// проверяем его валидность. Таким образом защищаемся от клиентов,
 	// которые шлют какой-то мусор
 	//
-	if (tbuf_len (rbuf) >= (int)sizeof (struct iproto))
+	if (vbuf_len (rbuf) >= (int)sizeof (struct iproto))
 	{
 		struct iproto* head = rbuf->ptr;
 		int sz = iproto_size (head);

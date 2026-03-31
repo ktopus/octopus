@@ -148,7 +148,7 @@ resize:(u32)_buckets
 }
 
 -(struct tnt_object*)
-find_key:(struct tbuf*)_key cardinalty:(u32)_c
+find_key:(struct vbuf*)_key cardinalty:(u32)_c
 {
 	init_pattern (_key, _c, &search_pattern, dtor_arg);
 	return ph_get_key (h, (uintptr_t)&search_pattern, self);
@@ -226,7 +226,7 @@ iterator_init_with_node:(const struct index_node*)_node
 }
 
 -(void)
-iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c
+iterator_init_with_key:(struct vbuf*)_key cardinalty:(u32)_c
 {
 	init_pattern (_key, _c, &search_pattern, dtor_arg);
 	iter = ph_get_key_iter (h, (uintptr_t)&search_pattern, self);

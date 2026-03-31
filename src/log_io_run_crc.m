@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <third_party/crc32.h>
 
-#include <pickle.h>
+#include <vbuf.h>
 #include <say.h>
 #include <log_io_xlog.h>
 
@@ -116,21 +116,22 @@ run_crc_verify_by_data (struct run_crc_log* _run_crc_log, u16 _sid, u32 _len, co
 	//
 	// Читать будем из буфера, так удобнее
 	//
-	struct tbuf b = TBUF (_data, _len, NULL);
+	struct vbuf b;
+	vbuf_ro (&b, _data, _len);
 
 	//
 	// Загружаем из буфера @a scn записи, до которой расчитана данная
 	// контрольная сумма
 	//
-	u64 ssn = read_u64 (&b);
+	u64 ssn = vbuf_read_u64 (&b);
 	//
 	// Значение контрольной суммы из лога
 	//
-	u32 run_crc = read_u32 (&b);
+	u32 run_crc = vbuf_read_u32 (&b);
 	//
 	// Игнорируем run_crc_mod
 	//
-	u32 run_crc_mod = read_u32 (&b);
+	u32 run_crc_mod = vbuf_read_u32 (&b);
 
 	//
 	// Выполняем сверку

@@ -23,8 +23,7 @@
 #include <fiber.h>
 #include <palloc.h>
 #include <say.h>
-#include <tbuf.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <octopus_ev.h>
 
 #include <log_io.h>
@@ -198,19 +197,20 @@ fix_tag (u16 _tag, u16 _type)
 }
 
 struct row_v14*
-convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
+convert_row_v12_to_v14 (struct vbuf* _b, u16 _type)
 {
 	assert ((_type == TAG_TYPE_SNAP) || (_type == TAG_TYPE_XLOG));
 
 	//
 	// Читаем запись версии 12
 	//
-	struct row_v12* v12 = read_bytes (_b, sizeof (struct row_v12) + _row_v12 (_b)->len);
+	struct row_v12* v12 = vbuf_read_bytes (_b, sizeof (struct row_v12) + _row_v12 (_b)->len);
 
 	//
 	// Буфер под новую версию записи
 	//
-	struct tbuf b = TBUF (NULL, 0, _b->pool);
+	struct vbuf b;
+	vbuf_rwpool (&b, fiber->pool);
 
 	//
 	// Сразу резервируем место под сконвертированную запись, чтобы избежать
@@ -218,14 +218,14 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 	// во всех!)
 	//
 	if (_type == TAG_TYPE_SNAP)
-		tbuf_ensure (&b, sizeof (struct row_v14) + v12->len);
+		vbuf_ensure (&b, sizeof (struct row_v14) + v12->len);
 	else
-		tbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v12->len);
+		vbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v12->len);
 
 	//
 	// Добавляем заголовок записи в буфер
 	//
-	tbuf_append (&b, NULL, sizeof (struct row_v14));
+	vbuf_append (&b, NULL, sizeof (struct row_v14));
 	{
 		//
 		// Заголовок записи версии 14
@@ -336,8 +336,8 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		default:
 			if (_type == TAG_TYPE_XLOG)
 			{
-				write_u64 (&b, 1); // prev_term = 1
-				write_u64 (&b, 1); // term = 1
+				vbuf_write_u64 (&b, 1); // prev_term = 1
+				vbuf_write_u64 (&b, 1); // term = 1
 			}
 			break;
 	}
@@ -351,14 +351,14 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		// Для начальной записи снапшота данные исходной записи игнорируем
 		//
 		case snap_initial|TAG_TYPE_SNAP:
-			write_u8 (&b, 1); // version = 1
+			vbuf_write_u8 (&b, 1); // version = 1
 			break;
 
 		//
 		// Для финальной записи снапшота данные исходной записи игнорируем
 		//
 		case snap_final|TAG_TYPE_SNAP:
-			tbuf_append (&b, &NO_DATA, sizeof (NO_DATA));
+			vbuf_append (&b, &NO_DATA, sizeof (NO_DATA));
 			break;
 
 		//
@@ -377,7 +377,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 			//
 			// Пишем в буфер заголовок новой конфигурации и заполяем его
 			//
-			tbuf_append (&b, NULL, sizeof (struct ShardOp));
+			vbuf_append (&b, NULL, sizeof (struct ShardOp));
 			{
 				struct ShardOp* sop = (struct ShardOp*)_row_v14 (&b)->data;
 				sop->ver       = 1;
@@ -394,7 +394,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 			//
 			// Имя модуля
 			//
-			write_cstring_u8 (&b, sop_v12->mod_name);
+			vbuf_write_u8cstring (&b, sop_v12->mod_name);
 
 			//
 			// Число инстансов в конфигурации шарда
@@ -402,19 +402,19 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 			u8 n = 0;
 			for (; (n < nelem (sop_v12->peer)) && (*sop_v12->peer[n] != '\0'); ++n)
 				;
-			write_u8 (&b, n);
+			vbuf_write_u8 (&b, n);
 
 			//
 			// Имена инстансов
 			//
 			for (u8 i = 0; i < n; ++i)
-				write_cstring_u8 (&b, sop_v12->peer[i]);
+				vbuf_write_u8cstring (&b, sop_v12->peer[i]);
 
 			//
 			// Длина блока данных переменной длины в конфигурации
 			//
 			((struct ShardOp*)_row_v14 (&b)->data)->data_len =
-					tbuf_len (&b) - sizeof (struct row_v14) - sizeof (struct ShardOp);
+					vbuf_len (&b) - sizeof (struct row_v14) - sizeof (struct ShardOp);
 			break;
 		}
 
@@ -422,21 +422,21 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		// Для финальной записи шарда данные исходной записи игнорируем
 		//
 		case shard_final|TAG_TYPE_SNAP:
-			tbuf_append (&b, &NO_DATA, sizeof (NO_DATA));
+			vbuf_append (&b, &NO_DATA, sizeof (NO_DATA));
 			break;
 
 		//
 		// В остальных случаях переписываем данные как есть
 		//
 		default:
-			tbuf_append (&b, v12->data, v12->len);
+			vbuf_append (&b, v12->data, v12->len);
 			break;
 	}
 
 	//
 	// Вычисляем размер записи по итоговому размеру буфера
 	//
-	_row_v14 (&b)->len = tbuf_len (&b) - sizeof (struct row_v14);
+	_row_v14 (&b)->len = vbuf_len (&b) - sizeof (struct row_v14);
 
 	//
 	// Считаем контрольную сумму данных
@@ -2108,12 +2108,13 @@ read_row
 	//
 	// Буфер под чтение записи
 	//
-	struct tbuf b = TBUF (NULL, 0, fiber->pool);
+	struct vbuf b;
+	vbuf_rwpool (&b, fiber->pool);
 
 	//
 	// Резервируем место в буфере под заголовок записи
 	//
-	tbuf_append (&b, NULL, sizeof (struct row_v12));
+	vbuf_append (&b, NULL, sizeof (struct row_v12));
 	//
 	// Читаем заголовок из файла
 	//
@@ -2140,7 +2141,7 @@ read_row
 	//
 	// Резервируем в буфере место под данные записи
 	//
-	tbuf_append (&b, NULL, _row_v12 (&b)->len);
+	vbuf_append (&b, NULL, _row_v12 (&b)->len);
 	//
 	// Читаем данные из файла
 	//
@@ -2221,16 +2222,17 @@ head_write:(const struct wlog_state*)_wstate
 	//
 	// Буфер для формирования заголовка
 	//
-	struct tbuf b = TBUF (NULL, 0, fiber->pool);
+	struct vbuf b;
+	vbuf_rwpool (&b, fiber->pool);
 
 	//
 	// Формируем базовый заголовок файла
 	//
-	tbuf_append_lit (&b, xlog_type2mark (m_type));
-	tbuf_append_lit (&b, g_v14);
-	tbuf_append_lit (&b, "Created-by: octopus\n");
+	vbuf_append_lit (&b, xlog_type2mark (m_type));
+	vbuf_append_lit (&b, g_v14);
+	vbuf_append_lit (&b, "Created-by: octopus\n");
 	if (cfg.log_io_octopus_version > 0)
-		tbuf_printf (&b, "Octopus-version: %s\n", octopus_version ());
+		vbuf_printf (&b, "Octopus-version: %s\n", octopus_version ());
 
 	//
 	// Если задано состояние журнала
@@ -2242,9 +2244,9 @@ head_write:(const struct wlog_state*)_wstate
 			if ((_wstate->scn[i] > 0) && (_wstate->scn[i] < UINT64_MAX))
 			{
 				if (i == 0)
-					tbuf_printf (&b, "SCN: %"PRIu64"\n", _wstate->scn[i]);
+					vbuf_printf (&b, "SCN: %"PRIu64"\n", _wstate->scn[i]);
 				else
-					tbuf_printf (&b, "SCN-%"PRIu16": %"PRIu64"\n", i, _wstate->scn[i]);
+					vbuf_printf (&b, "SCN-%"PRIu16": %"PRIu64"\n", i, _wstate->scn[i]);
 			}
 		}
 	}
@@ -2252,12 +2254,12 @@ head_write:(const struct wlog_state*)_wstate
 	//
 	// Завершающая строка заголовка
 	//
-	tbuf_append_lit (&b, "\n");
+	vbuf_append_lit (&b, "\n");
 
 	//
 	// Пишем сформированный заголовок в файл
 	//
-	if (xf_write (m_fd, b.ptr, tbuf_len (&b), 0.0) != tbuf_len (&b))
+	if (xf_write (m_fd, b.ptr, vbuf_len (&b), 0.0) != vbuf_len (&b))
 		return -1;
 
 	//
@@ -2282,12 +2284,13 @@ read_row
 	//
 	// Буфер под чтение записи
 	//
-	struct tbuf b = TBUF (NULL, 0, fiber->pool);
+	struct vbuf b;
+	vbuf_rwpool (&b, fiber->pool);
 
 	//
 	// Резервируем место в буфере под заголовок записи
 	//
-	tbuf_append (&b, NULL, sizeof (struct row_v14));
+	vbuf_append (&b, NULL, sizeof (struct row_v14));
 	//
 	// Читаем заголовок из файла
 	//
@@ -2315,7 +2318,7 @@ read_row
 	//
 	// Резервируем в буфере место под данные записи
 	//
-	tbuf_append (&b, NULL, _row_v14 (&b)->len);
+	vbuf_append (&b, NULL, _row_v14 (&b)->len);
 	//
 	// Читаем данные из файла
 	//

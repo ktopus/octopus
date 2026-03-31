@@ -27,9 +27,8 @@
 #include <util.h>
 #include <stdbool.h>
 
-#include <tbuf.h>
 #include <fiber.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <say.h>
 #include <index.h>
 
@@ -357,9 +356,10 @@ size
 -(const char*)
 info
 {
-	struct tbuf b = TBUF (NULL, 0, fiber->pool);
+	struct vbuf b;
+	vbuf_rwpool (&b, fiber->pool);
 
-	tbuf_printf (&b, "%s ", [[self class] name]);
+	vbuf_printf (&b, "%s ", [[self class] name]);
 	index_conf_print (&b, &conf);
 	return b.ptr;
 }

@@ -16,7 +16,7 @@
 #include <util.h>
 #include <palloc.h>
 #include <say.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <iproto.h>
 #include <net.h>
 
@@ -1508,11 +1508,11 @@ source
  * @brief Проверить, что заданный буфер содержит полную запись версии 12
  */
 static bool
-contains_full_row_v12 (struct tbuf* _b)
+contains_full_row_v12 (struct vbuf* _b)
 {
 	return
-		(tbuf_len (_b) >= (int)sizeof (struct row_v12)) &&
-		(tbuf_len (_b) >= (int)(sizeof (struct row_v12) + _row_v12 (_b)->len));
+		(vbuf_len (_b) >= (int)sizeof (struct row_v12)) &&
+		(vbuf_len (_b) >= (int)(sizeof (struct row_v12) + _row_v12 (_b)->len));
 }
 
 /**
@@ -1652,7 +1652,7 @@ reader_remote_close (WLogReaderRemote* _self)
 	_self->m_fd         = -1;
 	_self->m_handshaked = 0;
 	_self->m_version    = 0;
-	tbuf_reset (&_self->m_rbuf);
+	vbuf_reset (&_self->m_rbuf);
 
 	return (fd < 0) ? 0 : close (fd);
 }
@@ -1799,7 +1799,7 @@ reader_remote_handshake_v2 (WLogReaderRemote* _self)
  *         чем одного шарда
  */
 static u16
-reader_remote_encode_wstate (WLogReaderRemote* _self, struct tbuf* _out)
+reader_remote_encode_wstate (WLogReaderRemote* _self, struct vbuf* _out)
 {
 	//
 	// Текущее состояние загрузчика
@@ -1810,7 +1810,7 @@ reader_remote_encode_wstate (WLogReaderRemote* _self, struct tbuf* _out)
 	// Всегда пишем lsn, до которого добрался инстанс, присылающий данные
 	// или 0, если ещё не было прислано ни одной записи
 	//
-	write_u64 (_out, wstate->lsn);
+	vbuf_write_u64 (_out, wstate->lsn);
 
 	//
 	// Если scn всех шардов равны нулю, то можно отправить только lsn и
@@ -1836,7 +1836,7 @@ reader_remote_encode_wstate (WLogReaderRemote* _self, struct tbuf* _out)
 		u16 sid = reader_nsid (_self, SHARD_ID_UNDEFINED);
 		u64 scn = reader_scn (_self, sid);
 		if (scn > 0)
-			write_u64 (_out, scn);
+			vbuf_write_u64 (_out, scn);
 		return sid;
 	}
 
@@ -1852,25 +1852,25 @@ reader_remote_encode_wstate (WLogReaderRemote* _self, struct tbuf* _out)
 		//
 		if (sizeof (wstate->scn) <= (scount*(sizeof (u16) + sizeof (u64))))
 		{
-			tbuf_ensure (_out, sizeof (u16) + sizeof (wstate->scn));
+			vbuf_ensure (_out, sizeof (u16) + sizeof (wstate->scn));
 
-			write_u16 (_out, MAX_SHARDS);
-			tbuf_append (_out, wstate->scn, sizeof (wstate->scn));
+			vbuf_write_u16 (_out, MAX_SHARDS);
+			vbuf_append (_out, wstate->scn, sizeof (wstate->scn));
 		}
 		//
 		// Если более компактным будет отправить пары {sid, scn}
 		//
 		else
 		{
-			tbuf_ensure (_out, sizeof (u16) + scount*(sizeof (u16) + sizeof (u64)));
+			vbuf_ensure (_out, sizeof (u16) + scount*(sizeof (u16) + sizeof (u64)));
 
-			write_u16 (_out, scount);
+			vbuf_write_u16 (_out, scount);
 			for (u16 sid = reader_nsid (_self, SHARD_ID_UNDEFINED);
 				 sid < SHARD_ID_UNDEFINED;
 				 sid = reader_nsid (_self, sid))
 			{
-				write_u16 (_out, sid);
-				write_u64 (_out, reader_scn (_self, sid));
+				vbuf_write_u16 (_out, sid);
+				vbuf_write_u64 (_out, reader_scn (_self, sid));
 			}
 		}
 
@@ -1899,7 +1899,8 @@ reader_remote_handshake_v3 (WLogReaderRemote* _self)
 	//
 	// Упаковываем состояние загрузчика для запроса
 	//
-	struct tbuf wstate = TBUF (NULL, 0, fiber->pool);
+	struct vbuf wstate;
+	vbuf_rwpool (&wstate, fiber->pool);
 	u16 sid = reader_remote_encode_wstate (_self, &wstate);
 
 	//
@@ -1911,7 +1912,7 @@ reader_remote_handshake_v3 (WLogReaderRemote* _self)
 			{&_self->m_ver     , sizeof (_self->m_ver)},
 			{(void*)&feeder_len, sizeof (feeder_len)  },
 			{(void*)feeder     , feeder_len           },
-			{wstate.ptr        , tbuf_len (&wstate)   }
+			{wstate.ptr        , vbuf_len (&wstate)   }
 		};
 
 	//
@@ -2075,18 +2076,7 @@ init_with_peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
 	m_version    = 0;
 	m_tag_type   = TAG_TYPE_INVALID;
 
-	//
-	// Инициализируем пул памяти и буфер для загрузки данных
-	//
-	struct palloc_config config = { .name = "XLogRemote/rbuf_pool" };
-	m_rbuf_pool = palloc_create_pool (config);
-	m_rbuf = TBUF (NULL, 0, m_rbuf_pool);
-
-	//
-	// Регистрируем функцию, которая будет переносить невычитаные
-	// из буфера данные в новое место при чистке пула
-	//
-	palloc_register_gc_root (m_rbuf_pool, &m_rbuf, tbuf_gc);
+	vbuf_rwchunk (&m_rbuf);
 	return self;
 }
 
@@ -2094,7 +2084,8 @@ init_with_peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
 free
 {
 	reader_remote_close (self);
-	palloc_destroy_pool (m_rbuf_pool);
+
+	vbuf_destroy (&m_rbuf);
 	return [super free];
 }
 
@@ -2174,11 +2165,6 @@ load_done
 	//
 	if (reader_state (self)&CLOSE_ON_STATE)
 		reader_remote_close (self);
-
-	//
-	// В конце загрузки по любому чистим память
-	//
-	palloc_gc (m_rbuf_pool);
 }
 
 -(size_t)
@@ -2199,17 +2185,17 @@ recv:(ev_tstamp)_timeout
 	{
 		case 14:
 			if (iproto_peek (&m_rbuf))
-				return (size_t)tbuf_len (&m_rbuf);
+				return (size_t)vbuf_len (&m_rbuf);
 			break;
 
 		case 12:
 			if (contains_full_row_v12 (&m_rbuf))
-				return (size_t)tbuf_len (&m_rbuf);
+				return (size_t)vbuf_len (&m_rbuf);
 			break;
 
 		case 0:
 			if (iproto_peek (&m_rbuf))
-				return (size_t)tbuf_len (&m_rbuf);
+				return (size_t)vbuf_len (&m_rbuf);
 			break;
 
 		default:
@@ -2250,15 +2236,9 @@ recv:(ev_tstamp)_timeout
 	}
 
 	//
-	// Если пул памяти слишком загадился (> 128 КБайт), то чистим его
-	//
-	if (palloc_allocated (m_rbuf_pool) > 128*1024)
-		palloc_gc (m_rbuf_pool);
-
-	//
 	// Если мы получили какие-то новые данные, то их и возвращаем
 	//
-	return (size_t)tbuf_len (&m_rbuf);
+	return (size_t)vbuf_len (&m_rbuf);
 }
 
 -(const struct row_v14*)
@@ -2334,10 +2314,11 @@ fetch
 					//
 					if (r14->head_crc != head_crc)
 					{
-						struct tbuf b = TBUF (NULL, 0, fiber->pool);
+						struct vbuf b;
+						vbuf_rwpool (&b, fiber->pool);
 						print_row (&b, r14, NULL, NULL);
 						say_error ("%s: head crc32 mismatch: got (0x%08"PRIx32"), calc (0x%08"PRIx32"), row:[%.*s]",
-								   __func__, r14->head_crc, head_crc, tbuf_len (&b), (const char*)b.ptr);
+								   __func__, r14->head_crc, head_crc, vbuf_len (&b), (const char*)b.ptr);
 
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
 					}
@@ -2351,10 +2332,11 @@ fetch
 					//
 					if (r14->data_crc != data_crc)
 					{
-						struct tbuf b = TBUF (NULL, 0, fiber->pool);
+						struct vbuf b;
+						vbuf_rwpool (&b, fiber->pool);
 						print_row (&b, r14, NULL, NULL);
 						say_error ("%s: data crc32 mismatch: got (0x%08"PRIx32"), calc (0x%08"PRIx32"), row:[%.*s]",
-								   __func__, r14->data_crc, data_crc, tbuf_len (&b), (const char*)b.ptr);
+								   __func__, r14->data_crc, data_crc, vbuf_len (&b), (const char*)b.ptr);
 
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
 					}
@@ -2406,7 +2388,7 @@ fetch
 						//
 						// Читаем запись из буфера
 						//
-						struct row_v12* row_v12 = read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
+						struct row_v12* row_v12 = vbuf_read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
 
 						//
 						// Генерируем аналогичную запись для версии 14

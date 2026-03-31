@@ -10,7 +10,7 @@
 
 #include <util.h>
 #include <index.h>
-#include <pickle.h>
+#include <vbuf.h>
 
 //
 // Без этой опции на больших хэшах могут возникать тормоза на копировании
@@ -176,14 +176,14 @@ bytes                                                              \
  * @brief Прочитать заданный ключ как 32-х битное целое
  */
 static i32
-key2num32 (struct tbuf* _key, u32 _c)
+key2num32 (struct vbuf* _key, u32 _c)
 {
 	assert (_key);
 
 	if (_c != 1)
 		index_raise ("hash cardinality must match key cardinality");
 
-	u32 ksize = read_varint32 (_key);
+	u32 ksize = vbuf_read_varint32 (_key);
 	switch (ksize)
 	{
 		case sizeof (u8):
@@ -199,15 +199,15 @@ key2num32 (struct tbuf* _key, u32 _c)
 	switch (ksize)
 	{
 		case sizeof (u8):
-			num = read_u8 (_key);
+			num = vbuf_read_u8 (_key);
 			break;
 
 		case sizeof (u16):
-			num = read_u16 (_key);
+			num = vbuf_read_u16 (_key);
 			break;
 
 		case sizeof (u32):
-			num = read_u32 (_key);
+			num = vbuf_read_u32 (_key);
 			break;
 	}
 
@@ -218,12 +218,12 @@ key2num32 (struct tbuf* _key, u32 _c)
  * @brief Прочитать заданный ключ как 64-х битное целое
  */
 static i64
-key2num64 (struct tbuf* _key, u32 _c)
+key2num64 (struct vbuf* _key, u32 _c)
 {
 	if (_c != 1)
 		index_raise ("hash cardinality must match key cardinality");
 
-	u32 ksize = read_varint32 (_key);
+	u32 ksize = vbuf_read_varint32 (_key);
 	switch (ksize)
 	{
 		case sizeof (u8):
@@ -240,19 +240,19 @@ key2num64 (struct tbuf* _key, u32 _c)
 	switch (ksize)
 	{
 		case sizeof (u8):
-			num = read_u8 (_key);
+			num = vbuf_read_u8 (_key);
 			break;
 
 		case sizeof (u16):
-			num = read_u16 (_key);
+			num = vbuf_read_u16 (_key);
 			break;
 
 		case sizeof (u32):
-			num = read_u32 (_key);
+			num = vbuf_read_u32 (_key);
 			break;
 
 		case sizeof (u64):
-			num = read_u64 (_key);
+			num = vbuf_read_u64 (_key);
 			break;
 	}
 
@@ -284,7 +284,7 @@ find:(const char*)_key
 }
 
 -(struct tnt_object*)
-find_key:(struct tbuf*)_key cardinalty:(u32)_c
+find_key:(struct vbuf*)_key cardinalty:(u32)_c
 {
 	i32 num = key2num32 (_key, _c);
 	u32 k = mh_i32_get (h, num);
@@ -294,7 +294,7 @@ find_key:(struct tbuf*)_key cardinalty:(u32)_c
 }
 
 -(void)
-iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c
+iterator_init_with_key:(struct vbuf*)_key cardinalty:(u32)_c
 {
 	i32 num = key2num32 (_key, _c);
 	iter = mh_i32_get (h, num);
@@ -325,7 +325,7 @@ find:(const char*)_key
 }
 
 -(struct tnt_object*)
-find_key:(struct tbuf*)_key cardinalty:(u32)_c
+find_key:(struct vbuf*)_key cardinalty:(u32)_c
 {
 	i64 num = key2num64 (_key, _c);
 	u32 k = mh_i64_get (h, num);
@@ -335,7 +335,7 @@ find_key:(struct tbuf*)_key cardinalty:(u32)_c
 }
 
 -(void)
-iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c
+iterator_init_with_key:(struct vbuf*)_key cardinalty:(u32)_c
 {
 	i64 num = key2num64 (_key, _c);
 	iter = mh_i64_get (h, num);
@@ -522,7 +522,7 @@ bytes
 }
 
 -(struct tnt_object*)
-find_key:(struct tbuf*)_key cardinalty:(u32)_c
+find_key:(struct vbuf*)_key cardinalty:(u32)_c
 {
 	if (_c != (u32)conf.cardinality)
 		index_raise ("hash cardinality should match key cardinality");
@@ -532,7 +532,7 @@ find_key:(struct tbuf*)_key cardinalty:(u32)_c
 }
 
 -(void)
-iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c
+iterator_init_with_key:(struct vbuf*)_key cardinalty:(u32)_c
 {
 	if (_c != (u32)conf.cardinality)
 		index_raise ("hash cardinality should match key cardinality");

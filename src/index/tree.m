@@ -24,12 +24,12 @@
  * SUCH DAMAGE.
  */
 
-#import <util.h>
-#import <fiber.h>
-#import <assoc.h>
-#import <index.h>
-#import <say.h>
-#import <third_party/qsort_arg.h>
+#include <util.h>
+#include <fiber.h>
+#include <assoc.h>
+#include <index.h>
+#include <say.h>
+#include <third_party/qsort_arg.h>
 
 @implementation Tree
 
@@ -77,7 +77,7 @@ clear
 }
 
 - (struct tnt_object *)
-find_key:(struct tbuf *)key_data cardinalty:(u32)cardinality
+find_key:(struct vbuf *)key_data cardinalty:(u32)cardinality
 {
 	init_pattern(key_data, cardinality, &node_a, dtor_arg);
 	return [self find_node: &node_a];
@@ -120,7 +120,7 @@ iterator_init
 }
 
 - (void)
-iterator_init_with_key:(struct tbuf *)key_data cardinalty:(u32)cardinality
+iterator_init_with_key:(struct vbuf *)key_data cardinalty:(u32)cardinality
 {
 	[self iterator_init_with_key:key_data cardinalty:cardinality direction:iterator_forward];
 }
@@ -145,7 +145,7 @@ iterator_init_with_direction:(enum iterator_direction)direction
 }
 
 - (void)
-iterator_init_with_key:(struct tbuf *)key_data
+iterator_init_with_key:(struct vbuf*)key_data
 	    cardinalty:(u32)cardinality
 	     direction:(enum iterator_direction)direction
 {

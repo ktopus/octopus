@@ -18,15 +18,15 @@
 
 #include <third_party/queue.h>
 
-#include <util.h>
 #include <coro.h>
 #include <objc.h>
+#include <vbuf.h>
+#include <util.h>
 #include <cfg/defs.h>
 
 //
 // Forward declarations
 //
-struct tbuf;
 struct lua_State;
 
 /**
@@ -278,6 +278,10 @@ struct fiber_txn
 		 * удаляется, а удаляется целиком только при вызове fiber_gc. Это позволяет
 		 * дать определённые гарантии существования блоков памяти в процессе работы
 		 * и упростить управление ею.
+		 *
+		 * Данный пул принадлежит исключительно данной нити и остальные могут
+		 * его только использовать. Удаляется он вместе с завершением работы
+		 * нити.
 		 */
 		struct palloc_pool* pool;
 
@@ -696,7 +700,7 @@ int fiber_wait4child (pid_t _pid);
 /**
  * @brief Вывести информацию обо всех активных нитях в заданный буфер
  */
-void fiber_info (struct tbuf* _out);
+void fiber_info (struct vbuf* _out);
 
 /**
  * @brief Прочитать данные из сокета в буфер
@@ -720,7 +724,7 @@ void fiber_info (struct tbuf* _out);
  * передано как параметр исключения. Определить что именно возникло можно сравнивая
  * этот указатель с указателями на возможные события.
  */
-ssize_t fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout);
+ssize_t fiber_recv (int _fd, struct vbuf* _rbuf, double _timeout);
 
 /**
  * @brief Прочитать данные из сокета в буфер

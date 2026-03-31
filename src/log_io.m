@@ -24,8 +24,7 @@
 #include <fiber.h>
 #include <palloc.h>
 #include <say.h>
-#include <tbuf.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <iproto.h>
 #include <net.h>
 #include <octopus.h>
@@ -714,18 +713,20 @@ sop_validate (u32 _len, const void* _data)
 	struct ShardOp* sop = NULL;
 	@try
 	{
-		struct tbuf sop_data = TBUF (_data, _len, NULL);
+		struct vbuf sop_data;
+		vbuf_ro (&sop_data, _data, _len);
 
 		//
 		// Читаем заголовок конфигурации
 		//
-		sop = read_bytes (&sop_data, sizeof (struct ShardOp));
+		sop = vbuf_read_bytes (&sop_data, sizeof (struct ShardOp));
 
 		//
 		// Валидируем размер дополнительных данных
 		//
-		if ((int)sop->data_len != tbuf_len (&sop_data))
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "expected data len:%"PRIu32", got data len:%i", sop->data_len, tbuf_len (&sop_data));
+		if ((int)sop->data_len != vbuf_len (&sop_data))
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "expected data len:%"PRIu32", got data len:%i",
+							  sop->data_len, vbuf_len (&sop_data));
 
 		//
 		// Проверяем версию
@@ -749,11 +750,13 @@ sop_validate (u32 _len, const void* _data)
 		// Проверяем выборные периоды
 		//
 		if (sop->term < sop->prev_term)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "term(%"PRIu64") less than prev_term(%"PRIu64")", sop->term, sop->prev_term);
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "term(%"PRIu64") less than prev_term(%"PRIu64")",
+							  sop->term, sop->prev_term);
 		if (sop->term == 0)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "term(%"PRIu64") is undefined", sop->term);
 		if (sop->sterm < sop->term)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "sterm(%"PRIu64") less than term(%"PRIu64")", sop->sterm, sop->term);
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "sterm(%"PRIu64") less than term(%"PRIu64")",
+							  sop->sterm, sop->term);
 
 		//
 		// Проверяем валидность контрольных сумм конфигураций инстансов
@@ -766,14 +769,14 @@ sop_validate (u32 _len, const void* _data)
 		// Проверяем имя модуля
 		//
 		{
-			if (!read_cstring_u8 (&sop_data))
+			if (!vbuf_read_u8cstring (&sop_data))
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "empty module name");
 		}
 
 		//
 		// Количество инстансов в конфигурации
 		//
-		u8 peers_count = read_u8 (&sop_data);
+		u8 peers_count = vbuf_read_u8 (&sop_data);
 		//
 		// Проверяем инстансы
 		//
@@ -787,7 +790,7 @@ sop_validate (u32 _len, const void* _data)
 				// инстанса, так как конфигурация может быть устаревшей, но тем не менее
 				// валидной
 				//
-				if (!read_cstring_u8 (&sop_data))
+				if (!vbuf_read_u8cstring (&sop_data))
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "empty peer name");
 			}
 			else
@@ -796,7 +799,7 @@ sop_validate (u32 _len, const void* _data)
 				// А вот если конфигурация задана во внутреннем формате, то она обязана
 				// соответствовать текущей конфигурации инстанса
 				//
-				u8 peer = read_u8 (&sop_data);
+				u8 peer = vbuf_read_u8 (&sop_data);
 				if (!cfg_peer_name (peer))
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong peer id:%"PRIu8, peer);
 			}
@@ -957,58 +960,6 @@ sop_is_local (const struct ShardOp* _sop)
 	return sop_is_local_by_peers (sop_peers_count (_sop), sop_peers (_sop));
 }
 
-void
-write_cstring_u8 (struct tbuf* _b, const char* _s)
-{
-	int slen = _s ? (strlen (_s) + 1) : 0;
-	if ((slen + 1) > UINT8_MAX)
-		raise_fmt ("can't pack string '%s' len into u16", _s);
-
-	write_u8 (_b, slen);
-	if (slen > 0)
-		tbuf_append (_b, _s, slen);
-}
-
-const char*
-read_cstring_u8 (struct tbuf* _b)
-{
-	u8 slen = read_u8 (_b);
-	if (slen == 0)
-		return NULL;
-
-	const char* s = read_bytes (_b, slen);
-	if (s[slen - 1] != '\0')
-		raise_fmt ("string '%.*s' is not '\\0' terminated", (int)slen, s);
-
-	return s;
-}
-
-void
-write_cstring_u16 (struct tbuf* _b, const char* _s)
-{
-	int slen = _s ? (strlen (_s) + 1) : 0;
-	if ((slen + 1) > UINT16_MAX)
-		raise_fmt ("can't pack string '%s' len into u16", _s);
-
-	write_u16 (_b, slen);
-	if (slen > 0)
-		tbuf_append (_b, _s, slen);
-}
-
-const char*
-read_cstring_u16 (struct tbuf* _b)
-{
-	u16 slen = read_u16 (_b);
-	if (slen == 0)
-		return NULL;
-
-	const char* s = read_bytes (_b, slen);
-	if (s[slen - 1] != '\0')
-		raise_fmt ("string '%.*s' is not '\\0' terminated", (int)slen, s);
-
-	return s;
-}
-
 const char*
 shard_mode_a (u8 _mode)
 {
@@ -1065,32 +1016,32 @@ shard_availability_a (int _available)
  * @brief Вывод данных записи в виде шестнадцатеричного дампа
  */
 static void
-hexdump (struct tbuf* _out, u16 _tag _unused_, struct tbuf* _data)
+hexdump (struct vbuf* _out, u16 _tag _unused_, struct vbuf* _data)
 {
-	int       len  = tbuf_len (_data);
-	const u8* data = read_bytes (_data, len);
+	int       len  = vbuf_len (_data);
+	const u8* data = vbuf_read_bytes (_data, len);
 
-	tbuf_printf (_out, "[%s]", buf2hex (len, data, NULL));
+	vbuf_printf (_out, "[%s]", buf2hex (len, data, NULL));
 }
 
 /**
  * @brief Вывести значение заданного поля
  */
 static void
-print_row_f64d (struct tbuf* _out, const char* _name, u64 _value)
+print_row_f64d (struct vbuf* _out, const char* _name, u64 _value)
 {
 	assert (_out);
 	assert (_name);
 
-	tbuf_append_lit (_out, _name);
+	vbuf_append_lit (_out, _name);
 	if (_value == 0)
-		tbuf_append_lit (_out, "UN");
+		vbuf_append_lit (_out, "UN");
 	else
-		tbuf_putul (_out, _value);
+		vbuf_putul (_out, _value);
 }
 
 void
-print_row (struct tbuf* _out, const struct row_v14* _row,
+print_row (struct vbuf* _out, const struct row_v14* _row,
 		   const struct tnt_module** _module,
 		   const struct tnt_module* _default_module)
 {
@@ -1116,7 +1067,8 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 	//
 	// Буфер для разбора блока данных
 	//
-	struct tbuf row_data = TBUF (_row->data, _row->len, NULL);
+	struct vbuf row_data;
+	vbuf_ro (&row_data, _row->data, _row->len);
 
 	//
 	// Читаем из начала блока дополнительные поля @a (u64)prev_term и
@@ -1146,8 +1098,8 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 			default:
 				if (_row->shard_id != SHARD_ID_UNDEFINED)
 				{
-					prev_term = read_u64 (&row_data);
-					term      = read_u64 (&row_data);
+					prev_term = vbuf_read_u64 (&row_data);
+					term      = vbuf_read_u64 (&row_data);
 				}
 				break;
 		}
@@ -1160,26 +1112,26 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 	{
 		print_row_f64d (_out, "lsn:", _row->lsn);
 
-		tbuf_append_lit (_out, " shard:");
+		vbuf_append_lit (_out, " shard:");
 		if (_row->shard_id == SHARD_ID_UNDEFINED)
-			tbuf_append_lit (_out, "UN");
+			vbuf_append_lit (_out, "UN");
 		else
-			tbuf_putu (_out, _row->shard_id);
+			vbuf_putu (_out, _row->shard_id);
 
 		print_row_f64d (_out, " scn:", _row->scn);
 		print_row_f64d (_out, " ssn:", _row->ssn);
 		print_row_f64d (_out, " prev_term:", prev_term);
 		print_row_f64d (_out, " term:", term);
 
-		tbuf_append_lit (_out, " tm:");
-		tbuf_putl       (_out, _row->tm);
-		tbuf_putc       (_out, '.');
-		tbuf_putl       (_out, (long)((_row->tm - (long)_row->tm)*1000));
+		vbuf_append_lit (_out, " tm:");
+		vbuf_putl       (_out, _row->tm);
+		vbuf_putc       (_out, '.');
+		vbuf_putl       (_out, (long)((_row->tm - (long)_row->tm)*1000));
 
-		tbuf_append_lit (_out, " tag:");
-		tbuf_append_lit (_out, xlog_tag_to_a (_row->tag, NULL));
+		vbuf_append_lit (_out, " tag:");
+		vbuf_append_lit (_out, xlog_tag_to_a (_row->tag, NULL));
 
-		tbuf_putc (_out, ' ');
+		vbuf_putc (_out, ' ');
 	}
 
 	//
@@ -1188,7 +1140,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 	//
 	if (tag_type == TAG_TYPE_SYS)
 	{
-		tbuf_append_lit (_out, "aux:");
+		vbuf_append_lit (_out, "aux:");
 		hexdump (_out, _row->tag, &row_data);
 		return;
 	}
@@ -1199,25 +1151,25 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 	switch (_row->tag)
 	{
 		case snap_initial|TAG_TYPE_SNAP:
-			if (tbuf_len (&row_data) == sizeof (u8))
-				tbuf_printf (_out, "ver:%"PRIu8, read_u8 (&row_data));
+			if (vbuf_len (&row_data) == sizeof (u8))
+				vbuf_printf (_out, "ver:%"PRIu8, vbuf_read_u8 (&row_data));
 			else
-				tbuf_printf (_out, "unknow format");
+				vbuf_printf (_out, "unknow format");
 
 			break;
 
 		case run_crc|TAG_TYPE_XLOG:
-			if (tbuf_len (&row_data) == (sizeof (u64) + 2*sizeof (u32)))
+			if (vbuf_len (&row_data) == (sizeof (u64) + 2*sizeof (u32)))
 			{
-				u64 ssn = read_u64 (&row_data);
-				u32 log = read_u32 (&row_data);
-				u32 mod = read_u32 (&row_data);
+				u64 ssn = vbuf_read_u64 (&row_data);
+				u32 log = vbuf_read_u32 (&row_data);
+				u32 mod = vbuf_read_u32 (&row_data);
 
-				tbuf_printf (_out, "ssn:%"PRIu64" run_crc:0x%08"PRIx32" run_crc_mod:0x%08"PRIx32, ssn, log, mod);
+				vbuf_printf (_out, "ssn:%"PRIu64" run_crc:0x%08"PRIx32" run_crc_mod:0x%08"PRIx32, ssn, log, mod);
 			}
 			else
 			{
-				tbuf_append_lit (_out, "ssn:!!!INVALID!!! run_crc:!!!INVALID!!!");
+				vbuf_append_lit (_out, "ssn:!!!INVALID!!! run_crc:!!!INVALID!!!");
 			}
 			break;
 
@@ -1225,34 +1177,34 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 		case shard_create|TAG_TYPE_XLOG:
 		case shard_alter|TAG_TYPE_XLOG:
 		{
-			struct ShardOp* sop = sop_validate (tbuf_len (&row_data), row_data.ptr);
+			struct ShardOp* sop = sop_validate (vbuf_len (&row_data), row_data.ptr);
 			if (!sop)
 			{
-				tbuf_append_lit (_out, "sop:!!!INVALID!!!");
+				vbuf_append_lit (_out, "sop:!!!INVALID!!!");
 			}
 			else
 			{
 				//
 				// Пропускаем конфигурацию шарда в буфере
 				//
-				read_bytes (&row_data, sop_size (sop));
+				vbuf_read_bytes (&row_data, sop_size (sop));
 
 				//
 				// Общие параметры конфигурации
 				//
-				tbuf_printf (_out, "ver:%"PRIu8" type:%"PRIu8, sop->ver, sop->type);
+				vbuf_printf (_out, "ver:%"PRIu8" type:%"PRIu8, sop->ver, sop->type);
 				switch (sop->mode)
 				{
 					case SHARD_MODE_POR:
-						tbuf_printf (_out, " mode:POR");
+						vbuf_printf (_out, " mode:POR");
 						break;
 
 					case SHARD_MODE_RAFT:
-						tbuf_printf (_out, " mode:RAFT");
+						vbuf_printf (_out, " mode:RAFT");
 						break;
 
 					default:
-						tbuf_printf (_out, " mode:UNKNOWN(%"PRIu8")", sop->mode);
+						vbuf_printf (_out, " mode:UNKNOWN(%"PRIu8")", sop->mode);
 						break;
 				}
 
@@ -1260,51 +1212,52 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 				print_row_f64d (_out, " prev_term:", sop->prev_term);
 				print_row_f64d (_out, " term:", sop->term);
 				print_row_f64d (_out, " sterm:", sop->sterm);
-				tbuf_printf (_out, " run_crc:0x%08"PRIx32, sop->run_crc);
+				vbuf_printf (_out, " run_crc:0x%08"PRIx32, sop->run_crc);
 
 				assert (sop->peers_crc == 0);
-				tbuf_printf (_out, " peers_crc:0x%08"PRIx32, sop->peers_crc);
+				vbuf_printf (_out, " peers_crc:0x%08"PRIx32, sop->peers_crc);
 
 				//
 				// Данные конфигурации переменной длины
 				//
-				struct tbuf sop_data = TBUF (sop->data, sop->data_len, NULL);
+				struct vbuf sop_data;
+				vbuf_ro (&sop_data, sop->data, sop->data_len);
 
 				//
 				// Модуль
 				//
-				const char* module_name = read_cstring_u8 (&sop_data);
-				tbuf_printf (_out, " module:%s", module_name);
+				const char* module_name = vbuf_read_u8cstring (&sop_data);
+				vbuf_printf (_out, " module:%s", module_name);
 				if (_module)
 					*_module = module (module_name);
 
 				//
 				// Список инстансов
 				//
-				u8 peers_count = read_u8 (&sop_data);
-				tbuf_append_lit (_out, " peers:[");
+				u8 peers_count = vbuf_read_u8 (&sop_data);
+				vbuf_append_lit (_out, " peers:[");
 				for (u8 i = 0; i < peers_count; ++i)
 				{
-					const char* peer = read_cstring_u8 (&sop_data);
+					const char* peer = vbuf_read_u8cstring (&sop_data);
 					if (i != 0)
-						tbuf_append_lit (_out, ", ");
-					tbuf_printf (_out, "'%s'", peer ? peer : "!!!INVALID!!!");
+						vbuf_append_lit (_out, ", ");
+					vbuf_printf (_out, "'%s'", peer ? peer : "!!!INVALID!!!");
 				}
-				tbuf_append_lit (_out, "]");
+				vbuf_append_lit (_out, "]");
 			}
 
 			break;
 		}
 
 		case snap_data|TAG_TYPE_XLOG:
-			tbuf_append_lit (_out, "[");
+			vbuf_append_lit (_out, "[");
 			if (_module && *_module && (*_module)->print_row)
-				(*_module)->print_row (_out, read_u16 (&row_data), &row_data);
+				(*_module)->print_row (_out, vbuf_read_u16 (&row_data), &row_data);
 			else if (_default_module && _default_module->print_row)
-				_default_module->print_row (_out, read_u16 (&row_data), &row_data);
+				_default_module->print_row (_out, vbuf_read_u16 (&row_data), &row_data);
 			else
 				hexdump (_out, _row->tag, &row_data);
-			tbuf_append_lit (_out, "]");
+			vbuf_append_lit (_out, "]");
 			break;
 
 		case shard_vote|TAG_TYPE_XLOG:
@@ -1314,16 +1267,16 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 			// определён, поэтому сначала загружаем данные из буфера, а уже
 			// затем передаём их в printf
 			//
-			u64         term = read_u64 (&row_data);
-			const char* vote = read_cstring_u8 (&row_data);
-			tbuf_printf (_out, "term:%"PRIu64", vote:%s", term, vote);
+			u64         term = vbuf_read_u64 (&row_data);
+			const char* vote = vbuf_read_u8cstring (&row_data);
+			vbuf_printf (_out, "term:%"PRIu64", vote:%s", term, vote);
 			break;
 		}
 
 		case shard_commit|TAG_TYPE_XLOG:
 		{
-			u64 ssn = read_u64 (&row_data);
-			tbuf_printf (_out, "ssn:%"PRIu64, ssn);
+			u64 ssn = vbuf_read_u64 (&row_data);
+			vbuf_printf (_out, "ssn:%"PRIu64, ssn);
 			break;
 		}
 
@@ -1351,9 +1304,9 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 	//
 	// Выводим дополнительные данные, если остались
 	//
-	if (tbuf_len (&row_data) > 0)
+	if (vbuf_len (&row_data) > 0)
 	{
-		tbuf_append_lit (_out, " aux:");
+		vbuf_append_lit (_out, " aux:");
 		hexdump (_out, _row->tag, &row_data);
 	}
 }
@@ -1413,23 +1366,24 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 				//
 				// Печатаем строку в заданный буфер
 				//
-				struct tbuf out = TBUF (NULL, 0, fiber->pool);
+				struct vbuf out;
+				vbuf_rwpool (&out, fiber->pool);
 				print_row (&out, row, &modules[row->shard_id], _default_module);
 
 				//
 				// Если есть что выводить
 				//
-				if (tbuf_len (&out) > 0)
+				if (vbuf_len (&out) > 0)
 				{
 					//
 					// Закрываем прерыдущую строку переводом строки
 					//
-					write_i8 (&out, '\n');
+					vbuf_write_i8 (&out, '\n');
 
 					//
 					// Пишем строку на стандартный вывод
 					//
-					fwrite (out.ptr, 1, tbuf_len (&out), stdout);
+					fwrite (out.ptr, 1, vbuf_len (&out), stdout);
 				}
 			}
 
@@ -1530,7 +1484,8 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	//
 	// Выводим запись в стандартный вывод
 	//
-	struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+	struct vbuf buf;
+	vbuf_rwpool (&buf, fiber->pool);
 	print_row (&buf, _row, &m_modules[_row->shard_id], NULL);
 	puts (buf.ptr);
 

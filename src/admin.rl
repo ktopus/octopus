@@ -18,9 +18,8 @@
 #include <salloc.h>
 #include <fiber.h>
 #include <stat.h>
-#include <tbuf.h>
+#include <vbuf.h>
 #include <net.h>
-#include <pickle.h>
 #include <say.h>
 
 #include <log_io.h>
@@ -71,19 +70,19 @@ static const char unknown_command[] = "Unknown command. Try typing help." CRLF;
 }%%
 
 static void
-start (struct tbuf* _out, u8 _fmt)
+start (struct vbuf* _out, u8 _fmt)
 {
 	if (_fmt == IFMT_YAML)
-		tbuf_printf (_out, "---"CRLF);
+		vbuf_printf (_out, "---"CRLF);
 }
 
 static void
-end (struct tbuf* _out, u8 _fmt)
+end (struct vbuf* _out, u8 _fmt)
 {
 	if (_fmt == IFMT_YAML)
-		tbuf_printf (_out, "..."CRLF);
+		vbuf_printf (_out, "..."CRLF);
 	else
-		tbuf_printf (_out, "END"CRLF);
+		vbuf_printf (_out, "END"CRLF);
 
 	//
 	// Хак для сборки с clang
@@ -94,27 +93,27 @@ end (struct tbuf* _out, u8 _fmt)
 }
 
 static void
-msg (struct tbuf* _out, const char* _code, const char* _msg)
+msg (struct vbuf* _out, const char* _code, const char* _msg)
 {
 	assert (_out);
 	assert (_code);
 
 	start (_out, IFMT_YAML);
-	tbuf_printf (_out, "%s%s%s" CRLF, _code, _msg ? ": " : "", _msg ? _msg : "");
+	vbuf_printf (_out, "%s%s%s" CRLF, _code, _msg ? ": " : "", _msg ? _msg : "");
 	end (_out, IFMT_YAML);
 }
 
 static void
-ok (struct tbuf* _out, const char* _msg)
+ok (struct vbuf* _out, const char* _msg)
 {
 	msg (_out, "ok", _msg);
 }
 
 static void
-fail (struct tbuf* _out, const struct tbuf* _err)
+fail (struct vbuf* _out, const char* _err, int _len)
 {
 	start (_out, IFMT_YAML);
-	tbuf_printf (_out, "fail:%.*s" CRLF, (int)tbuf_len(_err), (char*)_err->ptr);
+	vbuf_printf (_out, "fail:%.*s" CRLF, _len, _err);
 	end (_out, IFMT_YAML);
 }
 
@@ -123,7 +122,7 @@ fail (struct tbuf* _out, const struct tbuf* _err)
  * @brief Запустить заданный LUA код
  */
 static void
-exec_lua (const char* _code, int _len, struct tbuf* _out)
+exec_lua (const char* _code, int _len, struct vbuf* _out)
 {
 	assert (_code);
 	assert (_out);
@@ -131,7 +130,7 @@ exec_lua (const char* _code, int _len, struct tbuf* _out)
 
 	if (!cfg.admin_exec_lua)
 	{
-		tbuf_printf (_out, "error: command is disabled" CRLF);
+		vbuf_printf (_out, "error: command is disabled" CRLF);
 		return;
 	}
 
@@ -147,9 +146,10 @@ exec_lua (const char* _code, int _len, struct tbuf* _out)
 	//
 	// Формируем C-строку завершённую '\0'
 	//
-	struct tbuf code = TBUF (NULL, 0, fiber->pool);
-	tbuf_append (&code, _code, _len);
-	tbuf_putc   (&code, '\0');
+	struct vbuf code;
+	vbuf_rwpool (&code, fiber->pool);
+	vbuf_append (&code, _code, _len);
+	vbuf_putc   (&code, '\0');
 
 	//
 	// Компилируем LUA код и помещаем его как функцию без параметров
@@ -170,12 +170,12 @@ exec_lua (const char* _code, int _len, struct tbuf* _out)
 	switch (r)
 	{
 		case LUA_ERRSYNTAX:
-			tbuf_printf (_out, "error: syntax, %s" CRLF, lua_tostring (L, -1));
+			vbuf_printf (_out, "error: syntax, %s" CRLF, lua_tostring (L, -1));
 			lua_settop (L, top);
 			return;
 
 		case LUA_ERRMEM:
-			tbuf_printf (_out, "error: memory, %s" CRLF, lua_tostring (L, -1));
+			vbuf_printf (_out, "error: memory, %s" CRLF, lua_tostring (L, -1));
 			lua_settop (L, top);
 			return;
 
@@ -193,14 +193,14 @@ exec_lua (const char* _code, int _len, struct tbuf* _out)
 	}
 	@catch (Error* e)
 	{
-		tbuf_printf (_out, "error: %s" CRLF, [e reason]);
+		vbuf_printf (_out, "error: %s" CRLF, [e reason]);
 		lua_settop (L, top);
 		[e release];
 		return;
 	}
 	@catch (...)
 	{
-		tbuf_append_lit (_out, "error: unknown" CRLF);
+		vbuf_append_lit (_out, "error: unknown" CRLF);
 		lua_settop (L, top);
 		return;
 	}
@@ -214,8 +214,8 @@ exec_lua (const char* _code, int _len, struct tbuf* _out)
 		const char* rs = lua_tolstring (L, -1, &len);
 		if (rs && (len > 0))
 		{
-			tbuf_append     (_out, rs, len);
-			tbuf_append_lit (_out, CRLF);
+			vbuf_append     (_out, rs, len);
+			vbuf_append_lit (_out, CRLF);
 		}
 	}
 
@@ -224,7 +224,7 @@ exec_lua (const char* _code, int _len, struct tbuf* _out)
 #endif
 
 static void
-log_level (struct tbuf* _out, const char* _strstart, const char* _strend, int _diff)
+log_level (struct vbuf* _out, const char* _strstart, const char* _strend, int _diff)
 {
 	static const char* too_long  = "too long source";
 	static const char* not_found = "unknown source";
@@ -232,7 +232,7 @@ log_level (struct tbuf* _out, const char* _strstart, const char* _strend, int _d
 	int len = _strend ? (_strend - _strstart) : (int)strlen (_strstart);
 	if (len > 64)
 	{
-		fail (_out, &TBUF (too_long, sizeof (too_long) - 1, NULL));
+		fail (_out, too_long, sizeof (too_long) - 1);
 	}
 	else
 	{
@@ -242,7 +242,7 @@ log_level (struct tbuf* _out, const char* _strstart, const char* _strend, int _d
 		if (say_level_source (filename, _diff))
 			ok (_out, NULL);
 		else
-			fail (_out, &TBUF (not_found, sizeof (not_found) - 1, NULL));
+			fail (_out, not_found, sizeof (not_found) - 1);
 	}
 }
 
@@ -344,16 +344,18 @@ admin_getline (net_io* _io)
 {
 	assert (_io);
 
+	struct vbuf* rbuf = net_io_rbuf (_io);
+
 	//
 	// Проверяем не только наличие данных в буфере, но и подключение
 	// клиента к сервису, так как отсутствие такого подключения является
 	// признаком принудительного закрытия соединения с клиентом (например
 	// при остановке сервиса)
 	//
-	if (net_ingress_service ((net_ingress*)_io) && (tbuf_len (&net_io_rbuf (_io)->buf) > 0))
+	if (net_ingress_service ((net_ingress*)_io) && (vbuf_len (rbuf) > 0))
 	{
-		char* ptr = net_io_rbuf (_io)->buf.ptr;
-		char* end = net_io_rbuf (_io)->buf.end;
+		char* ptr = rbuf->ptr;
+		char* end = rbuf->end;
 		while ((ptr != end) && (*ptr != '\r') && (*ptr != '\n'))
 			++ptr;
 
@@ -384,7 +386,7 @@ admin_preprocess (net_service* _s _unused_, net_io* _io)
 	// То есть приём входящего соединения (без данных) будет обработан максимально
 	// быстро и воркеры без необходимости запускаться не будут
 	//
-	return (tbuf_len (&net_io_rbuf (_io)->buf) != 0) ? NET_SERVICE_POSTPROCESS : 0;
+	return (vbuf_len (net_io_rbuf (_io)) > 0) ? NET_SERVICE_POSTPROCESS : 0;
 }
 
 /**
@@ -403,7 +405,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 {
 	assert (_s);
 	assert (_io);
-	assert (tbuf_len (&net_io_rbuf (_io)->buf) != 0);
+	assert (vbuf_len (net_io_rbuf (_io)) != 0);
 
 	//
 	// Получение состояния клиента (при подключении клиента состояние создаётся,
@@ -414,7 +416,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 	//
 	// Проверяем признак закрытия соединения Ctrl-D
 	//
-	if (*(char*)(net_io_rbuf (_io)->buf.ptr) == 0x04/*Ctrl-D*/)
+	if (*(char*)(net_io_rbuf (_io)->ptr) == 0x04/*Ctrl-D*/)
 	{
 		say_info ("%s: got Ctrl-D, closing connection", __func__);
 
@@ -441,18 +443,19 @@ admin_postprocess (net_service* _s, net_io* _io)
 		// fiber_gc, то каждый раз инициализируем буфер заново, а не сбрасываем
 		// его (fiber_gc может очистить память буфера)
 		//
-		struct tbuf out = TBUF (NULL, 0, fiber->pool);
+		struct vbuf out;
+		vbuf_rwpool (&out, fiber->pool);
 
 		//
 		// Заменяем все '\r' и '\n' на '\0' и находим конец буфера или начало
 		// следующего запроса
 		//
-		while ((pe != net_io_rbuf (_io)->buf.end) && ((*pe == '\r') || (*pe == '\n')))
+		while ((pe != net_io_rbuf (_io)->end) && ((*pe == '\r') || (*pe == '\n')))
 			*(pe++) = '\0';
 		//
 		// Извлекаем весь запрос из входного буфера (включая все '\0')
 		//
-		char* p = read_bytes (&net_io_rbuf (_io)->buf, (void*)pe - net_io_rbuf (_io)->buf.ptr);
+		char* p = vbuf_read_bytes (net_io_rbuf (_io), (void*)pe - net_io_rbuf (_io)->ptr);
 		//
 		// Ищем конец запроса пропуская все '\0'
 		//
@@ -488,7 +491,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 					//
 					// Снова выводим промпт
 					//
-					tbuf_append_lit (&out, "> ");
+					vbuf_append_lit (&out, "> ");
 				}
 
 				//
@@ -513,7 +516,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 				%%{
 					action show_configuration {
 						start (&out, IFMT_YAML);
-						tbuf_append_lit (&out, "configuration:"CRLF);
+						vbuf_append_lit (&out, "configuration:"CRLF);
 
 						char* key;
 						char* value;
@@ -522,12 +525,12 @@ admin_postprocess (net_service* _s, net_io* _io)
 						{
 							if (value)
 							{
-								tbuf_printf (&out, "  %s: \"%s\""CRLF, key, value);
+								vbuf_printf (&out, "  %s: \"%s\""CRLF, key, value);
 								free (value);
 							}
 							else
 							{
-								tbuf_printf (&out, "  %s: (null)"CRLF, key);
+								vbuf_printf (&out, "  %s: (null)"CRLF, key);
 							}
 						}
 
@@ -556,7 +559,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 
 					action help {
 						start (&out, IFMT_YAML);
-						tbuf_append (&out, help, sizeof (help) - 1);
+						vbuf_append (&out, help, sizeof (help) - 1);
 						end (&out, IFMT_YAML);
 					}
 
@@ -602,7 +605,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 						//
 						// Выводим подсказку и промпт
 						//
-						tbuf_append_lit (&out, "-- lua repl, type ### to exit" CRLF "> ");
+						vbuf_append_lit (&out, "-- lua repl, type ### to exit" CRLF "> ");
 						//
 						// Переводим клиента в режим обработки потока LUA-команд
 						//
@@ -612,7 +615,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 
 					action reload_configuration {
 						if (reload_cfg () < 0)
-							fail (&out, &TBUF (cfg_err, cfg_err_len, NULL));
+							fail (&out, cfg_err, cfg_err_len);
 						else
 							ok (&out, NULL);
 					}
@@ -635,7 +638,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 						else
 						{
 							const char* e = strerror_o (errno);
-							fail (&out, &TBUF (e, strlen (e), NULL));
+							fail (&out, e, strlen (e));
 						}
 					}
 
@@ -711,7 +714,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 			if (p != pe)
 			{
 				start (&out, IFMT_YAML);
-				tbuf_append (&out, unknown_command, sizeof (unknown_command) - 1);
+				vbuf_append (&out, unknown_command, sizeof (unknown_command) - 1);
 				end (&out, IFMT_YAML);
 			}
 		}
@@ -719,12 +722,12 @@ admin_postprocess (net_service* _s, net_io* _io)
 		//
 		// Если нет данных для ответа, то сообщаем об ошибке
 		//
-		if (tbuf_len (&out) == 0)
+		if (vbuf_len (&out) == 0)
 			msg (&out, "warn", "empty output, check command typing");
 		//
 		// Копируем ответ на запрос в выходной буфер
 		//
-		net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, tbuf_len (&out));
+		net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
 		//
 		// Если накоплены какие-то данные то запускаем их отправку клиенту
 		// чтобы пока мы ждём завершения какой-либо операции данные уже

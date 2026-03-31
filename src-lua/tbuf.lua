@@ -1,6 +1,9 @@
 --
 -- LUA-интерфейс к подсистеме работы с динамическими буферами
 --
+-- Буфер в LUA остался со старым названием, но базируется на новой реализации
+-- более приспособленной для работы с LUA.
+--
 
 --
 -- Пакет определений модуля, возвращаемый функцией require
@@ -15,90 +18,91 @@ local __M = {}
 local ffi = require ("ffi")
 
 --
--- C-объявления для работы с динамическим буфером
+-- C-объявления для работы с динамическим буфером. Должно полностью
+-- совпадать с объявления vbuf в vbuf.h
 --
 -- Объявление структуры нужно только для резервирования места, работа с
 -- полем end выполняется через C-функции, поэтому проблем с совпадением
 -- имени поля и служебного слова языка LUA не возникает.
 --
--- Разрешено обращение к полям tbuf.ptr и tbuf.free напрямую, но только
+-- Разрешено обращение к полям vbuf.ptr и vbuf.free напрямую, но только
 -- для чтения. Модифицировать эти поля не разрешается.
 --
 ffi.cdef[[
-	struct palloc_pool;
-	struct tbuf
+	struct vbuf
 	{
 		void* ptr;
 		void* end;
 		uint32_t free;
-		struct palloc_pool* pool;
+		void* mem;
+		int (*ensure) (struct vbuf*, int _add);
 	};
 
 	long long strtoll (const char* b, char** e, int base);
 	unsigned long long strtoull (const char* b, char** e, int base);
 
-	void luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, int _size);
-	void luaO_tbuf_rwinit (struct tbuf* _b);
-	void luaO_tbuf_destroy (struct tbuf* _b);
+	void luaO_vbuf_roinit (struct vbuf* _b, const void* _ptr, int _size);
+	void luaO_vbuf_rwinit (struct vbuf* _b);
+	void luaO_vbuf_fxinit (struct vbuf* _b, void* _ptr, int _size);
 
-	int luaO_tbuf_len (struct tbuf* _b);
-	int luaO_tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz);
+	int luaO_vbuf_find (struct vbuf* _b, int _i, const void* _p, int _sz);
 
-	int tbuf_enough (struct tbuf* _e, int _required);
-	void tbuf_willneed (struct tbuf* _b, int _required);
+	void vbuf_destroy (struct vbuf* _b);
+	int vbuf_len (struct vbuf* _b);
+	void vbuf_can_read (struct vbuf* _b, int _n);
+	void vbuf_read_atend (struct vbuf* _b, const char* _e);
 
-	void* tbuf_append (struct tbuf* _b, const void* _data, int _len);
+	bool vbuf_enough (struct vbuf* _e, int _req);
+	void vbuf_ensure (struct vbuf* _b, int _req);
+	void vbuf_reset (struct vbuf *_b);
 
-	void write_u8  (struct tbuf* _b, u8  _v);
-	void write_u16 (struct tbuf* _b, u16 _v);
-	void write_u32 (struct tbuf* _b, u32 _v);
-	void write_u64 (struct tbuf* _b, u64 _v);
+	void* vbuf_append (struct vbuf* _b, const void* _data, int _len);
 
-	void write_i8  (struct tbuf* _b, i8  _v);
-	void write_i16 (struct tbuf* _b, i16 _v);
-	void write_i32 (struct tbuf* _b, i32 _v);
-	void write_i64 (struct tbuf* _b, i64 _v);
+	void* vbuf_read_bytes (struct vbuf* _b, u32 _n);
+	u32 vbuf_read_varint32 (struct tbuf* _b);
 
-	void write_varint32 (struct tbuf* _b, u32 _v);
+	u8  vbuf_read_u8  (struct vbuf* _b);
+	u16 vbuf_read_u16 (struct vbuf* _b);
+	u32 vbuf_read_u32 (struct vbuf* _b);
+	u64 vbuf_read_u64 (struct vbuf* _b);
 
-	void write_field_u8  (struct tbuf* _b, u8  _v);
-	void write_field_u16 (struct tbuf* _b, u16 _v);
-	void write_field_u32 (struct tbuf* _b, u32 _v);
-	void write_field_u64 (struct tbuf* _b, u64 _v);
+	i8  vbuf_read_i8  (struct vbuf* _b);
+	i16 vbuf_read_i16 (struct vbuf* _b);
+	i32 vbuf_read_i32 (struct vbuf* _b);
+	i64 vbuf_read_i64 (struct vbuf* _b);
 
-	void write_field_i8  (struct tbuf* _b, i8  _v);
-	void write_field_i16 (struct tbuf* _b, i16 _v);
-	void write_field_i32 (struct tbuf* _b, i32 _v);
-	void write_field_i64 (struct tbuf* _b, i64 _v);
+	u8  vbuf_read_fu8  (struct vbuf* _b);
+	u16 vbuf_read_fu16 (struct vbuf* _b);
+	u32 vbuf_read_fu32 (struct vbuf* _b);
+	u64 vbuf_read_fu64 (struct vbuf* _b);
 
-	void write_field_s (struct tbuf* _b, const u8* _s, u32 _n);
+	i8  vbuf_read_fi8  (struct vbuf* _b);
+	i16 vbuf_read_fi16 (struct vbuf* _b);
+	i32 vbuf_read_fi32 (struct vbuf* _b);
+	i64 vbuf_read_fi64 (struct vbuf* _b);
 
-	void read_must_have (struct tbuf* _b, i32 _n);
-	void read_must_end (struct tbuf* _b, const char* _e);
+	void vbuf_write_varint32 (struct vbuf* _b, u32 _v);
+	void vbuf_write_fs (struct vbuf* _b, const u8* _s, u32 _n);
 
-	u8  luaO_read_u8  (struct tbuf* _b);
-	u16 luaO_read_u16 (struct tbuf* _b);
-	u32 luaO_read_u32 (struct tbuf* _b);
-	u64 luaO_read_u64 (struct tbuf* _b);
+	void vbuf_write_u8  (struct vbuf* _b, u8  _v);
+	void vbuf_write_u16 (struct vbuf* _b, u16 _v);
+	void vbuf_write_u32 (struct vbuf* _b, u32 _v);
+	void vbuf_write_u64 (struct vbuf* _b, u64 _v);
 
-	i8  luaO_read_i8  (struct tbuf* _b);
-	i16 luaO_read_i16 (struct tbuf* _b);
-	i32 luaO_read_i32 (struct tbuf* _b);
-	i64 luaO_read_i64 (struct tbuf* _b);
+	void vbuf_write_i8  (struct vbuf* _b, i8  _v);
+	void vbuf_write_i16 (struct vbuf* _b, i16 _v);
+	void vbuf_write_i32 (struct vbuf* _b, i32 _v);
+	void vbuf_write_i64 (struct vbuf* _b, i64 _v);
 
-	u8  read_field_u8  (struct tbuf* _b);
-	u16 read_field_u16 (struct tbuf* _b);
-	u32 read_field_u32 (struct tbuf* _b);
-	u64 read_field_u64 (struct tbuf* _b);
+	void vbuf_write_fu8  (struct vbuf* _b, u8  _v);
+	void vbuf_write_fu16 (struct vbuf* _b, u16 _v);
+	void vbuf_write_fu32 (struct vbuf* _b, u32 _v);
+	void vbuf_write_fu64 (struct vbuf* _b, u64 _v);
 
-	i8  read_field_i8  (struct tbuf* _b);
-	i16 read_field_i16 (struct tbuf* _b);
-	i32 read_field_i32 (struct tbuf* _b);
-	i64 read_field_i64 (struct tbuf* _b);
-
-	u32 read_varint32 (struct tbuf* _b);
-
-	void* read_bytes (struct tbuf* _b, u32 _n);
+	void vbuf_write_fi8  (struct vbuf* _b, i8  _v);
+	void vbuf_write_fi16 (struct vbuf* _b, i16 _v);
+	void vbuf_write_fi32 (struct vbuf* _b, i32 _v);
+	void vbuf_write_fi64 (struct vbuf* _b, i64 _v);
 ]]
 
 --
@@ -121,30 +125,30 @@ local __tbuf_op = {
 	-- Данный метод может вызываться только для неинициализированных буферов или
 	-- для буферов, которые ранее были инициализированы только для чтения.
 	--
-	roinit = ffi.C.luaO_tbuf_roinit,
+	roinit = ffi.C.luaO_vbuf_roinit,
 
 	--
-	-- Инициализация буфера для чтения/записи данных
+	-- Инициализация буфера для чтения/записи данных с произвольным размером
+	-- буфера (в пределах максимально допустимого размера)
 	--
 	-- Данный метод может вызываться только для неинициализированных буферов
-	-- или для буферов, которые ранее были инициализированы для чтения/записи.
+	-- или для буферов, которые ранее были инициализированы для чтения/записи
+	-- любым способом.
 	--
-	-- Помимо очистки буфер привязывается к пулу памяти текущей нити и освобождает
-	-- ссылку на ранее использованный пул. Такая схема позволяет освобождать
-	-- память, которая связана с "зомби"-пулами. Так как такие пулы не чистятся,
-	-- то если оставить буфер привязанным к ним, то память в итоге переполнится.
+	rwinit = ffi.C.luaO_vbuf_rwinit,
+
 	--
-	-- Например при старте программы запускаются LUA-скрипты создающие глобальные
-	-- буфера, которые потом просто переиспользуются. Поскольку это выполняется
-	-- в нити, которая потом переходит в статус "зомби", то связанный с ней пул
-	-- памяти так же становится "зомби" и отключается от неё. Если все так и
-	-- оставить, то такой буфер при использовании постепенно переполнит этот
-	-- пул и программа упадёт после выжирания всей свободной памяти. Для того,
-	-- чтобы этого не происходило перед каждым использованием такого буфера для
-	-- него вызывается reset и он перепривязывается к новому пулу памяти, а от
-	-- предыдущего отключается.
+	-- Инициализация буфера для чтения/записи данных с заданным блоком памяти
 	--
-	rwinit = ffi.C.luaO_tbuf_rwinit,
+	-- Блок памяти, который задан для буфера не копируется и не захватывается.
+	-- Внешний код должен гарантировать, что он будет существовать пока
+	-- используется данный буфер.
+	--
+	-- Данный метод может вызываться только для неинициализированных буферов
+	-- или для буферов, которые ранее были инициализированы для чтения/записи
+	-- любым способом.
+	--
+	fxinit = ffi.C.luaO_vbuf_fxinit,
 
 	--
 	-- Явное разрушение буфера
@@ -154,7 +158,7 @@ local __tbuf_op = {
 	-- перед завершением работы с ним. Это позволяет максимально быстро
 	-- освободить используемые им ресурсы.
 	--
-	destroy = ffi.C.luaO_tbuf_destroy,
+	destroy = ffi.C.vbuf_destroy,
 
 	--
 	-- Полная очистка буфера
@@ -163,7 +167,7 @@ local __tbuf_op = {
 	-- буфер. После destroy буфер необходимо сначала снова инициализировать, без
 	-- этого его использование невозможно
 	--
-	reset = ffi.C.luaO_tbuf_rwinit,
+	reset = ffi.C.vbuf_reset,
 
 	--
 	-- Текущий размер актуальной области данных в буфере
@@ -171,7 +175,7 @@ local __tbuf_op = {
 	-- Функции data () нет, предлагается использовать прямое обращение к полю
 	-- буфера ptr. Это не намного, но все же ускоряет работу
 	--
-	len = ffi.C.luaO_tbuf_len,
+	len = ffi.C.vbuf_len,
 
 	--
 	-- Проверить возможность распределить в буфере заданный объём памяти
@@ -187,12 +191,12 @@ local __tbuf_op = {
 	-- Возвращает 1, если в буфере может быть распределён заданный объём
 	-- памяти и 0 -- если нет.
 	--
-	enough = ffi.C.tbuf_enough,
+	enough = ffi.C.vbuf_enough,
 
 	--
 	-- Гарантировать, что в буфере есть заданный объём свободной памяти
 	--
-	willneed = ffi.C.tbuf_willneed,
+	willneed = ffi.C.vbuf_ensure,
 
 	--
 	-- Проверить, что буфер имеет не менее чем заданное количество данных
@@ -201,7 +205,7 @@ local __tbuf_op = {
 	-- Параметром данного метода выступает количество байт, которое должно
 	-- быть в буфере.
 	--
-	have = ffi.C.read_must_have,
+	have = ffi.C.vbuf_can_read,
 
 	--
 	-- Проверить что буфер пуст и если это не так, то выбросить исключение
@@ -209,7 +213,7 @@ local __tbuf_op = {
 	-- Параметром данного метода опционально выступае строка -- сообщение
 	-- об ошибке.
 	--
-	atend = ffi.C.read_must_end,
+	atend = ffi.C.vbuf_read_atend,
 
 	--
 	-- Возврат указателя на новый блок памяти в буфере заданного размера
@@ -223,7 +227,7 @@ local __tbuf_op = {
 	-- невалидным.
 	--
 	need = function (_self, _xbytes)
-		return ffi.C.tbuf_append (_self, NULL, _xbytes);
+		return ffi.C.vbuf_append (_self, NULL, _xbytes);
 	end,
 
 	--
@@ -249,28 +253,28 @@ local __tbuf_op = {
 			_i = 0
 		end
 
-		return ffi.C.luaO_tbuf_find (_self, _i, _s, #_s)
+		return ffi.C.luaO_vbuf_find (_self, _i, _s, #_s)
 	end,
 
 	--
 	-- Записать в буфер число как 8-битное целое без знака
 	--
 	u8 = function(_self, _i)
-		ffi.C.write_u8 (_self, tonumber (_i))
+		ffi.C.vbuf_write_u8 (_self, tonumber (_i))
 	end,
 
 	--
 	-- Записать в буфер число как 16-битное целое без знака
 	--
 	u16 = function (_self, _i)
-		ffi.C.write_u16 (_self, tonumber (_i))
+		ffi.C.vbuf_write_u16 (_self, tonumber (_i))
 	end,
 
 	--
 	-- Записать в буфер число как 32-битное целое без знака
 	--
 	u32 = function (_self, _i)
-		ffi.C.write_u32 (_self, tonumber (_i))
+		ffi.C.vbuf_write_u32 (_self, tonumber (_i))
 	end,
 
 	--
@@ -281,28 +285,28 @@ local __tbuf_op = {
 			_i = ffi.C.strtoull (_i, NULL, 10)
 		end
 
-		ffi.C.write_u64 (_self, _i)
+		ffi.C.vbuf_write_u64 (_self, _i)
 	end,
 
 	--
 	-- Записать в буфер число как 8-битное целое со знаком
 	--
 	i8 = function(_self, _i)
-		ffi.C.write_i8 (_self, tonumber (_i))
+		ffi.C.vbuf_write_i8 (_self, tonumber (_i))
 	end,
 
 	--
 	-- Записать в буфер число как 16-битное целое со знаком
 	--
 	i16 = function (_self, _i)
-		ffi.C.write_i16 (_self, tonumber (_i))
+		ffi.C.vbuf_write_i16 (_self, tonumber (_i))
 	end,
 
 	--
 	-- Записать в буфер число как 32-битное целое со знаком
 	--
 	i32 = function (_self, _i)
-		ffi.C.write_i32 (_self, tonumber (_i))
+		ffi.C.vbuf_write_i32 (_self, tonumber (_i))
 	end,
 
 	--
@@ -313,54 +317,54 @@ local __tbuf_op = {
 			_i = ffi.C.strtoll (_i, NULL, 10)
 		end
 
-		ffi.C.write_i64 (_self, _i)
+		ffi.C.vbuf_write_i64 (_self, _i)
 	end,
 
 	--
 	-- Записать в буфер произвольную строку
 	--
 	string = function (_self, _s)
-		ffi.C.tbuf_append (_self, _s, #_s)
+		ffi.C.vbuf_append (_self, _s, #_s)
 	end,
 
 	--
 	-- Записать в буфер данные, заданные указателем и размером
 	--
-	raw = ffi.C.tbuf_append,
+	raw = ffi.C.vbuf_append,
 
 	--
 	-- Записать в буфер число с кодированием его в BER-формате
 	--
 	ber = function (_self, _i)
-		ffi.C.write_varint32 (_self, tonumber (_i))
+		ffi.C.vbuf_write_varint32 (_self, tonumber (_i))
 	end,
 
 	--
 	-- Записать в буфер число с кодированием его в BER-формате
 	--
 	varint32 = function (_self, _i)
-		ffi.C.write_varint32 (_self, tonumber (_i))
+		ffi.C.vbuf_write_varint32 (_self, tonumber (_i))
 	end,
 
 	--
 	-- Записать в буфер пару {размер числа в BER-формате, значение числа}
 	--
 	field_u8 = function (_self, _i)
-		ffi.C.write_field_u8 (_self, tonumber (_i))
+		ffi.C.vbuf_write_fu8 (_self, tonumber (_i))
 	end,
 
 	--
 	-- Записать в буфер пару {размер числа в BER-формате, значение числа}
 	--
 	field_u16 = function (_self, _i)
-		ffi.C.write_field_u16 (_self, tonumber (_i))
+		ffi.C.vbuf_write_fu16 (_self, tonumber (_i))
 	end,
 
 	--
 	-- Записать в буфер пару {размер числа в BER-формате, значение числа}
 	--
 	field_u32 = function (_self, _i)
-		ffi.C.write_field_u32 (_self, tonumber (_i))
+		ffi.C.vbuf_write_fu32 (_self, tonumber (_i))
 	end,
 
 	--
@@ -371,28 +375,28 @@ local __tbuf_op = {
 			_i = ffi.C.strtoull (_i, NULL, 10)
 		end
 
-		ffi.C.write_field_u64 (_self, _i)
+		ffi.C.vbuf_write_fu64 (_self, _i)
 	end,
 
 	--
 	-- Записать в буфер пару {размер числа в BER-формате, значение числа}
 	--
 	field_i8 = function (_self, _i)
-		ffi.C.write_field_i8 (_self, tonumber (_i))
+		ffi.C.vbuf_write_fi8 (_self, tonumber (_i))
 	end,
 
 	--
 	-- Записать в буфер пару {размер числа в BER-формате, значение числа}
 	--
 	field_i16 = function (_self, _i)
-		ffi.C.write_field_i16 (_self, tonumber (_i))
+		ffi.C.vbuf_write_fi16 (_self, tonumber (_i))
 	end,
 
 	--
 	-- Записать в буфер пару {размер числа в BER-формате, значение числа}
 	--
 	field_i32 = function (_self, _i)
-		ffi.C.write_field_i32 (_self, tonumber (_i))
+		ffi.C.vbuf_write_fi32 (_self, tonumber (_i))
 	end,
 
 	--
@@ -403,7 +407,7 @@ local __tbuf_op = {
 			_i = ffi.C.strtoll (_i, NULL, 10)
 		end
 
-		ffi.C.write_field_i64 (_self, _i)
+		ffi.C.vbuf_write_fi64 (_self, _i)
 	end,
 
 	--
@@ -411,55 +415,55 @@ local __tbuf_op = {
 	-- блок данных}
 	--
 	field = function (_self, _s)
-		ffi.C.write_field_s (_self, _s, #_s)
+		ffi.C.vbuf_write_fs (_self, _s, #_s)
 	end,
 
 	--
 	-- Записать в буфер пару {размер данных в BER-формате, данные}
 	--
 	field_raw = function (_self, _s, _ln)
-		ffi.C.write_field_s (_self, _s, _ln)
+		ffi.C.vbuf_write_fs (_self, _s, _ln)
 	end,
 
 	--
 	-- Прочитать из буфера 8-битное целое без знака
 	--
-	read_u8 = ffi.C.luaO_read_u8,
+	read_u8 = ffi.C.vbuf_read_u8,
 
 	--
 	-- Прочитать из буфера 16-битное целое без знака
 	--
-	read_u16 = ffi.C.luaO_read_u16,
+	read_u16 = ffi.C.vbuf_read_u16,
 
 	--
 	-- Прочитать из буфера 32-битное целое без знака
 	--
-	read_u32 = ffi.C.luaO_read_u32,
+	read_u32 = ffi.C.vbuf_read_u32,
 
 	--
 	-- Прочитать из буфера 64-битное целое без знака
 	--
-	read_u64 = ffi.C.luaO_read_u64,
+	read_u64 = ffi.C.vbuf_read_u64,
 
 	--
 	-- Прочитать из буфера 8-битное целое со знаком
 	--
-	read_i8 = ffi.C.luaO_read_i8,
+	read_i8 = ffi.C.vbuf_read_i8,
 
 	--
 	-- Прочитать из буфера 16-битное целое со знаком
 	--
-	read_i16 = ffi.C.luaO_read_i16,
+	read_i16 = ffi.C.vbuf_read_i16,
 
 	--
 	-- Прочитать из буфера 32-битное целое со знаком
 	--
-	read_i32 = ffi.C.luaO_read_i32,
+	read_i32 = ffi.C.vbuf_read_i32,
 
 	--
 	-- Прочитать из буфера 64-битное целое со знаком
 	--
-	read_i64 = ffi.C.luaO_read_i64,
+	read_i64 = ffi.C.vbuf_read_i64,
 
 	--
 	-- Прочитать из буфера блок данных заданного размера
@@ -473,7 +477,7 @@ local __tbuf_op = {
 			_n = _self:len ()
 		end
 
-		return ffi.C.read_bytes (_self, _n)
+		return ffi.C.vbuf_read_bytes (_self, _n)
 	end,
 
 	--
@@ -485,7 +489,7 @@ local __tbuf_op = {
 			_n = _self:len ()
 		end
 
-		return ffi.string (ffi.C.read_bytes (_self, _n), _n)
+		return ffi.string (ffi.C.vbuf_read_bytes (_self, _n), _n)
 	end,
 
 	--
@@ -501,7 +505,7 @@ local __tbuf_op = {
 			_n = _self:len ()
 		end
 
-		return tbuf.ronew (ffi.C.read_bytes (_self, _n), _n)
+		return tbuf.ronew (ffi.C.vbuf_read_bytes (_self, _n), _n)
 	end,
 
 	--
@@ -512,86 +516,86 @@ local __tbuf_op = {
 			_n = _self:len ()
 		end
 
-		ffi.C.read_bytes (_self, _n)
+		ffi.C.vbuf_read_bytes (_self, _n)
 	end,
 
 	--
 	-- Прочитать из буфера 8-битное целое без знака, записанное в виде
 	-- пары {размер в BER-формате, значение}
 	--
-	read_field_u8 = ffi.C.read_field_u8,
+	read_field_u8 = ffi.C.vbuf_read_fu8,
 
 	--
 	-- Прочитать из буфера 16-битное целое без знака, записанное в виде
 	-- пары {размер в BER-формате, значение}
 	--
-	read_field_u16 = ffi.C.read_field_u16,
+	read_field_u16 = ffi.C.vbuf_read_fu16,
 
 	--
 	-- Прочитать из буфера 32-битное целое без знака, записанное в виде
 	-- пары {размер в BER-формате, значение}
 	--
-	read_field_u32 = ffi.C.read_field_u32,
+	read_field_u32 = ffi.C.vbuf_read_fu32,
 
 	--
 	-- Прочитать из буфера 64-битное целое без знака, записанное в виде
 	-- пары {размер в BER-формате, значение}
 	--
-	read_field_u64 = ffi.C.read_field_u64,
+	read_field_u64 = ffi.C.vbuf_read_fu64,
 
 	--
 	-- Прочитать из буфера 8-битное целое со знаком, записанное в виде
 	-- пары {размер в BER-формате, значение}
 	--
-	read_field_i8 = ffi.C.read_field_i8,
+	read_field_i8 = ffi.C.vbuf_read_fi8,
 
 	--
 	-- Прочитать из буфера 16-битное целое со знаком, записанное в виде
 	-- пары {размер в BER-формате, значение}
 	--
-	read_field_i16 = ffi.C.read_field_i16,
+	read_field_i16 = ffi.C.vbuf_read_fi16,
 
 	--
 	-- Прочитать из буфера 32-битное целое со знаком, записанное в виде
 	-- пары {размер в BER-формате, значение}
 	--
-	read_field_i32 = ffi.C.read_field_i32,
+	read_field_i32 = ffi.C.vbuf_read_fi32,
 
 	--
 	-- Прочитать из буфера 64-битное целое со знаком, записанное в виде
 	-- пары {размер в BER-формате, значение}
 	--
-	read_field_i64 = ffi.C.read_field_i64,
+	read_field_i64 = ffi.C.vbuf_read_fi64,
 
 	--
 	-- Прочитать 32-х битное целое без знака, закодированное в BER-формате
 	--
-	read_ber = ffi.C.read_varint32,
+	read_ber = ffi.C.vbuf_read_varint32,
 
 	--
 	-- Прочитать 32-х битное целое без знака, закодированное в BER-формате
 	--
-	read_varint32 = ffi.C.read_varint32,
+	read_varint32 = ffi.C.vbuf_read_varint32,
 
 	--
 	-- Прочитать из буфера поле как бинарную строку
 	--
 	read_field_string = function (_self)
-		return read_string (_self, read_varint32 (_self));
+		return _self:read_string (_self:read_varint32 ());
 	end,
 
 	--
 	-- Вернуть поле как буфер
 	--
 	read_field_tbuf = function (_self)
-		return read_tbuf (_self, read_varint32 (_self))
+		return _self:read_tbuf (_self:read_varint32 ())
 	end,
 
 	--
 	-- Пропустить поле в буфере
 	--
 	skip_field = function (_self)
-		skip (_self, read_varint32 (_self))
+		_self:skip (_self:read_varint32 ())
 	end,
 
 	--
@@ -613,8 +617,8 @@ local __tbuf_op = {
 	-- здесь памяти без очистки с последующим вызовом reset
 	--
 	pack = function (_self)
-		local len = ffi.C.luaO_tbuf_len (_self)
-		local ptr = ffi.C.read_bytes (_self, len);
+		local len = ffi.C.vbuf_len (_self)
+		local ptr = ffi.C.vbuf_read_bytes (_self, len);
 
 		return ptr, len
 	end
@@ -626,21 +630,30 @@ local __tbuf_op = {
 local __tbuf_mt = {
 	__index = __tbuf_op,
 	__len = function (_self) return _self:len () end,
-	__gc = ffi.C.luaO_tbuf_destroy
+	__gc = ffi.C.vbuf_destroy
 }
 
 --
 -- Тип динамического буфера
 --
-__M.tbuf_t = ffi.metatype (ffi.typeof ("struct tbuf"), __tbuf_mt)
+__M.tbuf_t = ffi.metatype (ffi.typeof ("struct vbuf"), __tbuf_mt)
 
 --
 -- Тип указателя на динамический буфер
 --
-__M.tbuf_ptr_t = ffi.typeof ("struct tbuf*")
+__M.tbuf_ptr_t = ffi.typeof ("struct vbuf*")
 
 --
--- Глобальная функция создания нового буфера Read/Write
+-- Глобальная функция создания нового буфера Read/Only
+--
+function __M.ronew (_p, _size)
+	local b = __M.tbuf_t ()
+	b:roinit (_p, _size)
+	return b
+end
+
+--
+-- Глобальная функция создания нового буфера Read/Write произвольного размера
 --
 function __M.rwnew ()
 	local b = __M.tbuf_t ()
@@ -649,11 +662,11 @@ function __M.rwnew ()
 end
 
 --
--- Глобальная функция создания нового буфера Read/Only
+-- Глобальная функция создания нового буфера Read/Write фиксированного размера
 --
-function __M.ronew (_p, _size)
+function __M.fxnew (_p, _size)
 	local b = __M.tbuf_t ()
-	b:roinit (_p, _size)
+	b:fxinit (_p, _size)
 	return b
 end
 

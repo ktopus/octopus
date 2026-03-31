@@ -17,8 +17,7 @@
 #include <fiber.h>
 #include <palloc.h>
 #include <say.h>
-#include <tbuf.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <octopus_ev.h>
 
 #include "log_io_xfile.h"

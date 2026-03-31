@@ -8,15 +8,13 @@
 #include <string.h>
 
 #include <say.h>
-#include <tbuf.h>
-#include <pickle.h>
 #include <palloc.h>
 #include <fiber.h>
 
 #include "tbuf_lua.h"
 
 void
-luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, int _size)
+luaO_vbuf_roinit (struct vbuf* _b, const void* _ptr, int _size)
 {
 	assert (_b);
 
@@ -24,23 +22,23 @@ luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, int _size)
 	// Проверяем, чтобы указатель существовал
 	//
 	if (!_ptr && (_size > 0))
-		raise_fast ("tbuf_roinit: buffer memory must exist");
+		raise_fast ("vbuf_roinit: buffer memory must exist");
 
 	//
 	// Нельзя переинициализировать буфер, который предназначен для
 	// чтения/записи
 	//
-	if (_b->pool)
-		raise_fast ("tbuf_roinit: buffer is in read/write mode");
+	if (!vbuf_isro (_b))
+		raise_fast ("vbuf_roinit: buffer in read/write mode");
 
 	//
 	// Инициализация буфера
 	//
-	*_b = TBUF (_ptr, _size, NULL);
+	vbuf_ro (_b, _ptr, _size);
 }
 
 void
-luaO_tbuf_rwinit (struct tbuf* _b)
+luaO_vbuf_rwinit (struct vbuf* _b)
 {
 	assert (_b);
 
@@ -48,60 +46,46 @@ luaO_tbuf_rwinit (struct tbuf* _b)
 	// Нельзя переинициализировать буфер, который предназначен только для
 	// чтения
 	//
-	if (_b->ptr && !_b->pool)
-		raise_fast ("tbuf_rwinit: buffer is in read only mode");
+	if (_b->ptr && vbuf_isro (_b))
+		raise_fast ("vbuf_rwinit: buffer in read only mode");
 
 	//
 	// Разрушаем текущий буфер
 	//
-	luaO_tbuf_destroy (_b);
+	vbuf_destroy (_b);
 
 	//
 	// Инициализация буфера
 	//
-	*_b = TBUF (NULL, 0, fiber->pool);
-
-	//
-	// Привязываем буфер к пулу памяти текущей нити и защищаем используемую
-	// память буфера от освобождения при сбоке мусора
-	//
-	if (_b->pool)
-	{
-		palloc_pool_ref_retain (_b->pool);
-		palloc_register_gc_root (_b->pool, _b, tbuf_gc);
-	}
+	vbuf_rwchunk (_b);
 }
 
 void
-luaO_tbuf_destroy (struct tbuf* _b)
+luaO_vbuf_fxinit (struct vbuf* _b, void* _ptr, int _size)
 {
 	assert (_b);
+	assert (_ptr && (_size > 0));
 
 	//
-	// Отключаем буфер от связанного с ним пула памяти
+	// Нельзя переинициализировать буфер, который предназначен только для
+	// чтения
 	//
-	if (_b->pool)
-	{
-		palloc_unregister_gc_root (_b->pool, _b);
-		palloc_pool_ref_release (_b->pool);
-	}
+	if (_b->ptr && vbuf_isro (_b))
+		raise_fast ("vbuf_fxinit: buffer in read only mode");
 
 	//
-	// Очистка буфера
+	// Разрушаем текущий буфер
 	//
-	*_b = TBUF (NULL, 0, NULL);
+	vbuf_destroy (_b);
+
+	//
+	// Инициализация буфера
+	//
+	vbuf_rwfixed (_b, _ptr, _size);
 }
 
 int
-luaO_tbuf_len (struct tbuf* _b)
-{
-	assert (_b);
-
-	return tbuf_len (_b);
-}
-
-int
-luaO_tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz)
+luaO_vbuf_find (struct vbuf* _b, int _i, const void* _p, int _sz)
 {
 	assert (_b);
 	assert (_i >= 0);
@@ -118,70 +102,6 @@ luaO_tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz)
 	}
 
 	return -1;
-}
-
-u8
-luaO_read_u8 (struct tbuf* _b)
-{
-	assert (_b);
-
-	return read_u8 (_b);
-}
-
-u16
-luaO_read_u16 (struct tbuf* _b)
-{
-	assert (_b);
-
-	return read_u16 (_b);
-}
-
-u32
-luaO_read_u32 (struct tbuf* _b)
-{
-	assert (_b);
-
-	return read_u32 (_b);
-}
-
-u64
-luaO_read_u64 (struct tbuf* _b)
-{
-	assert (_b);
-
-	return read_u64 (_b);
-}
-
-i8
-luaO_read_i8 (struct tbuf* _b)
-{
-	assert (_b);
-
-	return read_i8 (_b);
-}
-
-i16
-luaO_read_i16 (struct tbuf* _b)
-{
-	assert (_b);
-
-	return read_i16 (_b);
-}
-
-i32
-luaO_read_i32 (struct tbuf* _b)
-{
-	assert (_b);
-
-	return read_i32 (_b);
-}
-
-i64
-luaO_read_i64 (struct tbuf* _b)
-{
-	assert (_b);
-
-	return read_i64 (_b);
 }
 
 /**

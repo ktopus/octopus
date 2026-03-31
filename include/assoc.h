@@ -30,7 +30,7 @@
 #include <third_party/murmur_hash2.h>
 
 #include <util.h>
-#include <pickle.h>
+#include <vbuf.h>
 
 #include <stdlib.h>
 

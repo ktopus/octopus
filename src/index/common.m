@@ -564,7 +564,7 @@ gen_eq_with_addr (struct index_node* _na, struct index_node* _nb, struct index_c
 }
 
 void
-u32_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _unused_)
+u32_init_pattern (struct vbuf* _key, int _c, struct index_node* _n, void* _x _unused_)
 {
 #if INDEX_DEBUG
 	assert (_key);
@@ -581,11 +581,11 @@ u32_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _un
 
 		case 1:
 		{
-			u32 len = read_varint32 (_key);
+			u32 len = vbuf_read_varint32 (_key);
 			if (len != sizeof (u32))
 				index_raise ("key is not u32");
 
-			_n->key.u32 = read_u32 (_key);
+			_n->key.u32 = vbuf_read_u32 (_key);
 			break;
 		}
 
@@ -595,7 +595,7 @@ u32_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _un
 }
 
 void
-i32_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _unused_)
+i32_init_pattern (struct vbuf* _key, int _c, struct index_node* _n, void* _x _unused_)
 {
 #if INDEX_DEBUG
 	assert (_key);
@@ -612,11 +612,11 @@ i32_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _un
 
 		case 1:
 		{
-			u32 len = read_varint32 (_key);
+			u32 len = vbuf_read_varint32 (_key);
 			if (len != sizeof (i32))
 				index_raise ("key is not i32");
 
-			_n->key.i32 = read_i32 (_key);
+			_n->key.i32 = vbuf_read_i32 (_key);
 			break;
 		}
 
@@ -626,7 +626,7 @@ i32_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _un
 }
 
 void
-u64_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _unused_)
+u64_init_pattern (struct vbuf* _key, int _c, struct index_node* _n, void* _x _unused_)
 {
 #if INDEX_DEBUG
 	assert (_key);
@@ -643,11 +643,11 @@ u64_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _un
 
 		case 1:
 		{
-			u32 len = read_varint32 (_key);
+			u32 len = vbuf_read_varint32 (_key);
 			if (len != sizeof (u64))
 				index_raise ("key is not u64");
 
-			_n->key.u64 = read_u64 (_key);
+			_n->key.u64 = vbuf_read_u64 (_key);
 			break;
 		}
 
@@ -657,7 +657,7 @@ u64_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _un
 }
 
 void
-i64_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _unused_)
+i64_init_pattern (struct vbuf* _key, int _c, struct index_node* _n, void* _x _unused_)
 {
 #if INDEX_DEBUG
 	assert (_key);
@@ -674,11 +674,11 @@ i64_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _un
 
 		case 1:
 		{
-			u32 len = read_varint32 (_key);
+			u32 len = vbuf_read_varint32 (_key);
 			if (len != sizeof (i64))
 				index_raise ("key is not i64");
 
-			_n->key.i64 = read_i64 (_key);
+			_n->key.i64 = vbuf_read_i64 (_key);
 			break;
 		}
 
@@ -688,7 +688,7 @@ i64_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _un
 }
 
 void
-str_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _unused_)
+str_init_pattern (struct vbuf* _key, int _c, struct index_node* _n, void* _x _unused_)
 {
 #if INDEX_DEBUG
 	assert (_key);
@@ -705,11 +705,11 @@ str_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _un
 
 		case 1:
 		{
-			u32 size = read_varint32 (_key);
+			u32 size = vbuf_read_varint32 (_key);
 			if (size > 0xffff)
 				index_raise ("string key too long");
 
-			set_str_field (&_n->key, size, read_bytes (_key, size));
+			set_str_field (&_n->key, size, vbuf_read_bytes (_key, size));
 			break;
 		}
 
@@ -719,7 +719,7 @@ str_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x _un
 }
 
 void
-gen_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x)
+gen_init_pattern (struct vbuf* _key, int _c, struct index_node* _n, void* _x)
 {
 #if INDEX_DEBUG
 	assert (_key);
@@ -736,8 +736,8 @@ gen_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x)
 
 	for (int i = 0; i < _c; ++i)
 	{
-		u32   len = read_varint32 (_key);
-		void* key = read_bytes (_key, len);
+		u32   len = vbuf_read_varint32 (_key);
+		void* key = vbuf_read_bytes (_key, len);
 
 		union index_field* f = (union index_field*)(_n->bytes + ic->field[i].offset);
 		gen_set_field (f, ic->field[i].type, len, key);
@@ -1349,7 +1349,7 @@ index_conf_merge_unique (struct index_conf* _to, struct index_conf* _from)
 }
 
 void
-index_conf_write (struct tbuf* _b, struct index_conf* _ic)
+index_conf_write (struct vbuf* _b, struct index_conf* _ic)
 {
 #if INDEX_DEBUG
 	assert (_b);
@@ -1357,65 +1357,65 @@ index_conf_write (struct tbuf* _b, struct index_conf* _ic)
 #endif
 
 	char version = !_ic->notnull ? 0x10 : 0x11;
-	write_i8 (_b, version);
+	vbuf_write_i8 (_b, version);
 
-	write_i8 (_b, _ic->cardinality);
-	write_i8 (_b, _ic->type);
-	write_i8 (_b, _ic->unique);
+	vbuf_write_i8 (_b, _ic->cardinality);
+	vbuf_write_i8 (_b, _ic->type);
+	vbuf_write_i8 (_b, _ic->unique);
 	if (version >= 0x11)
-		write_i8 (_b, _ic->notnull);
+		vbuf_write_i8 (_b, _ic->notnull);
 
 	for (int i = 0; i < _ic->cardinality; ++i)
 	{
-		write_i8 (_b, _ic->field[i].index);
-		write_i8 (_b, _ic->field[i].sort_order);
-		write_i8 (_b, _ic->field[i].type);
+		vbuf_write_i8 (_b, _ic->field[i].index);
+		vbuf_write_i8 (_b, _ic->field[i].sort_order);
+		vbuf_write_i8 (_b, _ic->field[i].type);
 	}
 }
 
 void
-index_conf_read (struct tbuf* _b, struct index_conf* _ic)
+index_conf_read (struct vbuf* _b, struct index_conf* _ic)
 {
 #if INDEX_DEBUG
 	assert (_b);
 	assert (_ic);
 #endif
 
-	char version = read_i8 (_b);
+	char version = vbuf_read_i8 (_b);
 	if ((version != 0x10) && (version != 0x11))
 		index_raise ("index_conf bad version");
 
-	_ic->cardinality = read_u8 (_b);
-	_ic->type        = read_i8 (_b);
-	_ic->unique      = (bool)read_u8 (_b);
-	_ic->notnull     = (version >= 0x11) ? (bool)read_u8 (_b) : false;
+	_ic->cardinality = vbuf_read_u8 (_b);
+	_ic->type        = vbuf_read_i8 (_b);
+	_ic->unique      = (bool)vbuf_read_u8 (_b);
+	_ic->notnull     = (version >= 0x11) ? (bool)vbuf_read_u8 (_b) : false;
 
 	if (_ic->cardinality > nelem(_ic->field))
 		index_raise ("index_conf.cardinality is too big");
 
 	for (int i = 0; i < _ic->cardinality; ++i)
 	{
-		_ic->field[i].index      = read_u8 (_b);
-		_ic->field[i].sort_order = read_i8 (_b);
-		_ic->field[i].type       = read_i8 (_b);
+		_ic->field[i].index      = vbuf_read_u8 (_b);
+		_ic->field[i].sort_order = vbuf_read_i8 (_b);
+		_ic->field[i].type       = vbuf_read_i8 (_b);
 	}
 }
 
 void
-index_conf_print (struct tbuf* _out, const struct index_conf* _ic)
+index_conf_print (struct vbuf* _out, const struct index_conf* _ic)
 {
 #if INDEX_DEBUG
 	assert (_out);
 	assert (_ic);
 #endif
 
-	tbuf_printf (_out, "i:%i min_tuple_cardinality:%i cardinality:%i type:%s unique:%i notnull:%i",
+	vbuf_printf (_out, "i:%i min_tuple_cardinality:%i cardinality:%i type:%s unique:%i notnull:%i",
 				_ic->n, _ic->min_tuple_cardinality, _ic->cardinality, index_type (_ic->type),
 				 _ic->unique, _ic->notnull);
 
 	for (int i = 0; i < _ic->cardinality; ++i)
 	{
-		tbuf_printf (_out, " field%i:{index:%i type:%s sort:%s}", i,
+		vbuf_printf (_out, " field%i:{index:%i type:%s sort:%s}", i,
 						_ic->field[i].index, index_field_type (_ic->field[i].type),
 						index_sort_order (_ic->field[i].sort_order));
 	}

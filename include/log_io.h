@@ -17,6 +17,7 @@
 #include <objc.h>
 #include <octopus.h>
 #include <octopus_ev.h>
+#include <vbuf.h>
 #include <util.h>
 
 #include <log_io_xlog.h>
@@ -720,7 +721,7 @@ extern const i8 SHARD_STATE_REMOTE_XLOG;
 	 * выводится вместе со статистикой по шарду и отдельно её в рамках информации
 	 * об объекте состояния выводить не надо.
 	 */
-	-(void) info:(struct tbuf*)_out ind:(u8)_ind;
+	-(void) info:(struct vbuf*)_out ind:(u8)_ind;
 
 	/**
 	 * @brief Запустить шард в работу с дозагрузкой данных с лидера текущей
@@ -856,7 +857,7 @@ extern const i8 SHARD_STATE_REMOTE_XLOG;
 	 *
 	 * Данные всегда выводятся в формате YAML.
 	 */
-	-(void) info:(struct tbuf*)_out ind:(u8)_ind;
+	-(void) info:(struct vbuf*)_out ind:(u8)_ind;
 
 	/**
 	 * @brief Сохранить текущее состояние объекта состояния в заданном файле
@@ -1111,52 +1112,6 @@ bool sop_is_local_by_peers (u8 _count, const u8* _peers);
 bool sop_is_local (const struct ShardOp* _sop);
 
 /**
- * @brief Записать в буфер с проверкой строку в формате:
- *        {u8 len, u8 s[len]} (s[len - 1] == '\0')
- *
- * В буфер будет сохранена строка в заданном формате. Если длина строки не
- * позволяет её сохранить в заданном формате, то будет выброшено исключение.
- *
- * FIXME: после отладки перенести в pickle.
- */
-void write_cstring_u8 (struct tbuf* _b, const char* _s);
-
-/**
- * @brief Прочитать из буфера с проверкой строку в формате:
- *        {u8 len, u8 s[len]} (s[len - 1] == '\0')
- *
- * Буфер будет перемотан за конец строки и будет возвращён указатель на начало
- * строки в буфере или NULL, если @a len == 0. При ошибке будет выброшено
- * исключение.
- *
- * FIXME: после отладки перенести в pickle.
- */
-const char* read_cstring_u8 (struct tbuf* _b);
-
-/**
- * @brief Записать в буфер с проверкой строку в формате:
- *        {u16 len, u8 s[len]} (s[len - 1] == '\0')
- *
- * В буфер будет сохранена строка в заданном формате. Если длина строки не
- * позволяет её сохранить в заданном формате, то будет выброшено исключение.
- *
- * FIXME: после отладки перенести в pickle.
- */
-void write_cstring_u16 (struct tbuf* _b, const char* _s);
-
-/**
- * @brief Прочитать из буфера с проверкой строку в формате:
- *        {u16 len, u8 s[len]} (s[len - 1] == '\0')
- *
- * Буфер будет перемотан за конец строки и будет возвращён указатель на начало
- * строки в буфере или NULL, если @a len == 0. При ошибке будет выброшено
- * исключение.
- *
- * FIXME: после отладки перенести в pickle.
- */
-const char* read_cstring_u16 (struct tbuf* _b);
-
-/**
  * @brief Режим репликации в текстовом виде
  */
 const char* shard_mode_a (u8 _mode);
@@ -1188,7 +1143,7 @@ const char* shard_availability_a (int _available);
  *                    @a _module. Данный параметр внутри данной функции не
  *                    меняется, в отличии от @a *_module
  */
-void print_row (struct tbuf* _out, const struct row_v14* _row,
+void print_row (struct vbuf* _out, const struct row_v14* _row,
 				const struct tnt_module** _module,
 				const struct tnt_module* _default_module);
 

@@ -13,13 +13,12 @@
 #include <unistd.h>
 #include <stdlib.h>
 
-#include <net_io.h>
 #include <say.h>
 #include <stat.h>
 #include <octopus_ev.h>
-#include <tbuf.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <net.h>
+#include <net_io.h>
 
 #include <log_io.h>
 #include <log_io_recovery.h>
@@ -73,7 +72,7 @@ struct sockaddr_in* g_peer_addrs = NULL;
  * размера (u32) блока, который служит только для вычитывания блока
  * из очереди и не отправляется и самого блока, который отправляется.
  */
-static struct tbuf g_block_queue = TBUF (NULL, 0, NULL);
+static struct vbuf g_block_queue;
 
 /**
  * @brief Нить отправки блоков
@@ -263,17 +262,18 @@ notify_acceptor (const void* _buf, ssize_t _len, void* _data _unused_)
 		//
 		// Буфер для разбора и контроля размеров уведомлений
 		//
-		struct tbuf buf = TBUF (_buf, _len, NULL);
-		while (tbuf_len (&buf) > 0)
+		struct vbuf buf;
+		vbuf_ro (&buf, _buf, _len);
+		while (vbuf_len (&buf) > 0)
 		{
 			//
 			// Очередное уведомление
 			//
-			struct iproto* msg = read_bytes (&buf, sizeof (struct iproto));
+			struct iproto* msg = vbuf_read_bytes (&buf, sizeof (struct iproto));
 			//
 			// ... и его данные
 			//
-			(void)read_bytes (&buf, msg->data_len);
+			(void)vbuf_read_bytes (&buf, msg->data_len);
 
 			//
 			// Ищем обработчик уведомления, если его нет, то сообщение
@@ -432,21 +432,20 @@ static void
 block_send_fb (va_list _ap _unused_)
 {
 	//
-	// Саязываем глобальную очередь с пулом памяти данной нити
+	// Инициализируем глобальную очередь
 	//
-	g_block_queue = TBUF (NULL, 0, fiber->pool);
+	vbuf_rwchunk (&g_block_queue);
 
 	//
 	// Данный обработчик работает бесконечно (но всё же реализуем возможность
 	// его прерывания для порядка)
 	//
-	palloc_register_gc_root (fiber->pool, &g_block_queue, tbuf_gc);
 	for (;;)
 	{
 		//
 		// Если очередь блоков пуста
 		//
-		if (tbuf_len (&g_block_queue) == 0)
+		if (vbuf_len (&g_block_queue) == 0)
 		{
 			//
 			// Перед тем как встать на ожидание чистим память
@@ -539,7 +538,7 @@ block_send_fb (va_list _ap _unused_)
 					// могла переехать в другую область памяти)
 					//
 					u32* block = (u32*)g_block_queue.ptr;
-					assert (BLK_SIZE (block) <= tbuf_len (&g_block_queue));
+					assert (BLK_SIZE (block) <= vbuf_len (&g_block_queue));
 
 					//
 					// Отправляем содержимое блока очередному инстансу без
@@ -583,13 +582,12 @@ block_send_fb (va_list _ap _unused_)
 		//
 		// Блок так или иначе обработан, убираем его из очереди
 		//
-		assert (tbuf_len (&g_block_queue) > (int)sizeof (u32));
-		read_bytes (&g_block_queue, BLK_SIZE ((u32*)g_block_queue.ptr));
+		assert (vbuf_len (&g_block_queue) > (int)sizeof (u32));
+		vbuf_read_bytes (&g_block_queue, BLK_SIZE ((u32*)g_block_queue.ptr));
 	}
 
 DONE:
-	palloc_unregister_gc_root (fiber->pool, &g_block_queue);
-	g_block_queue = TBUF (NULL, 0, NULL);
+	vbuf_destroy (&g_block_queue);
 }
 
 /**
@@ -645,10 +643,9 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 			//
 			// Помещаем блок в очередь
 			//
-			assert (g_block_queue.pool);
-			tbuf_ensure (&g_block_queue, sizeof (g_buf_len) + g_buf_len);
-			tbuf_append (&g_block_queue, &g_buf_len, sizeof (g_buf_len));
-			tbuf_append (&g_block_queue, g_buf, g_buf_len);
+			vbuf_ensure (&g_block_queue, sizeof (g_buf_len) + g_buf_len);
+			vbuf_append (&g_block_queue, &g_buf_len, sizeof (g_buf_len));
+			vbuf_append (&g_block_queue, g_buf, g_buf_len);
 
 			//
 			// Если нить отправки блоков простаивает, то снимаем её с ожидания.

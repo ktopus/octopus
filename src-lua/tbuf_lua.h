@@ -8,32 +8,23 @@
 #ifndef __TBUF_LUA_H
 #define __TBUF_LUA_H
 
-#include <tbuf.h>
+#include <vbuf.h>
 
 /**
  * @brief Инициализация динамического буфера только для чтения
  */
-void luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, int _size);
+void luaO_vbuf_roinit (struct vbuf* _b, const void* _ptr, int _size);
 
 /**
- * @brief Инициализация динамического буфера
+ * @brief Инициализация динамического буфера для чтения и записи
  */
-void luaO_tbuf_rwinit (struct tbuf* _b);
+void luaO_vbuf_rwinit (struct vbuf* _b);
 
 /**
- * @brief Очистка буфера
+ * @brief Инициализация динамического буфера для чтения и записи,
+ *        который использует заданную внешнюю память
  */
-void luaO_tbuf_destroy (struct tbuf* _b);
-
-/**
- * @brief Указатель на область актуальных данных в буфере
- */
-void* luaO_tbuf_data (struct tbuf* _b);
-
-/**
- * @brief Текущий размер занятой области буфера
- */
-int luaO_tbuf_len (struct tbuf* _b);
+void luaO_vbuf_fxinit (struct vbuf* _b, void* _ptr, int _size);
 
 /**
  * @brief Поиск в буфере заданной последовательности байт начиная с
@@ -42,46 +33,6 @@ int luaO_tbuf_len (struct tbuf* _b);
  * @return позицию за найденной последовательностью байт в буфере или -1
  *         если последовательность байт не найдена
  */
-int luaO_tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz);
-
-/**
- * @brief Прочитать из буфера 8-битное целое без знака
- */
-u8 luaO_read_u8 (struct tbuf* _b);
-
-/**
- * @brief Прочитать из буфера 16-битное целое без знака
- */
-u16 luaO_read_u16 (struct tbuf* _b);
-
-/**
- * @brief Прочитать из буфера 32-битное целое без знака
- */
-u32 luaO_read_u32 (struct tbuf* _b);
-
-/**
- * @brief Прочитать из буфера 64-битное целое без знака
- */
-u64 luaO_read_u64 (struct tbuf* _b);
-
-/**
- * @brief Прочитать из буфера 8-битное целое без знака
- */
-i8 luaO_read_i8 (struct tbuf* _b);
-
-/**
- * @brief Прочитать из буфера 16-битное целое без знака
- */
-i16 luaO_read_i16 (struct tbuf* _b);
-
-/**
- * @brief Прочитать из буфера 32-битное целое без знака
- */
-i32 luaO_read_i32 (struct tbuf* _b);
-
-/**
- * @brief Прочитать из буфера 64-битное целое без знака
- */
-i64 luaO_read_i64 (struct tbuf* _b);
+int luaO_vbuf_find (struct vbuf* _b, int _i, const void* _p, int _sz);
 
 #endif /* __TBUF_LUA_H */

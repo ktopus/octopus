@@ -837,17 +837,20 @@ init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit
 	//
 	// Формируем имена
 	//
-	struct tbuf name = TBUF (NULL, 0, fiber->pool);
-	tbuf_ensure (&name, 1024);
-	tbuf_printf (&name, "%s/%s", [[self class] name], _addr);
+	struct vbuf name;
+	vbuf_rwpool (&name, fiber->pool);
+
+	vbuf_ensure (&name, 1024);
+	vbuf_printf (&name, "%s/%s", [[self class] name], _addr);
 	m_name = xstrdup (name.ptr);
-	tbuf_reset (&name);
-	tbuf_printf (&name, "%s/acceptor", m_name);
+
+	vbuf_reset (&name);
+	vbuf_printf (&name, "%s/acceptor", m_name);
 	m_name_acceptor = xstrdup (name.ptr);
-	tbuf_reset (&name);
-	tbuf_printf (&name, "%s/worker", m_name);
+
+	vbuf_reset (&name);
+	vbuf_printf (&name, "%s/worker", m_name);
 	m_name_worker = xstrdup (name.ptr);
-	tbuf_reset (&name);
 
 	//
 	// Инициализация списка клиентов
@@ -987,32 +990,32 @@ net_service_state_set (net_service* _s, void* _state, void (*_releaser) (void*))
 }
 
 void
-net_service_info (struct tbuf* _out, net_service* _s)
+net_service_info (struct vbuf* _out, net_service* _s)
 {
 	assert (_out);
 	assert (_s);
 
-	tbuf_printf (_out, "%s:" CRLF, _s->m_name);
-	tbuf_printf (_out, "  state: %s" CRLF, net_service_is_run (_s) ? "run" : "stop");
+	vbuf_printf (_out, "%s:" CRLF, _s->m_name);
+	vbuf_printf (_out, "  state: %s" CRLF, net_service_is_run (_s) ? "run" : "stop");
 
 	struct net_ingress* c;
 	LIST_FOREACH (c, &_s->m_clients, link_client)
 	{
 		int state = net_io_state (c);
 
-		tbuf_printf (_out, "  - peer: %s" CRLF, net_io_peer (c));
-		tbuf_printf (_out, "    fd: %i" CRLF, net_io_getfd (c));
-		tbuf_printf (_out, "    state:%s%s%s" CRLF,
+		vbuf_printf (_out, "  - peer: %s" CRLF, net_io_peer (c));
+		vbuf_printf (_out, "    fd: %i" CRLF, net_io_getfd (c));
+		vbuf_printf (_out, "    state:%s%s%s" CRLF,
 						(state ? " " : ""),
 						((state&EV_READ) ? "in" : ""),
 						((state&EV_WRITE) ? "out" : ""));
-		tbuf_printf (_out, "    rbuf: %i" CRLF, tbuf_len (&net_io_rbuf (c)->buf));
-		tbuf_printf (_out, "    pending_bytes: %d" CRLF, net_io_wbuf (c)->bytes);
+		vbuf_printf (_out, "    rbuf: %i" CRLF, vbuf_len (net_io_rbuf (c)));
+		vbuf_printf (_out, "    pending_bytes: %d" CRLF, net_io_wbuf (c)->bytes);
 	}
 }
 
 void
-net_service_info_all (struct tbuf* _out)
+net_service_info_all (struct vbuf* _out)
 {
 	assert (_out);
 

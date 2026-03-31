@@ -275,11 +275,10 @@ luaO_socket_detach (struct luaO_socket* _s)
 }
 
 ssize_t
-luaO_socket_read (struct luaO_socket* _s, struct tbuf* _buf)
+luaO_socket_read (struct luaO_socket* _s, struct vbuf* _buf)
 {
 	assert (_s);
 	assert (_buf);
-	assert (tbuf_free (_buf) > 0);
 
 	//
 	// Проверяем валидность сокета
@@ -290,13 +289,13 @@ luaO_socket_read (struct luaO_socket* _s, struct tbuf* _buf)
 	//
 	// Проверяем наличие свободного места в буфере
 	//
-	if (tbuf_free (_buf) == 0)
-		raise_fmt ("%s: buf have no free space", __func__);
+	if (vbuf_free (_buf) == 0)
+		raise_fmt ("%s: buf have no free space to recv data", __func__);
 
 	//
 	// Загружаем данные в буфер
 	//
-	int r = tbuf_recv (_buf, _s->fd);
+	int r = vbuf_recv (_s->fd, _buf);
 	if (r < 0)
 		return -errno;
 	return r;
@@ -316,7 +315,7 @@ luaO_socket_recv0 (lua_State* _L)
 	// Параметры функции
 	//
 	const struct luaO_socket* s = lua_topointer (_L, 1);
-	struct tbuf*              b = (void*)lua_topointer (_L, 2);
+	struct vbuf*              b = (void*)lua_topointer (_L, 2);
 	lua_Number                t = lua_tonumber (_L, 3);
 
 	//
@@ -389,7 +388,7 @@ luaO_socket_recv (lua_State* _L)
 	//
 	// Вторым аргументом должен быть указатель на буфер
  	//
-	const struct tbuf* b = lua_topointer (_L, 2);
+	const struct vbuf* b = lua_topointer (_L, 2);
 	if (!b)
 	{
 		lua_pushliteral (_L, "socket.recv: second arg must be a pointer to tbuf");
@@ -417,7 +416,7 @@ luaO_socket_recv (lua_State* _L)
 	//
 	// Проверяем что буфер является динамически расширяемым
 	//
-	if (!b->pool)
+	if (vbuf_isro (b))
 	{
 		lua_pushliteral (_L, "socket.recv: tbuf is read only");
 		lua_error (_L);
@@ -444,14 +443,14 @@ luaO_socket_write0 (lua_State* _L)
 	// Параметры функции
 	//
 	const struct luaO_socket* s = lua_topointer (_L, 1);
-	const struct tbuf*        b = lua_topointer (_L, 2);
+	const struct vbuf*        b = lua_topointer (_L, 2);
 	lua_Number                t = lua_tonumber  (_L, 4);
 
 	//
 	// Пишем данные в заданный сокет. В этой точке может быть передано
 	// управление другим нитям
 	//
-	ssize_t r = fiber_write (s->fd, b->ptr, tbuf_len (b), t);
+	ssize_t r = fiber_write (s->fd, b->ptr, vbuf_len (b), t);
 
 	//
 	// Замещаем результатом работы функции все параметры,
@@ -517,7 +516,7 @@ luaO_socket_write (lua_State* _L)
 	//
 	// Вторым аргументом должен быть указатель на буфер
 	//
-	const struct tbuf* b = lua_topointer (_L, 2);
+	const struct vbuf* b = lua_topointer (_L, 2);
 	if (!b)
 	{
 		lua_pushliteral (_L, "socket.write: second arg must be a pointer to buffer");
@@ -545,7 +544,7 @@ luaO_socket_write (lua_State* _L)
 	//
 	// Проверяем, что есть что выводить
 	//
-	if (tbuf_len (b) == 0)
+	if (vbuf_len (b) == 0)
 	{
 		lua_pushliteral (_L, "socket.write: nothing to write");
 		lua_error (_L);

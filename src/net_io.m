@@ -140,7 +140,8 @@ net_io_recv (ev_io* _ev, int _events _unused_)
 	// Загружаем данные во входной буфер не более чем input_buffer_size
 	// за один раз
 	//
-	ssize_t r = net_rbuf_recv (io->m_fd, &io->m_rbuf, cfg.input_buffer_size);
+	vbuf_ensure (&io->m_rbuf, cfg.input_buffer_size);
+	ssize_t r = vbuf_recv (io->m_fd, &io->m_rbuf);
 
 	//
 	// Всегда вызываем дополнительную функцию обработки давая среагировать
@@ -260,7 +261,7 @@ init
 	m_flags = 0;
 
 	bzero (&m_wlink, sizeof (m_wlink));
-	net_rbuf_init (&m_rbuf);
+	vbuf_rwchunk  (&m_rbuf);
 	net_wbuf_init (&m_wbuf);
 
 	m_in.fd = m_ou.fd = -1;
@@ -279,7 +280,7 @@ free
 	//
 	net_io_close (self);
 
-	net_rbuf_reset   (&m_rbuf);
+	vbuf_destroy     (&m_rbuf);
 	net_wbuf_destroy (&m_wbuf);
 	return [super free];
 }
@@ -353,7 +354,7 @@ net_io_getio (net_io* _io)
 	return (_io->m_flags&NET_IO_FLAGS_IO) ? _io->m_io : nil;
 }
 
-struct net_rbuf*
+struct vbuf*
 net_io_rbuf (net_io* _io)
 {
 	assert (_io);
@@ -510,19 +511,10 @@ net_io_flush (net_io* _io)
 			if (r > 0)
 			{
 				//
-				// Гарантируем необходимое количество свободного места в буфере
-				// принимающей стороны (+1 так как wbuf2buf пишет дополнительный
-				// '\0' так же как это делает tbuf_append, при этом этот символ
-				// не входит в общее число записанных байт. Так проще поскольку
-				// можно вывести содержимое буфера как строку)
-				//
-				net_rbuf_ensure (net_io_rbuf (_io->m_io), r + 1);
-
-				//
 				// Переносим данные из выходного буфера данного соединения во
 				// входной буфер связанного
 				//
-				net_wbuf2buf (&_io->m_wbuf, &net_io_rbuf (_io->m_io)->buf, true);
+				net_wbuf2buf (&_io->m_wbuf, net_io_rbuf (_io->m_io), true);
 
 				//
 				// Если соединение не было закрыто то запускаем обработку

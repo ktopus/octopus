@@ -949,7 +949,7 @@ qsort_accum_compare (const void* _a, const void* _b)
  * @brief Вывод списка переменных в заданный буфер
  */
 static void
-stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struct stat_accum* _sa)
+stat_accum_info (struct vbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struct stat_accum* _sa)
 {
 	assert (_sa);
 	assert (_out);
@@ -992,11 +992,11 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 			// Средние сумма параметра и число замеров в секунду
 			//
 			if (_fmt == IFMT_YAML)
-				tbuf_printf (_out, "%s%.*s: {cntps: %.3f, sumps: %.3f}"CRLF,
+				vbuf_printf (_out, "%s%.*s: {cntps: %.3f, sumps: %.3f}"CRLF,
 							 indent (_indent, _fmt), av->name->len, av->name->str,
 							 av->cnt/_dtime, av->sum/_dtime);
 			else
-				tbuf_printf (_out, "STAT %s%.*s {cntps: %.3f, sumps: %.3f}"CRLF,
+				vbuf_printf (_out, "STAT %s%.*s {cntps: %.3f, sumps: %.3f}"CRLF,
 							 indent (_indent, _fmt), av->name->len, av->name->str,
 							 av->cnt/_dtime, av->sum/_dtime);
 		}
@@ -1013,14 +1013,14 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 			// Случайный параметр с нормальным распределением значений
 			//
 			if (_fmt == IFMT_YAML)
-				tbuf_printf (_out, "%s%.*s: {cntps: %.3f, sumps: %.3f, min: %.3f, "
+				vbuf_printf (_out, "%s%.*s: {cntps: %.3f, sumps: %.3f, min: %.3f, "
 								   "max: %.3f, avg: %.3f, dev: %.3f, p68: %.3f, "
 								   "p95: %.3f, p99: %.3f}"CRLF,
 							 indent (_indent, _fmt), av->name->len, av->name->str,
 							 av->cnt/_dtime, av->sum/_dtime, av->min, av->max,
 							 avg, dev, p68, p95, p99);
 			else
-				tbuf_printf (_out, "STAT %s%.*s {cntps: %.3f, sumps: %.3f, min: %.3f, "
+				vbuf_printf (_out, "STAT %s%.*s {cntps: %.3f, sumps: %.3f, min: %.3f, "
 								   "max: %.3f, avg: %.3f, dev: %.3f, p68: %.3f, "
 								   "p95: %.3f, p99: %.3f}"CRLF,
 							 indent (_indent, _fmt), av->name->len, av->name->str,
@@ -1034,17 +1034,17 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 			// существенно только последнее значение
 			//
 			if (_fmt == IFMT_YAML)
-				tbuf_printf (_out, "%s%.*s: %.3f"CRLF, indent (_indent, _fmt),
+				vbuf_printf (_out, "%s%.*s: %.3f"CRLF, indent (_indent, _fmt),
 							 av->name->len, av->name->str, av->sum);
 			else
-				tbuf_printf (_out, "STAT %s%.*s %.3f"CRLF, indent (_indent, _fmt),
+				vbuf_printf (_out, "STAT %s%.*s %.3f"CRLF, indent (_indent, _fmt),
 							 av->name->len, av->name->str, av->sum);
 		}
 	}
 }
 
 void
-stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
+stat_info (struct vbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 {
 	//
 	// Полная длина префикса (вместе с служебным символом '*')
@@ -1095,9 +1095,9 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 	// Начинаем вывод статистики
 	//
 	if (_fmt == IFMT_YAML)
-		tbuf_printf (_out, "%sstatistics:"CRLF, indent (_ind, _fmt));
+		vbuf_printf (_out, "%sstatistics:"CRLF, indent (_ind, _fmt));
 	else
-		tbuf_printf (_out, "STAT %s[statistics]"CRLF, indent (_ind, _fmt));
+		vbuf_printf (_out, "STAT %s[statistics]"CRLF, indent (_ind, _fmt));
 	for (int i = 0; i < basen; ++i)
 	{
 		struct stat_base* sb = bases[i];
@@ -1154,9 +1154,9 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 		if (!name_before || (strcmp (sb->name, name_before) != 0))
 		{
 			if (_fmt == IFMT_YAML)
-				tbuf_printf (_out, "%s%s:"CRLF, indent (_ind + 1, _fmt), sb->name);
+				vbuf_printf (_out, "%s%s:"CRLF, indent (_ind + 1, _fmt), sb->name);
 			else
-				tbuf_printf (_out, "STAT %s[%s]"CRLF, indent (_ind + 1, _fmt), sb->name);
+				vbuf_printf (_out, "STAT %s[%s]"CRLF, indent (_ind + 1, _fmt), sb->name);
 		}
 
 		//

@@ -25,6 +25,7 @@
 #include <stdio.h>
 
 #include <octopus_ev.h>
+#include <vbuf.h>
 #include <util.h>
 
 #include <iproto_def.h>
@@ -366,7 +367,7 @@ struct row_v12 {
 /**
  * @brief Получить указатель на заголовок записи из буфера
  */
-static inline struct row_v12* _row_v12 (const struct tbuf* _b)
+static inline struct row_v12* _row_v12 (const struct vbuf* _b)
 {
 	return (struct row_v12*)_b->ptr;
 }
@@ -522,9 +523,9 @@ struct row_v14 {
 /**
  * @brief Получить указатель на заголовок записи из буфера
  */
-static inline struct row_v14* _row_v14 (const struct tbuf* _tbuf)
+static inline struct row_v14* _row_v14 (const struct vbuf* _b)
 {
-	return (struct row_v14*)_tbuf->ptr;
+	return (struct row_v14*)_b->ptr;
 }
 
 /**
@@ -579,9 +580,11 @@ struct wlog_state
 /**
  * @brief Преобразование записи в формате версии 12 в формат версии 14
  *
- * После отработки данной функции буфер будет перемотан в конец записи.
+ * После отработки данной функции исходный буфер будет перемотан в конец
+ * записи. Преобразованная запись будет размещена в пуле памяти текущей
+ * нити.
  */
-struct row_v14* convert_row_v12_to_v14 (struct tbuf* _b, u16 _type);
+struct row_v14* convert_row_v12_to_v14 (struct vbuf* _b, u16 _type);
 
 /**
  * @brief Тип функции обратного вызова для наблюдения за добавлением записей в

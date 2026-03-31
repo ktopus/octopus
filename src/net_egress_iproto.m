@@ -656,12 +656,12 @@ net_egress_iproto_received (net_io* _io, ssize_t _bytes _unused_)
 	// При приходе данных разбираем все полностью полученные сообщения
 	// в соответствии с отправленными через данное соединение запросами
 	//
-	while (iproto_peek (&net_io_rbuf (self)->buf))
+	while (iproto_peek (net_io_rbuf (self)))
 	{
 		//
 		// Размер входящего сообщения
 		//
-		int sz = iproto_size (iproto_peek (&net_io_rbuf (self)->buf));
+		int sz = iproto_size (iproto_peek (net_io_rbuf (self)));
 
 		//
 		// Если в ответе пришло непонятно что, то сбрасываем все данные в
@@ -675,7 +675,7 @@ net_egress_iproto_received (net_io* _io, ssize_t _bytes _unused_)
 
 			net_egress_iproto_future_cleanup (self, 0);
 			net_wbuf_reset (net_io_wbuf (self));
-			net_rbuf_reset (net_io_rbuf (self));
+			vbuf_reset     (net_io_rbuf (self));
 			return false;
 		}
 
@@ -692,14 +692,14 @@ net_egress_iproto_received (net_io* _io, ssize_t _bytes _unused_)
 
 			net_egress_iproto_future_cleanup (self, 0);
 			net_wbuf_reset (net_io_wbuf (self));
-			net_rbuf_reset (net_io_rbuf (self));
+			vbuf_reset     (net_io_rbuf (self));
 			return false;
 		}
 
 		//
 		// Извлекаем сообщение из буфера и отправляем на обработку
 		//
-		net_egress_iproto_resolve (self, iproto_get (&net_io_rbuf (self)->buf));
+		net_egress_iproto_resolve (self, iproto_get (net_io_rbuf (self)));
 	}
 
 	return true;

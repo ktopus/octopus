@@ -9,7 +9,7 @@
 
 #include <objc.h>
 #include <octopus_ev.h>
-#include <tbuf.h>
+#include <vbuf.h>
 #include <net_buf.h>
 
 /**
@@ -69,7 +69,7 @@ typedef bool (net_io_action) (net_io* _io, ssize_t _bytes);
 		/**
 		 * @brief Загруженные данные
 		 */
-		struct net_rbuf m_rbuf;
+		struct vbuf m_rbuf;
 
 		/**
 		 * @brief Данные для отправки
@@ -208,7 +208,7 @@ net_io* net_io_getio (net_io* _io);
 /**
  * @brief Буфер ввода
  */
-struct net_rbuf* net_io_rbuf (net_io* _io);
+struct vbuf* net_io_rbuf (net_io* _io);
 
 /**
  * @brief Буфер вывода

@@ -38,12 +38,13 @@ local slb = require ("socket.lib")
 -- модуль socket.lib
 --
 ffi.cdef [[
+	struct vbuf;
+
 	struct luaO_socket
 	{
 		int fd;
 	};
 
-	struct Fiber;
 	struct luaO_sbox
 	{
 		struct sbox_tailq
@@ -66,7 +67,7 @@ ffi.cdef [[
 	const char* luaO_socket_peername (struct luaO_socket* _s);
 	void luaO_socket_assignf (struct luaO_socket* _s, int _fd);
 	int luaO_socket_detach (struct luaO_socket* _s);
-	ssize_t luaO_socket_read (struct luaO_socket* _s, struct tbuf* _buf);
+	ssize_t luaO_socket_read (struct luaO_socket* _s, struct vbuf* _buf);
 	void luaO_socket_close (struct luaO_socket* _s);
 
 	void luaO_sbox_init (struct luaO_sbox* _sb);

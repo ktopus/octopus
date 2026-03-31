@@ -91,30 +91,6 @@ void* palloca (struct palloc_pool* _pool, size_t _size, size_t _align);
 void* prealloc (struct palloc_pool* _pool, void* _ptr, size_t _osize, size_t _nsize);
 
 /**
- * @brief Зарегистрировать функцию копирования памяти из старого пула в новый
- *        для заданного объекта
- *
- * Данная функция вызывается в процессе palloc_gc и позволяет сохранить данные,
- * распределённые в пуле при сборке мусора. Она вызывается для нового пула
- * памяти и заданного при регистрации внешнего объекта.
- *
- * Данная функция должна распределить память в новом пуле памяти и
- * скопировать туда данные из памяти, связанной с объектом переустановив
- * внутренние указатели на новую память.
- */
-void palloc_register_gc_root (struct palloc_pool* _pool, void* _ptr, void (*_copy) (struct palloc_pool*, void*));
-
-/**
- * @brief Отменить функцию копирования
- */
-void palloc_unregister_gc_root (struct palloc_pool* _pool, void* _ptr);
-
-/**
- * @brief Очистка заданного пула памяти
- */
-void palloc_gc (struct palloc_pool* _pool);
-
-/**
  * @brief Полная очистка заданного пула памяти
  *
  * Функции копирования тоже удаляются.
@@ -168,6 +144,29 @@ bool palloc_exists (struct palloc_pool* _pool);
 bool palloc_owner (struct palloc_pool* _pool, void* _ptr, size_t _size);
 
 /**
+ * @brief Распределить не связанный с пулами чанк минимального размера,
+ *        который подходит для заданного размера блока памяти
+ */
+void* pchunk_alloc (size_t _size);
+
+/**
+ * @brief Максимальный размер блока памяти, который можно использовать в
+ *        ранее распределённом чанке
+ */
+size_t pchunk_usable (void* _ptr);
+
+/**
+ * @brief Для заданного размера нужен тот же самый класс чанка, что уже
+ *        распределён для имеющегося блока памяти
+ */
+bool pchunk_sameklass (void* _ptr, size_t _size);
+
+/**
+ * @brief Освободить заданный чанк
+ */
+void pchunk_free (void* _ptr);
+
+/**
  * @brief Сброс всех свободных блоков памяти во всех классах
  *
  * Память, привязанная к пулам памяти не освобождается.
@@ -175,12 +174,12 @@ bool palloc_owner (struct palloc_pool* _pool, void* _ptr, size_t _size);
 void palloc_unmap_unused (void);
 
 #ifdef OCTOPUS
-struct tbuf;
+struct vbuf;
 
 /**
  * @brief Вывести информацию по подсистеме в заданный буфер
  */
-void palloc_info (struct tbuf* _buf);
+void palloc_info (struct vbuf* _out);
 #endif
 
 #endif /* __PALLOC_H */

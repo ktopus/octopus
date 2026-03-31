@@ -263,7 +263,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 	//
 	// Входной буфер соединения
 	//
-	struct tbuf* rbuf = &net_io_rbuf (_io)->buf;
+	struct vbuf* rbuf = net_io_rbuf (_io);
 	//
 	// Выходной буфер соединения
 	//
@@ -338,7 +338,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 				//
 				if (msg != msg0)
 				{
-					tbuf_ltrim (rbuf, sizeof (*msg0));
+					vbuf_ltrim (rbuf, sizeof (*msg0));
 					iproto_error (wbuf, iproto_get (rbuf), ERR_CODE_LEADER_UNKNOW,
 									"iproto message route loop");
 
@@ -346,7 +346,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 					// Если в буфере остался заголовок следующего сообщения,
 					// то его нужно проверить
 					//
-					return (tbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
+					return (vbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
 								NET_SERVICE_PROCESS_AGAIN : 0;
 				}
 
@@ -369,7 +369,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 					// Если в буфере остался заголовок следующего сообщения,
 					// то его нужно проверить
 					//
-					return (tbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
+					return (vbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
 								NET_SERVICE_PROCESS_AGAIN : 0;
 				}
 
@@ -385,7 +385,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 				// Если в буфере находится заголовок следующего сообщения, то
 				// его нужно проверить
 				//
-				if (tbuf_len (rbuf) >= (iproto_size (msg) + (int)sizeof (struct iproto)))
+				if (vbuf_len (rbuf) >= (iproto_size (msg) + (int)sizeof (struct iproto)))
 					f |= NET_SERVICE_PROCESS_AGAIN;
 
 				return f;
@@ -398,7 +398,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 		// понадобится
 		//
 		if (msg != msg0)
-			tbuf_ltrim (rbuf, sizeof (*msg0));
+			vbuf_ltrim (rbuf, sizeof (*msg0));
 
 		//
 		// Последующая обработка ничем не отличается от процедуры в
@@ -466,7 +466,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 			}
 #endif
 
-			return (tbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
+			return (vbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
 						NET_SERVICE_PROCESS_AGAIN : 0;
 		}
 
@@ -474,7 +474,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 		// Иначе передаём обработку запроса исполнителю
 		//
 		u16 f = NET_SERVICE_POSTPROCESS;
-		if (tbuf_len (rbuf) >= (iproto_size (msg) + (int)sizeof (struct iproto)))
+		if (vbuf_len (rbuf) >= (iproto_size (msg) + (int)sizeof (struct iproto)))
 			f |= NET_SERVICE_PROCESS_AGAIN;
 		return f;
 	}
@@ -484,7 +484,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 	// из буфера
 	//
 	net_service_iproto_unknown (wbuf, iproto_get (rbuf));
-	return (tbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
+	return (vbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
 				NET_SERVICE_PROCESS_AGAIN : 0;
 }
 
@@ -502,7 +502,7 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 	//
 	// Входной буфер соединения
 	//
-	struct tbuf* rbuf = &net_io_rbuf (_io)->buf;
+	struct vbuf* rbuf = net_io_rbuf (_io);
 	//
 	// Выходной буфер соединения
 	//

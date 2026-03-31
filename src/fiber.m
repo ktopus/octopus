@@ -6,18 +6,16 @@
  *
  * @copyright Mail.RU
  */
-#import <util.h>
-#import <palloc.h>
-#import <salloc.h>
-#import <say.h>
-#import <octopus.h>
-#import <octopus_ev.h>
-#import <tbuf.h>
-#import <stat.h>
-#import <pickle.h>
-#import <assoc.h>
-#import <net.h>
-#import <objc.h>
+#include <objc.h>
+#include <util.h>
+#include <palloc.h>
+#include <salloc.h>
+#include <say.h>
+#include <octopus.h>
+#include <octopus_ev.h>
+#include <stat.h>
+#include <assoc.h>
+#include <net.h>
 
 #if CFG_lua_path
 #include <src-lua/octopus_lua.h>
@@ -876,11 +874,9 @@ fiber_zombificate (struct Fiber* _f)
 	fiber_autorelease_top (_f);
 
 	//
-	// Чистим и отключаем пул памяти. Если данный пул был присоединён только
-	// к нити, то вся память будет освобождена
+	// Чистим и удаляем пул памяти нити
 	//
-	palloc_gc (_f->pool);
-	palloc_pool_ref_release (_f->pool);
+	palloc_destroy_pool (_f->pool);
 	_f->pool = NULL;
 
 	//
@@ -1028,7 +1024,7 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	//
 	assert (!new->pool);
 	struct palloc_config pool_cfg = { .name = (new->name = _name) };
-	new->pool = palloc_pool_ref_create (pool_cfg);
+	new->pool = palloc_create_pool (pool_cfg);
 
 	//
 	// Назначаем идентификатор нити
@@ -1171,8 +1167,7 @@ fiber_gc ()
 	assert (!fiber->txn);
 
 	fiber_autorelease_top (fiber);
-	if (palloc_allocated (fiber->pool) > (size_t)((cfg.fiber_palloc_limit < 256) ? 256 : cfg.fiber_palloc_limit)*1024)
-		palloc_gc (fiber->pool);
+	prelease_after (fiber->pool, (size_t)((cfg.fiber_palloc_limit < 256) ? 256 : cfg.fiber_palloc_limit)*1024);
 }
 
 void
@@ -1248,11 +1243,11 @@ fiber_flags_del (struct Fiber* _f, u32 _flags)
 }
 
 void
-fiber_info (struct tbuf* _out)
+fiber_info (struct vbuf* _out)
 {
 	assert (_out);
 
-	tbuf_append_lit (_out, "fibers:"CRLF);
+	vbuf_append_lit (_out, "fibers:"CRLF);
 
 	Fiber* fb;
 	SLIST_FOREACH (fb, &g_fibers, link_fiber)
@@ -1263,17 +1258,17 @@ fiber_info (struct tbuf* _out)
 			void* stack_top = fb->coro.stack.sptr + fb->coro.stack.ssze;
 			void* stack_cur = *fb->coro.ctx.sp;
 
-			tbuf_printf (_out, "  - fid: %i"CRLF, fb->fid);
-			tbuf_printf (_out, "    name: %s"CRLF, fb->name);
-			tbuf_printf (_out, "    stack_bottom: %p"CRLF, stack_bot);
-			tbuf_printf (_out, "    stack_top: %p"CRLF, stack_top);
-			tbuf_printf (_out, "    stack_current: %p"CRLF, stack_cur);
+			vbuf_printf (_out, "  - fid: %i"CRLF, fb->fid);
+			vbuf_printf (_out, "    name: %s"CRLF, fb->name);
+			vbuf_printf (_out, "    stack_bottom: %p"CRLF, stack_bot);
+			vbuf_printf (_out, "    stack_top: %p"CRLF, stack_top);
+			vbuf_printf (_out, "    stack_current: %p"CRLF, stack_cur);
 		}
 	}
 }
 
 ssize_t
-fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout)
+fiber_recv (int _fd, struct vbuf* _rbuf, double _timeout)
 {
 	assert (fiber != sched);
 	assert (fiber && !fiber_is_cancelled (fiber));
@@ -1284,17 +1279,16 @@ fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout)
 	for (;;)
 	{
 		//
-		// Резервируем 64 Кбайт свободной памяти для приёма данных если
-		// в буфере осталось меньше 8-х Кбайт
+		// Гарантируем наличие заданного количества свободной памяти для
+		// приёма данных
 		//
-		if (tbuf_free (_rbuf) < (8*1024))
-			tbuf_ensure (_rbuf, 64*1024);
+		vbuf_ensure (_rbuf, cfg.input_buffer_size);
 
 		//
 		// Пытаемся загрузить то, что есть в ядре. Заблокирует нас здесь или
 		// нет зависит от режима, в котором открыт сокет
 		//
-		ssize_t r = tbuf_recv (_rbuf, _fd);
+		ssize_t r = vbuf_recv (_fd, _rbuf);
 		if (r <= 0)
 		{
 			if (r < 0)
@@ -1685,7 +1679,7 @@ fiber_init (const char* _sched_name)
 	sched->fid  = 1;
 	sched->name = _sched_name ?: "sched";
 	struct palloc_config pool_cfg = { .name = sched->name };
-	sched->pool = palloc_pool_ref_create (pool_cfg);
+	sched->pool = palloc_create_pool (pool_cfg);
 
 	//
 	// Идентификаторы остальных нитей начинаются с 101

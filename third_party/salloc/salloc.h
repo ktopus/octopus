@@ -12,7 +12,7 @@
 
 #ifdef OCTOPUS
 #include <util.h>
-#include <tbuf.h>
+#include <vbuf.h>
 #endif
 
 #include <stddef.h>
@@ -192,7 +192,7 @@ void salloc_validate ();
 /**
  * @brief Вывести информацию по подсистеме управления памятью в заданный буфер
  */
-void salloc_info (struct tbuf* _out);
+void salloc_info (struct vbuf* _out);
 
 /**
  * @brief Задать функцию для вывода статистики

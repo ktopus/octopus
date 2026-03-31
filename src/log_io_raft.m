@@ -848,7 +848,7 @@ log_entry_wait_done (struct log_entry_waiter* _we, struct log_entry* _le)
  * только при ошибках.
  */
 static void
-raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
+raft_print_row (struct vbuf* _out, const struct tnt_module* _m,
 				u32 _sid, u64 _scn, u64 _prev_term, u64 _ssn, u64 _term,
 				u16 _tag, double _tm, u32 _len, const void* _data)
 {
@@ -858,17 +858,18 @@ raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
 	//
 	// Буфер для упаковки заданных параметров в запись
 	//
-	struct tbuf brow = TBUF (NULL, 0, fiber->pool);
+	struct vbuf brow;
+	vbuf_rwpool (&brow, fiber->pool);
 
 	//
 	// Сразу распределям всю необходимую память
 	//
-	tbuf_ensure (&brow, sizeof (struct row_v14) + 2*sizeof (u64) + _len);
+	vbuf_ensure (&brow, sizeof (struct row_v14) + 2*sizeof (u64) + _len);
 
 	//
 	// Заполняем заголовок записи
 	//
-	tbuf_append (&brow, NULL, sizeof (struct row_v14));
+	vbuf_append (&brow, NULL, sizeof (struct row_v14));
 	struct row_v14* row = _row_v14 (&brow);
 	memset (row, 0, sizeof (*row));
 	row->shard_id = _sid;
@@ -882,20 +883,20 @@ raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
 	//
 	if ((_prev_term > 0) && (_term > 0))
 	{
-		write_u64 (&brow, _prev_term);
-		write_u64 (&brow, _term);
+		vbuf_write_u64 (&brow, _prev_term);
+		vbuf_write_u64 (&brow, _term);
 	}
 
 	//
 	// Собственно данные записи
 	//
 	if (_len > 0)
-		tbuf_append (&brow, _data, _len);
+		vbuf_append (&brow, _data, _len);
 
 	//
 	// Итоговый размер данных записи
 	//
-	_row_v14 (&brow)->len = tbuf_len (&brow) - sizeof (struct row_v14);
+	_row_v14 (&brow)->len = vbuf_len (&brow) - sizeof (struct row_v14);
 
 	//
 	// Выводим запись в текстовом виде в буфер
@@ -3533,9 +3534,10 @@ raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _
 				//
 				memset (_self->m_peers, 0, sizeof (_self->m_peers));
 				{
-					struct tbuf peers = TBUF (sop_peers (sop), sop_peers_size (sop), NULL);
+					struct vbuf peers;
+					vbuf_ro (&peers, sop_peers (sop), sop_peers_size (sop));
 					for (int i = 0; i < _self->m_peers_count; ++i)
-						_self->m_peers[i] = cfg_peer_id (read_cstring_u8 (&peers));
+						_self->m_peers[i] = cfg_peer_id (vbuf_read_u8cstring (&peers));
 				}
 
 				//
@@ -3567,19 +3569,20 @@ raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _
 				//
 				// Данные записи
 				//
-				struct tbuf sdata = TBUF (_data, _len, NULL);
+				struct vbuf sdata;
+				vbuf_ro (&sdata, _data, _len);
 
 				//
 				// Тэг внутренней записи
 				//
-				u16 tag = read_u16 (&sdata);
+				u16 tag = vbuf_read_u16 (&sdata);
 
 				//
 				// Запускаем применение извлечённых из записи данных к состоянию
 				// шарда. Эти данные в расчёте контрольной суммы участия не
 				// принимают, так как здесь @ _ssn равен 0
 				//
-				raft_apply (_self, _flags, _ssn, tag, tbuf_len (&sdata), sdata.ptr);
+				raft_apply (_self, _flags, _ssn, tag, vbuf_len (&sdata), sdata.ptr);
 			}
 			RAFT_CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 			break;
@@ -3755,16 +3758,17 @@ raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _
 				//
 				// Обрабатываем данные о голосовании
 				//
-				struct tbuf data = TBUF (_data, _len, NULL);
+				struct vbuf data;
+				vbuf_ro (&data, _data, _len);
 
 				//
 				// Выборный цикл, в котором был отдан голос
 				//
-				u64 term = read_u64 (&data);
+				u64 term = vbuf_read_u64 (&data);
 				//
 				// За кого был отдан голос
 				//
-				u8 vote = cfg_peer_id (read_cstring_u8 (&data));
+				u8 vote = cfg_peer_id (vbuf_read_u8cstring (&data));
 
 				//
 				// Если инстанс отсутствует в нашей конфигурации или текущий
@@ -3936,21 +3940,23 @@ raft_log_entry_append (Raft* _self, struct log_entry* _after_le, u8 _flags,
 			const struct tnt_module* m = [_self->m_executor module];
 			assert (m);
 
-			struct tbuf out_local = TBUF (NULL, 0, fiber->pool);
+			struct vbuf out_local;
+			vbuf_rwpool (&out_local, fiber->pool);
 			raft_print_row (&out_local, m, _self->m_id, replaced_le->scn,
 							replaced_le->prev_term, replaced_le->ssn,
 							replaced_le->term, replaced_le->tag, replaced_le->tm,
 							replaced_le->len, replaced_le->data);
 
-			struct tbuf out_remote = TBUF (NULL, 0, fiber->pool);
+			struct vbuf out_remote;
+			vbuf_rwpool (&out_remote, fiber->pool);
 			raft_print_row (&out_remote, m, _self->m_id, _scn, _prev_term, _ssn,
 							_term, _tag, _tm, _len, _data);
 
 			say_error ("%s: shard:%"PRIu16" local log entry [%.*s] is not the same"
 					   " as remote log entry [%.*s], switch into invalid wlog state",
 					   __func__, _self->m_id,
-					   tbuf_len (&out_local), (char*)out_local.ptr,
-					   tbuf_len (&out_remote), (char*)out_remote.ptr);
+					   vbuf_len (&out_local), (char*)out_local.ptr,
+					   vbuf_len (&out_remote), (char*)out_remote.ptr);
 			return NULL;
 		}
 
@@ -4940,34 +4946,35 @@ raft_run_crc_submit (va_list _ap)
 	//
 	// Буфер для создания записи о конрольной сумме в журнале
 	//
-	struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+	struct vbuf buf;
+	vbuf_rwpool (&buf, fiber->pool);
 
 	//
 	// Сразу резервируем нужный объём памяти, чтобы лишний раз её
 	// не перераспределять
 	//
-	tbuf_ensure (&buf, sizeof (scn) + sizeof (run_crc_val) + sizeof (run_crc_mod));
+	vbuf_ensure (&buf, sizeof (scn) + sizeof (run_crc_val) + sizeof (run_crc_mod));
 
 	//
 	// Добавляем в буфер заданный scn шарда (до него просчитана
 	// контрольная сумма)
 	//
-	tbuf_append (&buf, &scn, sizeof (scn));
+	vbuf_append (&buf, &scn, sizeof (scn));
 
 	//
 	// Добавляем в запись заданную контрольную сумму
 	//
-	tbuf_append (&buf, &run_crc_val, sizeof (run_crc_val));
+	vbuf_append (&buf, &run_crc_val, sizeof (run_crc_val));
 
 	//
 	// Добавляем алгоритм расчёта контрольной суммы
 	//
-	tbuf_append (&buf, &run_crc_mod, sizeof (run_crc_mod));
+	vbuf_append (&buf, &run_crc_mod, sizeof (run_crc_mod));
 
 	//
 	// Сохраняем данные в шарде
 	//
-	if ([self submit:run_crc|TAG_TYPE_XLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
+	if ([self submit:run_crc|TAG_TYPE_XLOG len:vbuf_len (&buf) data:buf.ptr] == 0)
 		say_warn ("%s: shard:%"PRIu16" can't submit run_crc", __func__, self->m_id);
 
 	//
@@ -6401,11 +6408,12 @@ raft_init_with_sop (Raft* _self, const struct ShardOp* _sop)
 	// шарда в финальное состояние
 	//
 	{
-		struct tbuf peers = TBUF (sop_peers (_sop), sop_peers_size (_sop), NULL);
+		struct vbuf peers;
+		vbuf_ro (&peers, sop_peers (_sop), sop_peers_size (_sop));
 		for (int i = 0; i < _self->m_peers_count; ++i)
 		{
-			_self->m_peers[i] = (_sop->peers_crc == 0) ? cfg_peer_id (read_cstring_u8 (&peers)) :
-														 read_u8 (&peers);
+			_self->m_peers[i] = (_sop->peers_crc == 0) ? cfg_peer_id (vbuf_read_u8cstring (&peers)) :
+														 vbuf_read_u8 (&peers);
 		}
 	}
 
@@ -7202,14 +7210,15 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		//
 		// Остальные записи обрабатываются только через лог!
 		//
-		struct tbuf data = TBUF (_row->data, _row->len, NULL);
+		struct vbuf data;
+		vbuf_ro (&data, _row->data, _row->len);
 
 		//
 		// Распаковываем дополнительные данные, которые пишутся в начало блока данных
 		// каждой журнальной записи
 		//
-		u64 prev_term = read_u64 (&data);
-		u64 term      = read_u64 (&data);
+		u64 prev_term = vbuf_read_u64 (&data);
+		u64 term      = vbuf_read_u64 (&data);
 
 		//
 		// Здесь мы вызываем raft_append с флагом LOG_ENRTY_FLAG_PERSIST если
@@ -7224,7 +7233,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		// записи с ssn меньшим или равным, чем _row->scn
 		//
 		switch (raft_append (self, flags, _row->scn, prev_term, _row->ssn, term,
-							 _row->tag, _row->tm, tbuf_len (&data), data.ptr))
+							 _row->tag, _row->tm, vbuf_len (&data), data.ptr))
 		{
 			//
 			// Запись успешно добавлена
@@ -7278,10 +7287,11 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 				const struct tnt_module* m = [m_executor module];
 				assert (m);
 
-				struct tbuf out = TBUF (NULL, 0, fiber->pool);
+				struct vbuf out;
+				vbuf_rwpool (&out, fiber->pool);
 				print_row (&out, _row, NULL, m);
 				say_error ("%s: shard:%"PRIu16" can't append row: %.*s", __func__, m_id,
-						   tbuf_len (&out), (char*)out.ptr);
+						   vbuf_len (&out), (char*)out.ptr);
 				//
 				// Здесь не надо переходить в невалидное состояние, это было
 				// сделано в raft_append при обнаружении ошибки
@@ -7751,7 +7761,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 }
 
 -(void)
-info:(struct tbuf*)_out ind:(u8)_ind
+info:(struct vbuf*)_out ind:(u8)_ind
 {
 	assert (_out);
 
@@ -7760,15 +7770,15 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	//
 	// Общая информация по шарду
 	//
-	tbuf_printf (_out, "%smodule: '%s'"       CRLF, ind, (m_executor ? [m_executor module]->name : "undefined"));
-	tbuf_printf (_out, "%sproto: %"PRIu8      CRLF, ind, g_proto_version);
-	tbuf_printf (_out, "%smode: '%s'"         CRLF, ind, shard_mode_a (m_mode));
-	tbuf_printf (_out, "%srole: '%s'"         CRLF, ind, shard_role_a (m_role));
-	tbuf_printf (_out, "%ssterm: %"PRIu64     CRLF, ind, m_sterm);
-	tbuf_printf (_out, "%sterm: %"PRIu64      CRLF, ind, m_term);
-	tbuf_printf (_out, "%savailability: '%s'" CRLF, ind, shard_availability_a ([self availability]));
-	tbuf_printf (_out, "%sopstate: %"PRIu8    CRLF, ind, (m_executor ? [m_executor opstate] : 0));
-	tbuf_printf (_out, "%slog_size: %i"       CRLF, ind, m_log_size);
+	vbuf_printf (_out, "%smodule: '%s'"       CRLF, ind, (m_executor ? [m_executor module]->name : "undefined"));
+	vbuf_printf (_out, "%sproto: %"PRIu8      CRLF, ind, g_proto_version);
+	vbuf_printf (_out, "%smode: '%s'"         CRLF, ind, shard_mode_a (m_mode));
+	vbuf_printf (_out, "%srole: '%s'"         CRLF, ind, shard_role_a (m_role));
+	vbuf_printf (_out, "%ssterm: %"PRIu64     CRLF, ind, m_sterm);
+	vbuf_printf (_out, "%sterm: %"PRIu64      CRLF, ind, m_term);
+	vbuf_printf (_out, "%savailability: '%s'" CRLF, ind, shard_availability_a ([self availability]));
+	vbuf_printf (_out, "%sopstate: %"PRIu8    CRLF, ind, (m_executor ? [m_executor opstate] : 0));
+	vbuf_printf (_out, "%slog_size: %i"       CRLF, ind, m_log_size);
 
 	//
 	// Информация по состоянию лога
@@ -7776,17 +7786,17 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	// Здесь lag выдаётся в секундах, так сложилось исторически
 	//
 	if (m_applied)
-		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", "
+		vbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", "
 						   "tag: '%s', at: %0.3f, tm: %0.3f, lag: %0.3f}"CRLF,
 					 ind, m_applied->ssn, m_applied->tag, xlog_tag_to_a (m_applied->tag, NULL),
 					 m_applied_tm, m_applied->tm, m_applied_tm - m_applied->tm);
 	if (m_committed)
-		tbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", "
+		vbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", "
 						   "tag: '%s', at: %0.3f, tm: %0.3f, lag: %0.3f}"CRLF,
 					 ind, m_committed->ssn, m_committed->tag, xlog_tag_to_a (m_committed->tag, NULL),
 					 m_committed_tm, m_committed->tm, m_committed_tm - m_committed->tm);
 	if (!TAILQ_EMPTY (&m_log))
-		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", "
+		vbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", "
 						   "tag: '%s', at: %0.3f, tm: %0.3f, lag: %0.3f}"CRLF,
 					 ind, TAILQ_LAST (&m_log, log_queue)->ssn,
 					 TAILQ_LAST (&m_log, log_queue)->tag,
@@ -7801,28 +7811,28 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	if (m_role == SHARD_ROLE_FOLLOWER)
 	{
 		if (rcvr_mode () == RCVR_MODE_PRIMARY)
-			tbuf_printf (_out, "%sfeed: {status: '%s', from: '%s'}"CRLF, ind,
+			vbuf_printf (_out, "%sfeed: {status: '%s', from: '%s'}"CRLF, ind,
 						 ((m_load_from != 0) ? "run" : "stop"),
 						 ((m_load_from != 0) ? cfg_peer_name (m_load_from) : "none"));
 
 		if (!cfg.ignore_run_crc)
-			tbuf_printf (_out, "%srun_crc: {status: '%s', lag: %0.3f}"CRLF, ind,
+			vbuf_printf (_out, "%srun_crc: {status: '%s', lag: %0.3f}"CRLF, ind,
 						 run_crc_status (&m_run_crc_log), run_crc_lag (&m_run_crc_log));
 		else
-			tbuf_printf (_out, "%srun_crc: {status: 'ignored', lag: 0.000}"CRLF, ind);
+			vbuf_printf (_out, "%srun_crc: {status: 'ignored', lag: 0.000}"CRLF, ind);
 	}
 
 	//
 	// Список инстансов шарда
 	//
-	tbuf_printf (_out, "%speers: [", ind);
+	vbuf_printf (_out, "%speers: [", ind);
 	for (int i = 0; i < m_peers_count; ++i)
 	{
 		if (i > 0)
-			tbuf_append_lit (_out, ", ");
-		tbuf_printf (_out, "'%s'", cfg_peer_name (m_peers[i]));
+			vbuf_append_lit (_out, ", ");
+		vbuf_printf (_out, "'%s'", cfg_peer_name (m_peers[i]));
 	}
-	tbuf_printf (_out, "]"CRLF);
+	vbuf_printf (_out, "]"CRLF);
 
 	//
 	// Информация об объекте состояния

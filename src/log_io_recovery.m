@@ -21,8 +21,7 @@
 #include <palloc.h>
 #include <salloc.h>
 #include <say.h>
-#include <tbuf.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <graphite.h>
 
 #ifdef CFG_lua_path
@@ -240,7 +239,7 @@ static const u8 g_rcvr_version = 2;
  * @brief Вывести информацию о шарде из таблицы в заданный буфер
  */
 static void
-rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
+rcvr_route_info (struct vbuf* _out, u16 _sid, u8 _ind)
 {
 	assert (_out && (_sid < MAX_SHARDS));
 
@@ -248,15 +247,15 @@ rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
 	const char* ind   = indent (_ind, IFMT_YAML);
 
 	if (shard)
-		tbuf_printf (_out, "%srefs: %d"CRLF, ind, [shard refs]);
-	tbuf_printf (_out, "%sstate: ", ind);
+		vbuf_printf (_out, "%srefs: %d"CRLF, ind, [shard refs]);
+	vbuf_printf (_out, "%sstate: ", ind);
 	if (shard && ![shard executor])
-		tbuf_append_lit (_out, "'DUMMY'");
+		vbuf_append_lit (_out, "'DUMMY'");
 	else if (shard)
-		tbuf_printf (_out, "'%s'", shard_state_a ([[shard executor] state]));
+		vbuf_printf (_out, "'%s'", shard_state_a ([[shard executor] state]));
 	else
-		tbuf_append_lit (_out, "'NOT LOCAL SHARD'");
-	tbuf_append_lit (_out, CRLF);
+		vbuf_append_lit (_out, "'NOT LOCAL SHARD'");
+	vbuf_append_lit (_out, CRLF);
 
 	//
 	// Частота рассылки UDP-сообщений (нужно поддерживать в синхронизации
@@ -295,15 +294,15 @@ rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
 			// то перенаправляем на лидер все запросы
 			//
 			if (!shard || ![shard executor] || ([[shard executor] state] != SHARD_STATE_VALID_D))
-				tbuf_printf (_out, "%sproxy: 'ALL'"CRLF, ind);
+				vbuf_printf (_out, "%sproxy: 'ALL'"CRLF, ind);
 			//
 			// Если и с лидером все хорошо и с нашей репликой все хорошо, то перенаправляем
 			// на лидер только запросы модификации данных, а выборки делаем локально
 			//
 			else
-				tbuf_printf (_out, "%sproxy: 'UPDATE'"CRLF, ind);
+				vbuf_printf (_out, "%sproxy: 'UPDATE'"CRLF, ind);
 
-			tbuf_printf (_out, "%sproxy_to: '%s/%s'"CRLF, ind, peer_name ?: "unk",
+			vbuf_printf (_out, "%sproxy_to: '%s/%s'"CRLF, ind, peer_name ?: "unk",
 						 peer_cfg ? peer_cfg->addr : "unk");
 		}
 		//
@@ -313,8 +312,8 @@ rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
 		//
 		else
 		{
-			tbuf_printf (_out, "%sproxy: 'STALE'"CRLF, ind);
-			tbuf_printf (_out, "%sproxy_to: '%s/%s'"CRLF, ind, peer_name ?: "unk",
+			vbuf_printf (_out, "%sproxy: 'STALE'"CRLF, ind);
+			vbuf_printf (_out, "%sproxy_to: '%s/%s'"CRLF, ind, peer_name ?: "unk",
 						 peer_cfg ? peer_cfg->addr : "unk");
 		}
 	}
@@ -324,7 +323,7 @@ rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
 	//
 	else
 	{
-		tbuf_printf (_out, "%sproxy: 'NOTHING'"CRLF, ind);
+		vbuf_printf (_out, "%sproxy: 'NOTHING'"CRLF, ind);
 	}
 }
 
@@ -1222,32 +1221,33 @@ rcvr_shard_log (u16 _sid, const char* _msg)
 	}
 	else
 	{
-		struct tbuf peers = TBUF (NULL, 0, fiber->pool);
+		struct vbuf peers;
+		vbuf_rwpool (&peers, fiber->pool);
 		for (int i = 0; i < [s peers_count]; ++i)
 		{
 			if (i > 0)
-				tbuf_append_lit (&peers, ",");
+				vbuf_append_lit (&peers, ",");
 
 			const char* peer = cfg_peer_name ([s peer:i]);
-			tbuf_append_lit (&peers, peer ?: "UNKNOWN");
+			vbuf_append_lit (&peers, peer ?: "UNKNOWN");
 		}
 
 		say_info ("shard[%"PRIu16"]/(state:%s, peers=[%.*s]) => %s", _sid,
-				  shard_state_a ([[s executor] state]), tbuf_len (&peers),
+				  shard_state_a ([[s executor] state]), vbuf_len (&peers),
 				  (const char*)peers.ptr, _msg);
 	}
 }
 
 void
-rcvr_shard_info (struct tbuf* _out)
+rcvr_shard_info (struct vbuf* _out)
 {
-	tbuf_printf (_out, "shards:" CRLF);
+	vbuf_printf (_out, "shards:" CRLF);
 
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		if (g_shards[i].shard || g_shards[i].peer)
 		{
-			tbuf_printf (_out, "  - shard: %"PRIu16 CRLF, i);
+			vbuf_printf (_out, "  - shard: %"PRIu16 CRLF, i);
 			rcvr_route_info (_out, i, 2);
 		}
 	}
@@ -1257,7 +1257,7 @@ rcvr_shard_info (struct tbuf* _out)
  * @brief Базовая информация по инстансу
  */
 static void
-rcvr_info_brief (struct tbuf* _out)
+rcvr_info_brief (struct vbuf* _out)
 {
 	const char* ind = indent (1, IFMT_YAML);
 
@@ -1265,24 +1265,24 @@ rcvr_info_brief (struct tbuf* _out)
 	u64 slab_items;
 	salloc_total (&slab_bytes_used, &slab_items);
 
-	tbuf_printf (_out, "info:"CRLF);
-	tbuf_printf (_out, "%sversion: '%s'"            CRLF, ind, octopus_version ());
-	tbuf_printf (_out, "%scmdversion: %"PRIu8       CRLF, ind, g_rcvr_version);
-	tbuf_printf (_out, "%sconfig: '%s'"             CRLF, ind, cfg_filename);
-	tbuf_printf (_out, "%spid: %i"                  CRLF, ind, getpid ());
-	tbuf_printf (_out, "%stime: %"PRIu32            CRLF, ind, (u32)ev_now ());
-	tbuf_printf (_out, "%suptime: %i"               CRLF, ind, tnt_uptime ());
-	tbuf_printf (_out, "%spointer_size: %zu"        CRLF, ind, sizeof (void*)*8/*bits*/);
-	tbuf_printf (_out, "%shostname: '%s'"           CRLF, ind, cfg.hostname);
-	tbuf_printf (_out, "%sslab_bytes_used: %"PRIu64 CRLF, ind, slab_bytes_used);
-	tbuf_printf (_out, "%sslab_items: %"PRIu64      CRLF, ind, slab_items);
-	tbuf_printf (_out, "%swlog_writer: %"PRIi32     CRLF, ind, rcvr_wlog () ? [rcvr_wlog () pid] : -1);
-	tbuf_printf (_out, "%smode: '%s'"               CRLF, ind, rcvr_mode_a (rcvr_mode ()));
-	tbuf_printf (_out, "%sbeholder: %"PRIi32        CRLF, ind, beholder_is_run ());
-	tbuf_printf (_out, "%slsn: %"PRIu64             CRLF, ind, (rcvr_wstate () ? rcvr_wstate ()->lsn : 0));
-	tbuf_printf (_out, "%ssnapshot: %"PRIu64        CRLF, ind, g_snapshot_lsn);
-	tbuf_printf (_out, "%snop_hb_delay: %0.3f"      CRLF, ind, cfg.nop_hb_delay);
-	tbuf_printf (_out, "%snop_hb_treshold: %0.3f"   CRLF, ind, cfg.nop_hb_treshold);
+	vbuf_printf (_out, "info:"CRLF);
+	vbuf_printf (_out, "%sversion: '%s'"            CRLF, ind, octopus_version ());
+	vbuf_printf (_out, "%scmdversion: %"PRIu8       CRLF, ind, g_rcvr_version);
+	vbuf_printf (_out, "%sconfig: '%s'"             CRLF, ind, cfg_filename);
+	vbuf_printf (_out, "%spid: %i"                  CRLF, ind, getpid ());
+	vbuf_printf (_out, "%stime: %"PRIu32            CRLF, ind, (u32)ev_now ());
+	vbuf_printf (_out, "%suptime: %i"               CRLF, ind, tnt_uptime ());
+	vbuf_printf (_out, "%spointer_size: %zu"        CRLF, ind, sizeof (void*)*8/*bits*/);
+	vbuf_printf (_out, "%shostname: '%s'"           CRLF, ind, cfg.hostname);
+	vbuf_printf (_out, "%sslab_bytes_used: %"PRIu64 CRLF, ind, slab_bytes_used);
+	vbuf_printf (_out, "%sslab_items: %"PRIu64      CRLF, ind, slab_items);
+	vbuf_printf (_out, "%swlog_writer: %"PRIi32     CRLF, ind, rcvr_wlog () ? [rcvr_wlog () pid] : -1);
+	vbuf_printf (_out, "%smode: '%s'"               CRLF, ind, rcvr_mode_a (rcvr_mode ()));
+	vbuf_printf (_out, "%sbeholder: %"PRIi32        CRLF, ind, beholder_is_run ());
+	vbuf_printf (_out, "%slsn: %"PRIu64             CRLF, ind, (rcvr_wstate () ? rcvr_wstate ()->lsn : 0));
+	vbuf_printf (_out, "%ssnapshot: %"PRIu64        CRLF, ind, g_snapshot_lsn);
+	vbuf_printf (_out, "%snop_hb_delay: %0.3f"      CRLF, ind, cfg.nop_hb_delay);
+	vbuf_printf (_out, "%snop_hb_treshold: %0.3f"   CRLF, ind, cfg.nop_hb_treshold);
 }
 
 /**
@@ -1314,26 +1314,27 @@ rcvr_is_sids (const char* _what, u32 _wlen)
  * его можно распределить на стеке. Так будет работать чуть быстрее.
  */
 static u16
-rcvr_parse_sids (const char* _what, u32 _wlen, u8* _sids, struct tbuf* _out)
+rcvr_parse_sids (const char* _what, u32 _wlen, u8* _sids, struct vbuf* _out)
 {
 	assert (_what && (_wlen > 0));
 	assert (_sids);
 
-	struct tbuf b = TBUF (_what, _wlen, NULL);
+	struct vbuf b;
+	vbuf_ro (&b, _what, _wlen);
 
 	u16 scount = 0;
 	bits_setall (_sids, MAX_SHARDS, false);
-	while (tbuf_len (&b) > 0)
+	while (vbuf_len (&b) > 0)
 	{
 		//
 		// Пропускаем пробелы
 		//
-		for (int i = 0; i <= tbuf_len (&b); ++i)
+		for (int i = 0; i <= vbuf_len (&b); ++i)
 		{
-			if ((i == tbuf_len (&b)) || !isblank (((char*)b.ptr)[i]))
+			if ((i == vbuf_len (&b)) || !isblank (((char*)b.ptr)[i]))
 			{
 				if (i > 0)
-					tbuf_ltrim (&b, i);
+					vbuf_ltrim (&b, i);
 				break;
 			}
 		}
@@ -1342,9 +1343,9 @@ rcvr_parse_sids (const char* _what, u32 _wlen, u8* _sids, struct tbuf* _out)
 		// Выделяем идентификатор шарда и устанавливаем соответствующий ему
 		// бит в битовом массиве
 		//
-		for (int i = 0; i <= tbuf_len (&b); ++i)
+		for (int i = 0; i <= vbuf_len (&b); ++i)
 		{
-			if ((i == tbuf_len (&b)) || !isdigit (((char*)b.ptr)[i]))
+			if ((i == vbuf_len (&b)) || !isdigit (((char*)b.ptr)[i]))
 			{
 				if (i > 0)
 				{
@@ -1352,7 +1353,7 @@ rcvr_parse_sids (const char* _what, u32 _wlen, u8* _sids, struct tbuf* _out)
 					if (!na2u16 (b.ptr, b.ptr + i, &sid))
 					{
 						if (_out)
-							tbuf_printf (_out, "error: 'shard id %.*s exceeded range [0, %i]'"CRLF,
+							vbuf_printf (_out, "error: 'shard id %.*s exceeded range [0, %i]'"CRLF,
 										 i, (char*)b.ptr, MAX_SHARDS - 1);
 						return 0;
 					}
@@ -1360,7 +1361,7 @@ rcvr_parse_sids (const char* _what, u32 _wlen, u8* _sids, struct tbuf* _out)
 					if (sid >= MAX_SHARDS)
 					{
 						if (_out)
-							tbuf_printf (_out, "error: 'shard id %"PRIu16" exceeded range [0, %i]'"CRLF,
+							vbuf_printf (_out, "error: 'shard id %"PRIu16" exceeded range [0, %i]'"CRLF,
 										 sid, MAX_SHARDS - 1);
 						return 0;
 					}
@@ -1376,7 +1377,7 @@ rcvr_parse_sids (const char* _what, u32 _wlen, u8* _sids, struct tbuf* _out)
 					//
 					// Вычёркиваем обработанный идентификатор из буфера
 					//
-					tbuf_ltrim (&b, i);
+					vbuf_ltrim (&b, i);
 				}
 				break;
 			}
@@ -1387,7 +1388,7 @@ rcvr_parse_sids (const char* _what, u32 _wlen, u8* _sids, struct tbuf* _out)
 }
 
 void
-rcvr_info (struct tbuf* _out, const char* _what)
+rcvr_info (struct vbuf* _out, const char* _what)
 {
 	assert (_out);
 
@@ -1402,12 +1403,12 @@ rcvr_info (struct tbuf* _out, const char* _what)
 	if (wlen == 0)
 	{
 		rcvr_info_brief (_out);
-		tbuf_printf (_out, "%sshards:" CRLF, ind1);
+		vbuf_printf (_out, "%sshards:" CRLF, ind1);
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
 			if (g_shards[i].shard || g_shards[i].peer)
 			{
-				tbuf_printf (_out, "%s- shard: %"PRIu16 CRLF, ind2, i);
+				vbuf_printf (_out, "%s- shard: %"PRIu16 CRLF, ind2, i);
 				rcvr_route_info (_out, i, 3);
 
 				if (g_shards[i].shard)
@@ -1427,12 +1428,12 @@ rcvr_info (struct tbuf* _out, const char* _what)
 			return;
 
 		rcvr_info_brief (_out);
-		tbuf_printf (_out, "%sshards:" CRLF, ind1);
+		vbuf_printf (_out, "%sshards:" CRLF, ind1);
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
 			if (bits_is (sids, i) && (g_shards[i].shard || g_shards[i].peer))
 			{
-				tbuf_printf (_out, "%s- shard: %"PRIu16 CRLF, ind2, i);
+				vbuf_printf (_out, "%s- shard: %"PRIu16 CRLF, ind2, i);
 				rcvr_route_info (_out, i, 3);
 
 				if (g_shards[i].shard)
@@ -1462,7 +1463,7 @@ rcvr_info (struct tbuf* _out, const char* _what)
 	//
 	else
 	{
-		tbuf_printf (_out, "error: 'unknown \"%s\"'"CRLF, _what);
+		vbuf_printf (_out, "error: 'unknown \"%s\"'"CRLF, _what);
 	}
 }
 
@@ -2089,15 +2090,16 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 				[route->shard remove];
 				wunlock (&route->lock);
 
-				struct tbuf msg = TBUF (NULL, 0, fiber->pool);
-				tbuf_append_lit (&msg, "removed by message:[");
+				struct vbuf msg;
+				vbuf_rwpool (&msg, fiber->pool);
+				vbuf_append_lit (&msg, "removed by message:[");
 				for (u8 i = 0; i < peers_count; ++i)
 				{
 					if (i > 0)
-						tbuf_append_lit (&msg, ",");
-					tbuf_append_lit (&msg, cfg_peer_name (peers[i]));
+						vbuf_append_lit (&msg, ",");
+					vbuf_append_lit (&msg, cfg_peer_name (peers[i]));
 				}
-				tbuf_append_lit (&msg, "]");
+				vbuf_append_lit (&msg, "]");
 				rcvr_shard_log (_msg->shard_id, (const char*)msg.ptr);
 			}
 		}
@@ -2769,19 +2771,20 @@ rcvr_shard_alter_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _d
 	//
 	// Буфер для чтения данных запроса
 	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+	struct vbuf req;
+	vbuf_ro (&req, _req->data, _req->data_len);
 
 	//
 	// Версия протокола
 	//
-	u8 version = read_u8 (&req);
+	u8 version = vbuf_read_u8 (&req);
 	if (version != g_rcvr_version)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad version %"PRIu8, version);
 
 	//
 	// Субкоманда управления шардами
 	//
-	u8 cmd = read_u8 (&req);
+	u8 cmd = vbuf_read_u8 (&req);
 	switch (cmd)
 	{
 		case SHARD_CMD_CREATE_SHARD:
@@ -2789,20 +2792,20 @@ rcvr_shard_alter_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _d
 			//
 			// Тип шарда
 			//
-			u8 stype = read_u8 (&req);
+			u8 stype = vbuf_read_u8 (&req);
 
 			//
 			// Модуль, который должен обеспечить управление состоянием шарда
 			//
-			const char* module = read_cstring_u8 (&req);
+			const char* module = vbuf_read_u8cstring (&req);
 
 			//
 			// Читаем список фолловеров
 			//
-			u8 pcount = read_u8 (&req);
+			u8 pcount = vbuf_read_u8 (&req);
 			const char* peers[pcount];
 			for (u8 i = 0; i < pcount; ++i)
-				peers[i] = read_cstring_u8 (&req);
+				peers[i] = vbuf_read_u8cstring (&req);
 
 			//
 			// Создаём шард с записью в журнал. Все проверки на возможность
@@ -2909,7 +2912,7 @@ rcvr_shard_alter_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _d
 			//
 			// Читаем имя инстанса, который должен стать лидером
 			//
-			const char* peer_name = read_cstring_u8 (&req);
+			const char* peer_name = vbuf_read_u8cstring (&req);
 
 			//
 			// Идентификатор инстанса, который должен стать лидером
@@ -3038,7 +3041,7 @@ rcvr_shard_alter_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _d
 			//
 			// Новый режим синхронизации шарда
 			//
-			u8 mode = read_u8 (&req);
+			u8 mode = vbuf_read_u8 (&req);
 			if ((mode != SHARD_MODE_POR) && (mode != SHARD_MODE_RAFT))
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unsupported mode:%"PRIu8, mode);
 
@@ -3098,7 +3101,7 @@ rcvr_shard_alter_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _d
 			//
 			// Имя инстанса, который добавляется в конфигурацию шарда
 			//
-			const char* peer_name = read_cstring_u8 (&req);
+			const char* peer_name = vbuf_read_u8cstring (&req);
 
 			//
 			// Идентификатор добавляемого инстанса
@@ -3199,7 +3202,7 @@ rcvr_shard_alter_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _d
 			//
 			// Имя инстанса, который удаляется из конфигурации шарда
 			//
-			const char* peer_name = read_cstring_u8 (&req);
+			const char* peer_name = vbuf_read_u8cstring (&req);
 
 			//
 			// Идентификатор удаляемого инстанса
@@ -3301,12 +3304,13 @@ rcvr_shard_alter_follower_cb (struct net_wbuf* _wbuf, const struct iproto* _req,
 	//
 	// Инициализируем буфер для чтения данных запроса
 	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+	struct vbuf req;
+	vbuf_ro (&req, _req->data, _req->data_len);
 
 	//
 	// Версия протокола
 	//
-	u8 version = read_u8 (&req);
+	u8 version = vbuf_read_u8 (&req);
 	if (version != g_rcvr_version)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad version %"PRIu8, version);
 
@@ -3333,7 +3337,7 @@ rcvr_shard_alter_follower_cb (struct net_wbuf* _wbuf, const struct iproto* _req,
 	//
 	// Субкоманда управления шардами
 	//
-	u8 cmd = read_u8 (&req);
+	u8 cmd = vbuf_read_u8 (&req);
 	switch (cmd)
 	{
 		case SHARD_CMD_SET_LEADER_FORCE:
@@ -3350,8 +3354,8 @@ rcvr_shard_alter_follower_cb (struct net_wbuf* _wbuf, const struct iproto* _req,
 			// Признак игнорирования наличия лидера
 			//
 			u8 force = 0;
-			if (tbuf_len (&req) == sizeof (force))
-				force = read_u8 (&req);
+			if (vbuf_len (&req) == sizeof (force))
+				force = vbuf_read_u8 (&req);
 
 			//
 			// Если лидер шарда доступен и не задан признак принудительной
@@ -3442,16 +3446,17 @@ rcvr_route_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _u
 	//
 	// Если был передан список интересующих шардов
 	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-	if (tbuf_len (&req) > 0)
+	struct vbuf req;
+	vbuf_ro (&req, _req->data, _req->data_len);
+	if (vbuf_len (&req) > 0)
 	{
 		//
 		// Читаем шарды из запроса, пока он не будет исчерпан
 		//
 		bits_setall (req_shard_ids, MAX_SHARDS, false);
-		while (tbuf_len (&req) >= (int)sizeof (u16))
+		while (vbuf_len (&req) >= (int)sizeof (u16))
 		{
-			u16 sid = read_u16 (&req);
+			u16 sid = vbuf_read_u16 (&req);
 			if (sid >= MAX_SHARDS)
 				iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "shard id:%"PRIu16" is out of range [0, %i]",
 								  sid, MAX_SHARDS - 1);
