@@ -28,20 +28,21 @@
 
 #include <index.h>
 
-#import <iproto.h>
-#import <net_io.h>
-#import <objc.h>
-#import <log_io.h>
+#include <objc.h>
+#include <vbuf.h>
+#include <iproto.h>
+#include <net_io.h>
+#include <log_io.h>
 
 /**
  * @brief Печать в буфер записи в соответствии с форматом
  */
-void tuple_print (struct tbuf* _b, u32 _c, void* _f);
+void* tuple_print (struct vbuf* _b, u32 _c, void* _f);
 
 /**
  * @brief Печать в буфер записей журналов
  */
-void box_print_row (struct tbuf* out, u16 tag, struct tbuf* _data);
+void* box_print_row (struct vbuf* out, u16 tag, struct vbuf* _data);
 
 /**
  * @brief Преобразование записи журналов в текстовое представление
@@ -49,22 +50,7 @@ void box_print_row (struct tbuf* out, u16 tag, struct tbuf* _data);
  * Память под текстовое представление распределяется в том же пуле
  * сопроцедуры
  */
-const char* box_row_to_a (u16 tag, struct tbuf* r);
-
-/**
- * @brief Вывод записей журнала от ближайшего снапшота и до заданного
- *        состояния
- */
-//int box_cat_scn (u64 _scn);
-
-/**
- * @brief Распечатать заданный файл журнала
- *
- * Параметры данной процедуре передаются через переменные окружения:
- *     * BOX_CAT_FMT        - строка формата печати записей;
- *     * BOX_CAT_SNAP_SPACE - таблица, для которой будет выполняться печать
- */
-//int box_cat (const char* _fname);
+const char* box_row_to_a (u16 tag, void* _data, int _len);
 
 /**
  * @brief Инициализация подсистемы вывода данных в читаемом виде

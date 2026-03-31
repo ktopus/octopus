@@ -11,7 +11,7 @@
 #include <util.h>
 #include <fiber.h>
 #include <say.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <assoc.h>
 #include <net_io.h>
 #include <index.h>
@@ -165,9 +165,10 @@ luaT_tuple_field (u32 _bsize, int _cardinality, const void* _data, int _c, const
 	//
 	// Дальше для безопасности будем использовать буфер
 	//
-	struct tbuf b = TBUF (_data, _bsize, NULL);
+	struct vbuf b;
+	vbuf_ro (&b, _data, _bsize);
 	if (f != _data)
-		read_bytes (&b, f - _data);
+		vbuf_read_bytes (&b, f - _data);
 
 	//
 	// Последовательно идём по всем полям пока не дойдём до поля с заданным
@@ -177,7 +178,7 @@ luaT_tuple_field (u32 _bsize, int _cardinality, const void* _data, int _c, const
 	// поле находится в буфере и имеет корректную длину)
 	//
 	do
-		f = read_field (&b);
+		f = vbuf_read_f (&b);
 	while (_c-- > 0);
 
 	//
@@ -192,8 +193,8 @@ luaT_tuple_field_size (const void* _f)
 	if (!_f)
 		return 0;
 
-	const void* f = _f;
-	u32 len = LOAD_VARINT32 (f);
+	u32 len = 0;
+	const void* f = varint32_load (_f, &len);
 	return (f - _f) + len;
 }
 
@@ -203,7 +204,9 @@ luaT_tuple_field_len (const void* _f)
 	if (!_f)
 		return 0;
 
-	return LOAD_VARINT32 (_f);
+	u32 len = 0;
+	varint32_load (_f, &len);
+	return len;
 }
 
 const void*
@@ -212,7 +215,8 @@ luaT_tuple_field_data (const void* _f)
 	if (!_f)
 		return NULL;
 
-	u32 len = LOAD_VARINT32 (_f);
+	u32 len = 0;
+	_f = varint32_load (_f, &len);
 	return (len > 0) ? _f : NULL;
 }
 
@@ -637,10 +641,10 @@ luaT_box_truncate0 (lua_State* _L)
 	//
 	// Пакуем параметры команды в буфер
 	//
-	u32 data[/*n*/sizeof (u32) + /*flags*/sizeof (u32)] = {0};
-	struct tbuf buf = TBUF_BUF (data);
-	write_u32 (&buf, n);
-	write_u32 (&buf, 0);
+	struct vbuf buf;
+	vbuf_rwpool (&buf, fiber->pool);
+	vbuf_write_u32 (&buf, n);
+	vbuf_write_u32 (&buf, 0);
 
 	//
 	// Открываем мета-транзакцию
@@ -656,15 +660,17 @@ luaT_box_truncate0 (lua_State* _L)
 		// Подготавливаемся к выполнению мета-команды
 		//
 		// Данные передаём через временный буфер, так как нам потребуется
-		// ещё писать данные в журнал
+		// ещё записать эти данные в журнал
 		//
-		box_meta_prepare (&box->mtxn, &TBUF_BUFL (buf.ptr, tbuf_len (&buf)), NULL);
+		struct vbuf rbuf;
+		vbuf_ro (&rbuf, buf.ptr, vbuf_len (&buf));
+		box_meta_prepare (&box->mtxn, &rbuf, NULL);
 		assert ([box opstate] == 0);
 
 		//
 		// Записываем изменения в журнал
 		//
-		if (![[box shard] submit:(box->mtxn.op<<5)|TAG_TYPE_XLOG len:tbuf_len (&buf) data:buf.ptr])
+		if (![[box shard] submit:(box->mtxn.op<<5)|TAG_TYPE_XLOG len:vbuf_len (&buf) data:buf.ptr])
 		{
 			box_stat_sum (box, SUBMIT_ERROR, 1);
 
@@ -1039,25 +1045,26 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	struct tbuf data = TBUF (_req->data, _req->data_len, NULL);
+	struct vbuf data;
+	vbuf_ro (&data, _req->data, _req->data_len);
 
 	//
 	// Флаги игнорируем
 	//
-	(void)read_u32 (&data);
+	(void)vbuf_read_u32 (&data);
 
 	//
 	// Длина имени функции LUA
 	//
-	u32 flen = read_varint32 (&data);
+	u32 flen = vbuf_read_varint32 (&data);
 	//
 	// Имя LUA-функции
 	//
-	const char* fname = read_bytes (&data, flen);
+	const char* fname = vbuf_read_bytes (&data, flen);
 	//
 	// Число аргументов LUA-функции
 	//
-	u32 nargs = read_u32 (&data);
+	u32 nargs = vbuf_read_u32 (&data);
 
 	//
 	// LUA-функцию вызываем в блоке, расположенном до перехода в режим ожидания
@@ -1128,12 +1135,12 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 			//
 			// Читаем размер аргумента, закодированный как BER
 			//
-			u32 len = read_varint32 (&data);
+			u32 len = vbuf_read_varint32 (&data);
 
 			//
 			// Помещаем аргумент на стек виртуальной LUA-машины как строку
 			//
-			lua_pushlstring (L, read_bytes (&data, len), len);
+			lua_pushlstring (L, vbuf_read_bytes (&data, len), len);
 		}
 
 		//

@@ -8,14 +8,14 @@
  */
 #include <stdint.h>
 
-#import <pickle.h>
-#import <say.h>
+#include <vbuf.h>
+#include <say.h>
 
-#import <log_io.h>
-#import <log_io_recovery.h>
+#include <log_io.h>
+#include <log_io_recovery.h>
 
-#import <mod/box/tuple_index.h>
-#import <mod/box/meta_op.h>
+#include <mod/box/tuple_index.h>
+#include <mod/box/meta_op.h>
 
 /**
  * @brief Связать все индексы из массива в односвязный список для ускорения
@@ -392,7 +392,7 @@ drop_osp_run (struct object_space *_osp, int _blimit)
  * @brief Создание таблицы
  */
 static void __attribute__((noinline))
-prepare_create_osp (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
+prepare_create_osp (struct box_meta_txn* _txn, int _n, struct vbuf* _data)
 {
 	assert (_txn);
 
@@ -401,7 +401,7 @@ prepare_create_osp (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
 	//
 	// Количество полей таблицы
 	//
-	char cardinalty = read_u8 (_data);
+	char cardinalty = vbuf_read_u8 (_data);
 
 	//
 	// Читаем конфигурацию первичного индекса
@@ -466,7 +466,7 @@ prepare_create_osp (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
  *       требуется.
  */
 static void __attribute__((noinline))
-prepare_create_index (struct box_meta_txn* _txn, int _n, struct tbuf* _data, const struct iproto* _request)
+prepare_create_index (struct box_meta_txn* _txn, int _n, struct vbuf* _data, const struct iproto* _request)
 {
 	assert (_txn);
 
@@ -480,7 +480,7 @@ prepare_create_index (struct box_meta_txn* _txn, int _n, struct tbuf* _data, con
 	//
 	// Читаем номер индекса
 	//
-	struct index_conf ic = {.n = read_i8 (_data)};
+	struct index_conf ic = {.n = vbuf_read_i8 (_data)};
 
 	//
 	// Номер индекса должен быть больше нуля
@@ -649,7 +649,7 @@ prepare_truncate_osp (struct box_meta_txn* _txn, int _n)
  * @brief Подготовить индекс для удаления
  */
 static void __attribute__((noinline))
-prepare_drop_index (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
+prepare_drop_index (struct box_meta_txn* _txn, int _n, struct vbuf* _data)
 {
 	assert (_txn);
 
@@ -663,7 +663,7 @@ prepare_drop_index (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
 	//
 	// Номер удаляемого индекса
 	//
-	int i = read_i8 (_data);
+	int i = vbuf_read_i8 (_data);
 
 	//
 	// Индекс должен попадать в диапазон
@@ -750,19 +750,19 @@ box_meta_drop_osps_fb (va_list _ap)
 }
 
 void
-box_meta_prepare (struct box_meta_txn* _txn, struct tbuf* _data, const struct iproto* _request)
+box_meta_prepare (struct box_meta_txn* _txn, struct vbuf* _data, const struct iproto* _request)
 {
 	assert (_txn);
 
 	//
 	// Таблица для модификации
 	//
-	i32 n = read_u32 (_data);
+	i32 n = vbuf_read_u32 (_data);
 
 	//
 	// Флаги операции
 	//
-	_txn->flags = read_u32 (_data);
+	_txn->flags = vbuf_read_u32 (_data);
 
 	//
 	// В зависимости от кода операции
@@ -1053,10 +1053,13 @@ box_meta_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data 
 
 	@try
 	{
+		struct vbuf data;
+		vbuf_ro (&data, _request->data, _request->data_len);
+
 		//
 		// Подготавливаемся к выполнению мета-команды
 		//
-		box_meta_prepare (&box->mtxn, &TBUF (_request->data, _request->data_len, NULL), _request);
+		box_meta_prepare (&box->mtxn, &data, _request);
 
 		//
 		// Если в результате подготовки мета-команды была запущена длительная

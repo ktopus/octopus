@@ -9,9 +9,9 @@
 #ifndef __BOX_COMMON_H
 #define __BOX_COMMON_H
 
-#import <tbuf.h>
-#import <util.h>
-#import <index.h>
+#include <vbuf.h>
+#include <util.h>
+#include <index.h>
 
 //
 // Предобъявление для определения функций
@@ -106,20 +106,6 @@ enum BOX_SPACE_STAT
 	BSS_SELECT_TUPLES_IDX0 = BSS_SELECT_KEYS_IDX0 + MAX_IDX,
 	BSS_MAX = BSS_SELECT_TUPLES_IDX0 + MAX_IDX
 };
-
-/**
- * @brief Инициализация буфера с данными заданного размера в заданной области
- *        памяти
- *
- * Буфер должен быть массивом.
- */
-#define TBUF_BUF(_buf) (struct tbuf){.ptr = (_buf), .end = (_buf), .free = sizeof (_buf), .pool = NULL}
-
-/**
- * @brief Конструирование буфера, указывающего на заданную область памяти,
- *        инициализированную данными заданной длины
- */
-#define TBUF_BUFL(_buf, _l) (struct tbuf){.ptr = (_buf), .end = (_buf) + (_l), .free = sizeof (_buf) - (_l), .pool = NULL}
 
 /**
  * @brief Таблица объектов

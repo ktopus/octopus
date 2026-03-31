@@ -33,7 +33,7 @@ void box_meta_drop_osps_fb (va_list _ap);
  * @warning Используется только внутри модуля Box. Не использовать из
  *          LUA-скриптов.
  */
-void box_meta_prepare (struct box_meta_txn* _txn, struct tbuf* _data, const struct iproto* _request);
+void box_meta_prepare (struct box_meta_txn* _txn, struct vbuf* _data, const struct iproto* _request);
 
 /**
  * @brief Подтвердить изменения в структуре

@@ -16,7 +16,7 @@
 #include <say.h>
 #include <stat.h>
 #include <octopus.h>
-#include <tbuf.h>
+#include <vbuf.h>
 #include <util.h>
 #include <objc.h>
 #include <index.h>
@@ -425,14 +425,15 @@ box_idx_print_dups_obj (void* _vargs, struct tnt_object* _a, struct tnt_object* 
 {
 	struct PrintDupArgs* args = _vargs;
 
-	struct tbuf out = TBUF (NULL, 0, fiber->pool);
+	struct vbuf out;
+	vbuf_rwpool (&out, fiber->pool);
 
-	tbuf_printf (&out, "duplicate values space %d index %d : ", args->space, args->index);
+	vbuf_printf (&out, "duplicate values space %d index %d : ", args->space, args->index);
 	tuple_print (&out, tuple_cardinality (_a), tuple_data (_a));
-	tbuf_printf (&out, " ");
+	vbuf_printf (&out, " ");
 	tuple_print (&out, tuple_cardinality (_b), tuple_data (_b));
 
-	say_error ("%.*s", (int)tbuf_len (&out), (char*)out.ptr);
+	say_error ("%.*s", (int)vbuf_len (&out), (char*)out.ptr);
 }
 
 /**
@@ -1301,7 +1302,8 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 						// Привязываем буфер к пулу управления памятью. Буфер делаем один на все
 						// операции, чтобы не забивать память постоянными перераспределениями
 						//
-						struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+						struct vbuf buf;
+						vbuf_rwpool (&buf, fiber->pool);
 
 						//
 						// Создаём таблицы из конфигурации
@@ -1336,15 +1338,15 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 							// Пишем в буфер конфигурацию таблицы и её первичного индекса
 							//
 							int flags = 1/*snap*/|2/*wal*/;
-							tbuf_reset (&buf);
-							write_i32  (&buf, j);
-							write_i32  (&buf, flags);
-							write_i8   (&buf, osp->cardinality);
+							vbuf_reset (&buf);
+							vbuf_write_i32  (&buf, j);
+							vbuf_write_i32  (&buf, flags);
+							vbuf_write_i8   (&buf, osp->cardinality);
 							index_conf_write (&buf, &pk->conf);
 							//
 							// Пишем в журнал команду создания таблицы
 							//
-							if ([[self shard] submit:(CREATE_OBJECT_SPACE<<5)|TAG_TYPE_XLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
+							if ([[self shard] submit:(CREATE_OBJECT_SPACE<<5)|TAG_TYPE_XLOG len:vbuf_len (&buf) data:buf.ptr] == 0)
 								raise_fmt ("can't write object space [%i] configuration into wlog", j);
 
 							//
@@ -1362,15 +1364,15 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 								//
 								// Пишем в буфер конфигурацию вторичного индекса
 								//
-								tbuf_reset (&buf);
-								write_i32  (&buf, j);
-								write_i32  (&buf, 0); // flags
-								write_i8   (&buf, index->conf.n);
+								vbuf_reset (&buf);
+								vbuf_write_i32  (&buf, j);
+								vbuf_write_i32  (&buf, 0); // flags
+								vbuf_write_i8   (&buf, index->conf.n);
 								index_conf_write (&buf, &index->conf);
 								//
 								// Пишем в журнал команду создания индекса
 								//
-								if ([[self shard] submit:(CREATE_INDEX<<5)|TAG_TYPE_XLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
+								if ([[self shard] submit:(CREATE_INDEX<<5)|TAG_TYPE_XLOG len:vbuf_len (&buf) data:buf.ptr] == 0)
 									raise_fmt ("can't write index [%i/%i] configuration into wlog", j, index->conf.n);
 							}
 						}
@@ -1435,10 +1437,11 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 		mtxn.op  = (tag >> 5);
 		mtxn.box = self;
 
-		say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &TBUF (_data, _len, NULL)));
 		@try
 		{
-			box_meta_prepare (&mtxn, &TBUF (_data, _len, NULL), NULL);
+			struct vbuf data;
+			vbuf_ro (&data, _data, _len);
+			box_meta_prepare (&mtxn, &data, NULL);
 			if ([self opstate] == 0)
 				box_meta_commit (&mtxn);
 		}
@@ -1458,8 +1461,6 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 	{
 		case TAG_TYPE_XLOG:
 		{
-			say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &TBUF (_data, _len, NULL)));
-
 			//
 			// Создаём статическую транзакцию с возможностью модификации
 			// данных. Модификация объекта состояния из журнала работает
@@ -1479,7 +1480,8 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 			fiber->txn = &txn.txn;
 			@try
 			{
-				struct tbuf data = TBUF (_data, _len, NULL);
+				struct vbuf data;
+				vbuf_ro (&data, _data, _len);
 
 				//
 				// Одиночная операция из лога
@@ -1489,12 +1491,12 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 					//
 					// Код операции
 					//
-					int op = read_u16 (&data);
+					int op = vbuf_read_u16 (&data);
 
 					//
 					// Выполнение операции
 					//
-					box_prepare (&txn, op, data.ptr, tbuf_len (&data));
+					box_prepare (&txn, op, data.ptr, vbuf_len (&data));
 				}
 				//
 				// Tag Length Value запись
@@ -1504,13 +1506,13 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 					//
 					// Пока буфер не пуст
 					//
-					while (tbuf_len (&data) > 0)
+					while (vbuf_len (&data) > 0)
 					{
 						//
 						// Загружаем данные из tlv буфера
 						//
-						struct tlv* tlv = read_bytes (&data, sizeof (*tlv));
-						tbuf_ltrim  (&data, tlv->len);
+						struct tlv* tlv = vbuf_read_bytes (&data, sizeof (*tlv));
+						vbuf_ltrim  (&data, tlv->len);
 
 						//
 						// Загружаем данные в базу
@@ -1526,7 +1528,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 					//
 					// Выполняем операцию, закодированную в тэге
 					//
-					box_prepare (&txn, tag>>5, data.ptr, tbuf_len (&data));
+					box_prepare (&txn, tag>>5, data.ptr, vbuf_len (&data));
 				}
 				else
 				{
@@ -1565,14 +1567,10 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 				return;
 
 			//
-			// Восстанавливаемые данные
-			//
-			say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &TBUF (_data, _len, NULL)));
-
-			//
 			// Заголовок записи снапшота
 			//
-			struct tbuf data = TBUF (_data, _len, NULL);
+			struct vbuf data;
+			vbuf_ro (&data, _data, _len);
 			const struct box_snap_row* snap_row = box_snap_row (&data);
 
 			//
@@ -1598,13 +1596,13 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 }
 
 -(void)
-info:(struct tbuf*)_out ind:(u8)_ind
+info:(struct vbuf*)_out ind:(u8)_ind
 {
 	assert (_out);
 
 	const char* ind = indent (_ind, IFMT_YAML);
 
-	tbuf_printf (_out, "%snamespaces:"CRLF, ind);
+	vbuf_printf (_out, "%snamespaces:"CRLF, ind);
 	for (u32 n = 0; n < nelem (self->object_space_registry); ++n)
 	{
 		if (!self->object_space_registry[n])
@@ -1615,28 +1613,28 @@ info:(struct tbuf*)_out ind:(u8)_ind
 		// выводе информации по шарду (из-за структуры имени: shard_n_box)
 		//
 		struct object_space* osp = self->object_space_registry[n];
-		tbuf_printf (_out, "%s  - n: %i"            CRLF, ind, n);
-		tbuf_printf (_out, "%s    objects: %"PRIu32 CRLF, ind, [osp->index[0] size]);
-		tbuf_printf (_out, "%s    obj_bytes: %zu"   CRLF, ind, osp->obj_bytes);
-		tbuf_printf (_out, "%s    slab_bytes: %zu"  CRLF, ind, osp->slab_bytes);
-		tbuf_printf (_out, "%s    indexes:"         CRLF, ind);
+		vbuf_printf (_out, "%s  - n: %i"            CRLF, ind, n);
+		vbuf_printf (_out, "%s    objects: %"PRIu32 CRLF, ind, [osp->index[0] size]);
+		vbuf_printf (_out, "%s    obj_bytes: %zu"   CRLF, ind, osp->obj_bytes);
+		vbuf_printf (_out, "%s    slab_bytes: %zu"  CRLF, ind, osp->slab_bytes);
+		vbuf_printf (_out, "%s    indexes:"         CRLF, ind);
 		foreach_index (index, osp)
 		{
-				tbuf_printf (_out, "%s      - n: %i"                CRLF, ind, index->conf.n);
-				tbuf_printf (_out, "%s        slots: %"PRIu32       CRLF, ind, [index slots]);
-				tbuf_printf (_out, "%s        size: %"PRIu32        CRLF, ind, [index size]);
-				tbuf_printf (_out, "%s        bytes: %zu"           CRLF, ind, [index bytes]);
-				tbuf_printf (_out, "%s        type: '%s'"           CRLF, ind, index_type(index->conf.type));
-				tbuf_printf (_out, "%s        unique: %s"           CRLF, ind, index->conf.unique ? "true" : "false");
-				tbuf_printf (_out, "%s        notnull: %s"          CRLF, ind, index->conf.notnull ? "true" : "false");
-				tbuf_printf (_out, "%s        cardinality: %"PRIu32 CRLF, ind, index->conf.cardinality);
+				vbuf_printf (_out, "%s      - n: %i"                CRLF, ind, index->conf.n);
+				vbuf_printf (_out, "%s        slots: %"PRIu32       CRLF, ind, [index slots]);
+				vbuf_printf (_out, "%s        size: %"PRIu32        CRLF, ind, [index size]);
+				vbuf_printf (_out, "%s        bytes: %zu"           CRLF, ind, [index bytes]);
+				vbuf_printf (_out, "%s        type: '%s'"           CRLF, ind, index_type(index->conf.type));
+				vbuf_printf (_out, "%s        unique: %s"           CRLF, ind, index->conf.unique ? "true" : "false");
+				vbuf_printf (_out, "%s        notnull: %s"          CRLF, ind, index->conf.notnull ? "true" : "false");
+				vbuf_printf (_out, "%s        cardinality: %"PRIu32 CRLF, ind, index->conf.cardinality);
 
-				tbuf_printf (_out, "%s        fields:"CRLF, ind);
+				vbuf_printf (_out, "%s        fields:"CRLF, ind);
 				for (int i = 0; i < index->conf.cardinality; ++i)
 				{
-						tbuf_printf (_out, "%s        - index: %i"  CRLF, ind, index->conf.field[i].index);
-						tbuf_printf (_out, "%s          type: '%s'" CRLF, ind, index_field_type (index->conf.field[i].type));
-						tbuf_printf (_out, "%s          order: '%s'"CRLF, ind, index_sort_order (index->conf.field[i].sort_order));
+						vbuf_printf (_out, "%s        - index: %i"  CRLF, ind, index->conf.field[i].index);
+						vbuf_printf (_out, "%s          type: '%s'" CRLF, ind, index_field_type (index->conf.field[i].type));
+						vbuf_printf (_out, "%s          order: '%s'"CRLF, ind, index_sort_order (index->conf.field[i].sort_order));
 				}
 		}
 	}
@@ -1661,15 +1659,11 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 		return 0;
 
 	//
-	// Пул для управления памятью в процессе работы процедуры
+	// Здесь будет удобнее использовать временный буфер с чанком. Так
+	// меньше перераспределений памяти, а удалять всё равно надо явно
 	//
-	struct palloc_pool* pool = palloc_create_pool ((struct palloc_config) {.name = __func__});
-
-	//
-	// Привязываем буфер к пулу управления памятью. Буфер делаем один на все
-	// операции, чтобы не забивать память постоянными перераспределениями
-	//
-	struct tbuf buf = TBUF (NULL, 0, pool);
+	struct vbuf buf;
+	vbuf_rwchunk (&buf);
 
 	//
 	// Трек операции в заголовке процесса и в логе
@@ -1747,15 +1741,15 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 			//
 			// Пишем в буфер конфигурацию таблицы и первичного индекса
 			//
-			tbuf_reset (&buf);
-			write_i32  (&buf, n);
-			write_i32  (&buf, 1/*snap*/|2/*wal*/);
-			write_i8   (&buf, osp->cardinality);
+			vbuf_reset (&buf);
+			vbuf_write_i32  (&buf, n);
+			vbuf_write_i32  (&buf, 1/*snap*/|2/*wal*/);
+			vbuf_write_i8   (&buf, osp->cardinality);
 			index_conf_write (&buf, &pk->conf);
 			//
 			// Пишем в журнал команду создания таблицы
 			//
-			if (!xlog_append (_snap, sid, scn, ++_ssn, (CREATE_OBJECT_SPACE<<5)|TAG_TYPE_SNAP, tbuf_len (&buf), buf.ptr))
+			if (!xlog_append (_snap, sid, scn, ++_ssn, (CREATE_OBJECT_SPACE<<5)|TAG_TYPE_SNAP, vbuf_len (&buf), buf.ptr))
 			{
 				say_error ("parent[%"PRIu32"] shard[%"PRIu16"] can't write object "
 						   "space configuration [%i] into snapshot", getppid (),
@@ -1840,13 +1834,13 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 				//
 				// Пишем запись в буфер
 				//
-				tbuf_reset  (&buf);
-				tbuf_append (&buf, &header, sizeof (header));
-				tbuf_append (&buf, tuple_data (obj), header.data_size);
+				vbuf_reset  (&buf);
+				vbuf_append (&buf, &header, sizeof (header));
+				vbuf_append (&buf, tuple_data (obj), header.data_size);
 				//
 				// Пишем данные в снапшот
 				//
-				if (!xlog_append (_snap, sid, scn, ++_ssn, snap_data|TAG_TYPE_SNAP, tbuf_len (&buf), buf.ptr))
+				if (!xlog_append (_snap, sid, scn, ++_ssn, snap_data|TAG_TYPE_SNAP, vbuf_len (&buf), buf.ptr))
 				{
 					say_error ("%s: can't write tuple into WLOG", __func__);
 					return 0;
@@ -1895,15 +1889,15 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 				//
 				// Пишем в буфер конфигурацию индекса
 				//
-				tbuf_reset (&buf);
-				write_i32  (&buf, n);
-				write_i32  (&buf, 0); // flags
-				write_i8   (&buf, index->conf.n);
+				vbuf_reset (&buf);
+				vbuf_write_i32  (&buf, n);
+				vbuf_write_i32  (&buf, 0); // flags
+				vbuf_write_i8   (&buf, index->conf.n);
 				index_conf_write (&buf, &index->conf);
 				//
 				// Пишем в снапшот команду создания индекса
 				//
-				if (!xlog_append (_snap, sid, scn, ++_ssn, (CREATE_INDEX<<5)|TAG_TYPE_SNAP, tbuf_len (&buf), buf.ptr))
+				if (!xlog_append (_snap, sid, scn, ++_ssn, (CREATE_INDEX<<5)|TAG_TYPE_SNAP, vbuf_len (&buf), buf.ptr))
 				{
 					say_error ("parent[%"PRIu32"] shard[%"PRIu16"] can't write "
 							   "index %d configuration of osp:%d into snapshot",
@@ -1932,10 +1926,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 		title (NULL);
 
 		//
-		// Удаляем всю память, распределённую в процессе работы процедуры
-		// при любом её завершении
+		// Удаляем временный буфер
 		//
-		palloc_destroy_pool (pool);
+		vbuf_destroy (&buf);
 	}
 
 	return _ssn;

@@ -169,7 +169,7 @@ struct box_snap_row
 	-(u8) opstate;
 	-(bool) needwlock:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source;
-	-(void) info:(struct tbuf*)_out ind:(u8)_ind;
+	-(void) info:(struct vbuf*)_out ind:(u8)_ind;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	-(id) free;
 	/** @}*/

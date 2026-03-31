@@ -213,7 +213,8 @@ next_field (const void* _f)
 	// Размер поля. Одновременно указатель _f смещается на начало
 	// данных поля
 	//
-	u32 size = LOAD_VARINT32 (_f);
+	u32 size = 0;
+	_f = varint32_load (_f, &size);
 
 	//
 	// Следующее поле объекта
@@ -227,13 +228,14 @@ fields_bsize (u32 _cardinality, const void* _data, u32 _len)
 	//
 	// Буфер для чтения данных из объекта
 	//
-	struct tbuf tmp = TBUF (_data, _len, NULL);
+	struct vbuf tmp;
+	vbuf_ro (&tmp, _data, _len);
 
 	//
 	// Читаем все поля объекта
 	//
 	for (int i = 0; i < (int)_cardinality; ++i)
-		read_field (&tmp);
+		vbuf_read_f (&tmp);
 
 	//
 	// Возвращаем реальный размер объекта, посчитанный по его полям

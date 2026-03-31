@@ -37,7 +37,8 @@ box_tuple_u32_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg)
 	const void* f = tuple_field (_o, n);
 	if (!f)
 		index_raise ("tuple cardinality too small to index");
-	size_t size = LOAD_VARINT32 (f);
+	u32 size = 0;
+	f = varint32_load (f, &size);
 	if (size != sizeof (u32))
 		index_raise ("expected u32 as tuple field to index");
 
@@ -81,7 +82,8 @@ box_tuple_u64_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg)
 	// все данные проверены) так всё же делать не надо, путь проверка будет
 	// полной, много процессорного времени это не отнимет
 	//
-	size_t size = LOAD_VARINT32 (f);
+	u32 size = 0;
+	f = varint32_load (f, &size);
 	if (size != sizeof (u64))
 		index_raise ("expected u64 as tuple field to index");
 
@@ -126,7 +128,8 @@ box_tuple_str_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg)
 	const void* f = tuple_field (_o, n);
 	if (!f)
 		index_raise ("tuple cardinality too small to index");
-	size_t size = LOAD_VARINT32 (f);
+	u32 size = 0;
+	f = varint32_load (f, &size);
 	if (size > 0xffff)
 		index_raise ("string key too long to index");
 
@@ -167,7 +170,7 @@ box_tuple_gen_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg)
 	//
 	// Данные записи
 	//
-	u8* data = tuple_data (_o);
+	const void* data = tuple_data (_o);
 
 	//
 	// Проходим по всем полям записи и конструируем значение ключа
@@ -182,7 +185,8 @@ box_tuple_gen_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg)
 		//
 		// Получаем размер поля и переходим к началу собственно данных поля
 		//
-		u32 size = LOAD_VARINT32 (data);
+		u32 size = 0;
+		data = varint32_load (data, &size);
 
 		//
 		// Описание индексируемого поля

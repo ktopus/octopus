@@ -6,26 +6,25 @@
  *
  * @copyright Mail.RU
  */
-#import <util.h>
-#import <fiber.h>
-#import <iproto.h>
-#import <log_io.h>
-#import <net_io.h>
-#import <pickle.h>
-#import <say.h>
-#import <stat.h>
-#import <octopus.h>
-#import <tbuf.h>
-#import <objc.h>
-#import <index.h>
+#include <util.h>
+#include <fiber.h>
+#include <iproto.h>
+#include <log_io.h>
+#include <net_io.h>
+#include <vbuf.h>
+#include <say.h>
+#include <stat.h>
+#include <octopus.h>
+#include <objc.h>
+#include <index.h>
 
-#import <log_io.h>
-#import <log_io_recovery.h>
+#include <log_io.h>
+#include <log_io_recovery.h>
 
-#import <mod/box/meta_op.h>
-#import <mod/box/box.h>
+#include <mod/box/meta_op.h>
+#include <mod/box/box.h>
 #if CFG_lua_path
-#import <mod/box/src-lua/moonbox.h>
+#include <mod/box/src-lua/moonbox.h>
 #endif
 
 #include <stdint.h>
@@ -689,11 +688,11 @@ prepare_replace (struct box_op* _bop, size_t _cardinality, const void* _data, u3
  * @brief Выполнение набора арифметических операций над данными
  */
 static void
-do_field_arith (u8 _op, struct tbuf* _field, const void* _arg, u32 _arg_size)
+do_field_arith (u8 _op, struct vbuf* _field, const void* _arg, u32 _arg_size)
 {
-	if (tbuf_len (_field) != (int)_arg_size)
+	if (vbuf_len (_field) != (int)_arg_size)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "num op arg size (%d) not equal to field size (%d)",
-						  _arg_size, tbuf_len (_field));
+						  _arg_size, vbuf_len (_field));
 
 	switch (_arg_size)
 	{
@@ -781,9 +780,9 @@ do_field_arith (u8 _op, struct tbuf* _field, const void* _arg, u32 _arg_size)
  * Складывается из длины закодированного размера буфера и самого размера буфера
  */
 static inline size_t __attribute__((pure))
-field_len (const struct tbuf* _buf)
+field_len (const struct vbuf* _buf)
 {
-	return varint32_sizeof (tbuf_len(_buf)) + tbuf_len (_buf);
+	return varint32_sizeof (vbuf_len (_buf)) + vbuf_len (_buf);
 }
 
 /**
@@ -795,39 +794,44 @@ field_len (const struct tbuf* _buf)
  *
  * @return разницу размеров буфера до и после операции
  *
- * Аргументы представляют собой три закодированных так же как и поля записи (размер +
- * значение) параметра:
- *    * смещение вырезаемой части в буфере (если значение смещения отрицательное, то
- *      это значит, что оно задаётся относительно конца буфера);
+ * Аргументы представляют собой три параметра, закодированных так же как и поля
+ * записи (размер + значение). Все они обязаны присутствовать:
+ *    * смещение вырезаемой части в буфере (если значение смещения отрицательное,
+ *      то это значит, что оно задаётся относительно конца буфера);
  *    * размер вырезаемой части буфера (если значение размера отрицательное, то это
  *      значит, что оно задаётся по направлению от конца буфера к его началу);
  *    * блок, который должен заместить заданную часть буфера.
  */
 static size_t
-do_field_splice (struct tbuf* _buf, const void* _args, u32 _size)
+do_field_splice (struct vbuf* _buf, const void* _args, u32 _size)
 {
 	//
 	// Аргументы операции, представленные как буфер для упрощения чтения
 	//
-	struct tbuf args = TBUF (_args, _size, NULL);
+	struct vbuf args;
+	vbuf_ro (&args, _args, _size);
 
 	//
-	// Новый буфер распределяем в пуле памяти текущей сопрограммы
+	// Поле смещения вырезаемой части буфера
 	//
-	struct tbuf* buf_new = tbuf_alloc (fiber->pool);
-
+	u32 offset_size = 0;
+	const void* foffset = varint32_load (vbuf_read_f (&args), &offset_size);
 	//
-	// Расставляем указатели на аргументы
+	// Поле длины вырезаемой части буфера
 	//
-	const u8* foffset = read_field (&args);
-	const u8* flength = read_field (&args);
-	const u8* fdata   = read_field (&args);
+	u32 length_size = 0;
+	const void* flength = varint32_load (vbuf_read_f (&args), &length_size);
+	//
+	// Поле блока, который должен заменить заданную часть исходного поля
+	//
+	u32 data_size = 0;
+	const void* fdata = varint32_load (vbuf_read_f (&args), &data_size);
 
 	//
 	// Если размер буфера аргументов после их чтения не пуст, значит что-то
 	// пошло не так
 	//
-	if (tbuf_len (&args) != 0)
+	if (vbuf_len (&args) != 0)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "do_field_splice: bad args");
 
 	//
@@ -835,10 +839,7 @@ do_field_splice (struct tbuf* _buf, const void* _args, u32 _size)
 	// с начала буфера
 	//
 	u32 noffset = 0;
-	//
-	// Размер значения смещения
-	//
-	u32 offset_size = LOAD_VARINT32 (foffset);
+
 	//
 	// Если размер значения поля смещения равен 32-битному целому со знаком
 	//
@@ -847,7 +848,7 @@ do_field_splice (struct tbuf* _buf, const void* _args, u32 _size)
 		//
 		// Декодируем значение смещения
 		//
-		i32 offset = *(u32*)foffset;
+		i32 offset = *(i32*)foffset;
 
 		//
 		// Если размер смещения отрицателен, то смещение указано относительно
@@ -860,20 +861,28 @@ do_field_splice (struct tbuf* _buf, const void* _args, u32 _size)
 			// это ошибка так как позиция, идентифицируемая этим смещением,
 			// выйдет за границы буфера
 			//
-			if (tbuf_len (_buf) < -offset)
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "do_field_splice: noffset is negative");
+			if (vbuf_len (_buf) < -offset)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "do_field_splice: offset is out of bounds");
 
 			//
 			// Преобразуем отрицательное значение смещения в смещение в буфере относительно
 			// начала буфера
 			//
-			noffset = tbuf_len (_buf) + offset;
+			noffset = vbuf_len (_buf) + offset;
 		}
 		//
 		// Иначе смещение указано относительно начала буфера
 		//
 		else
 		{
+			//
+			// Если абсолютная величина смещения больше размера буфера, то
+			// это ошибка так как позиция, идентифицируемая этим смещением,
+			// выйдет за границы буфера
+			//
+			if (vbuf_len (_buf) < offset)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "do_field_splice: offset is out of bounds");
+
 			noffset = offset;
 		}
 	}
@@ -888,18 +897,14 @@ do_field_splice (struct tbuf* _buf, const void* _args, u32 _size)
 	//
 	// Принудительно обрезаем смещение по размеру буфера
 	//
-	if ((int)noffset > tbuf_len (_buf))
-		noffset = (u32)tbuf_len (_buf);
+	if ((int)noffset > vbuf_len (_buf))
+		noffset = (u32)vbuf_len (_buf);
 
 	//
 	// Длина вырезаемой части буфера по направлению от его начала до конца
 	// буфера. По умолчанию до конца буфера
 	//
-	u32 nlength = tbuf_len (_buf) - noffset;
-	//
-	// Размер значения длины
-	//
-	u32 length_size = LOAD_VARINT32 (flength);
+	u32 nlength = vbuf_len (_buf) - noffset;
 	//
 	// Если размер поля длины равен 32-битному целому со знаком
 	//
@@ -928,14 +933,14 @@ do_field_splice (struct tbuf* _buf, const void* _args, u32 _size)
 			// нормализованную длину в 0 (то есть ничего не вырезаем, а просто
 			// вставляем новые данные в заданную позицию)
 			//
-			if ((tbuf_len (_buf) - (int)noffset) < -length)
+			if ((vbuf_len (_buf) - (int)noffset) < -length)
 				nlength = 0;
 			//
 			// Иначе преобразуем длину в длину относительно нормализованного
 			// смещения по направлению к концу буфера
 			//
 			else
-				nlength = (u32)(tbuf_len (_buf) - (int)noffset + (int)length);
+				nlength = (u32)(vbuf_len (_buf) - (int)noffset + (int)length);
 		}
 		//
 		// Иначе длина и так указана относительно нормализованного смещения
@@ -957,14 +962,9 @@ do_field_splice (struct tbuf* _buf, const void* _args, u32 _size)
 	//
 	// При необходимости обрезаем длину замещаемой части по размеру буфера
 	//
-	if (nlength > (tbuf_len (_buf) - noffset))
-		nlength = tbuf_len (_buf) - noffset;
+	if (nlength > (vbuf_len (_buf) - noffset))
+		nlength = vbuf_len (_buf) - noffset;
 
-	//
-	// Размер блока, который должен быть скопирован в выходной буфер. После чтения
-	// длины fdata будет указывать на начало блока данных, вставляемого в буфер
-	//
-	u32 data_size = LOAD_VARINT32 (fdata);
 	//
 	// Если размер блока данных больше нуля, то должен быть задан и размер замещаемой
 	// части
@@ -975,36 +975,38 @@ do_field_splice (struct tbuf* _buf, const void* _args, u32 _size)
 	// Итоговый размер буфера после вставки новых данных не должен превышать значение,
 	// которое может храниться в 32-битном целом
 	//
-	if (data_size > (UINT32_MAX - (tbuf_len (_buf) - nlength)))
+	if (data_size > (UINT32_MAX - (vbuf_len (_buf) - nlength)))
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "do_field_splice: list_size is too long");
 
 	//
-	// Инициализируем новый буфер (FIXME: а есть необходимость после tbuf_alloc?)
+	// Новый буфер распределяем в пуле памяти текущей нити
 	//
-	tbuf_reset (buf_new);
+	struct vbuf buf_new;
+	vbuf_rwpool (&buf_new, fiber->pool);
+
 	//
 	// Добавляем в новый буфер часть входного буфера от его начала до начала вырезаемой
 	// части
 	//
-	tbuf_append (buf_new, _buf->ptr, noffset);
+	vbuf_append (&buf_new, _buf->ptr, noffset);
 	//
 	// Добавляем в новый буфер заданный в аргументах блок памяти
 	//
-	tbuf_append (buf_new, fdata, data_size);
+	vbuf_append (&buf_new, fdata, data_size);
 	//
 	// Добавляем в новый буфер хвост входного буфера после вырезаемой части и до его конца
 	//
-	tbuf_append (buf_new, _buf->ptr + noffset + nlength, tbuf_len (_buf) - (noffset + nlength));
+	vbuf_append (&buf_new, _buf->ptr + noffset + nlength, vbuf_len (_buf) - (noffset + nlength));
 
 	//
 	// Изменение размера буфера
 	//
-	size_t diff = field_len (buf_new) - field_len (_buf);
+	size_t diff = field_len (&buf_new) - field_len (_buf);
 
 	//
 	// Передаём на выход новый буфер
 	//
-	*_buf = *buf_new;
+	vbuf_mv (_buf, &buf_new);
 
 	return diff;
 }
@@ -1038,12 +1040,12 @@ idxAffected (Index<BasicIndex>* _index, u32 _field)
  * @brief Выполнение заданного списка операций над записью
  */
 static void __attribute__((noinline))
-prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
+prepare_update_fields (struct box_op* _bop, struct vbuf* _args)
 {
 	//
 	// Размерность ключа модифицируемой записи
 	//
-	u32 key_cardinality = read_u32 (_args);
+	u32 key_cardinality = vbuf_read_u32 (_args);
 	//
 	// Размерность ключа записи должна совпадать с размерностью первичного индекса
 	// модифицируемой таблицы
@@ -1073,14 +1075,14 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	//
 	if (!_bop->old_obj)
 	{
-		tbuf_ltrim (_args, tbuf_len (_args));
+		vbuf_ltrim (_args, vbuf_len (_args));
 		return;
 	}
 
 	//
 	// Число операций над записью
 	//
-	u32 op_count = read_u32 (_args);
+	u32 op_count = vbuf_read_u32 (_args);
 	if (op_count == 0)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "no ops");
 
@@ -1107,46 +1109,44 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	int buffer_count = cardinality + cardinality/5;
 
 	//
-	// Распределяем память под буфера для полей в пуле памяти сопрограммы
+	// Распределяем память под буфера для полей записи в пуле памяти нити
+	// с автоматической очисткой
 	//
-	struct tbuf* buffers = palloc (fiber->pool, buffer_count*sizeof (struct tbuf));
+	struct vbuf* buffers = p0alloc (fiber->pool, buffer_count*sizeof (struct vbuf));
 
 	//
 	// Заполняем массив буферами, ссылающимися на память соответствующих полей
 	// в записи
 	//
-	// ВНИМАНИЕ!!! Каждый буфер не является нормальным буфером, а содержит
-	// следующую информацию:
-	//     .ptr  - указатель на начало поля (на начало закодированной длины поля);
-	//     .end  - указатель на начало данных поля;
-	//     .free - размер данных поля без длины поля.
+	// ВНИМАНИЕ!!! Изначально данный буфер не является полноценным буфером, мы
+	//             просто используем его структуру для своих целей:
+	//     .ptr  - указатель на начало поля вместе с длиной;
+	//     .end  - указатель на начало поля без длины (начало данных);
+	//     .free - размер данных поля.
 	//
-	{
-		void* p = tuple_data (_bop->old_obj);
+	// При такой конструкции буфера использовать его собственные функции нельзя!
+	// Однако перед модификацией данных буфер инициализируется как полноценный
+	// буфер и после этого к нему можно применять любые операции
+	//
+ 	{
+		const void* p = tuple_data (_bop->old_obj);
 		for (int i = 0; i < cardinality; ++i)
 		{
 			//
-			// Начало поля (указывает на закодированную длину данных поля)
+			// Длина данных поля
 			//
-			const u8* f = p;
-			//
-			// Длина данных поля. После выполнения этой операции p передвинется
-			// на начало данных
-			//
-			int len = LOAD_VARINT32 (p);
-
+			u32 len = 0;
 			//
 			// Заполняем очередной буфер
 			//
-			buffers[i].ptr  = (void*)f;
-			buffers[i].end  = (void*)p;
-			buffers[i].free = len;
-			buffers[i].pool = NULL;
+			buffers[i].ptr    = (void*)p;
+			buffers[i].end    = (void*)varint32_load (p, &len);
+			buffers[i].free   = len;
 
 			//
 			// Переходим к следующему полю
 			//
-			p += len;
+			p += buffers[i].end - buffers[i].ptr + buffers[i].free;
 		}
 	}
 
@@ -1156,32 +1156,33 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	while (op_count-- > 0)
 	{
 		//
-		// Буфер, который указывает на модифицирумое поле
-		//
-		struct tbuf* buf = NULL;
-
-		//
 		// Индекс поля, к которому применяется операция
 		//
-		u32 field_no = read_u32 (_args);
+		u32 field_no = vbuf_read_u32 (_args);
 		//
 		// Код операции
 		//
-		u8 op = read_u8 (_args);
-		//
-		// Начало аргументов операции. После этого указатель _args переместится
-		// на начало следующей операции
-		//
-		const u8* arg = read_field (_args);
+		u8 op = vbuf_read_u8 (_args);
 		//
 		// Размер аргументов операции. После этого указатель arg переместится
 		// собственно на начало аргументов
 		//
-		i32 arg_size = LOAD_VARINT32 (arg);
+		u32 args_sz = 0;
+		//
+		// Начало аргументов операции. Здесь логика следующая:
+		//     1. vbuf_read_f возвращает начало прочитанного поля и смещает
+		//        буфер к началу следующего
+		//     2. varint32_load читает размер поля аргументов операции в
+		//        переменную arg_size и возвращает указатель на начало
+		//        данных поля
+		//
+		const void* args = varint32_load (vbuf_read_f (_args), &args_sz);
 
 		//
-		// Для всех операций, кроме добавления поля
+		// Для всех операций, кроме добавления поля находим буфер, в котором
+		// хранятся текущие данные поля
 		//
+		struct vbuf* buf = NULL;
 		if (op <= 6)
 		{
 			//
@@ -1199,23 +1200,20 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 		}
 
 		//
-		// Для всех операций, кроме операций удаления или добавления поля записи
+		// Для всех операций, кроме операций удаления и добавления поля
+		// в записи
 		//
 		if (op < 6)
 		{
 			//
 			// Если заданное поле ещё не модифицировалось, то заполняем буфер
-			// исходным значением поля
+			// исходным значением поля иначе в буфере уже находится предыдушее
+			// значение поля
 			//
-			if (!buf->pool)
+			if (vbuf_isro (buf))
 			{
 				//
-				// Устанавливаем пул, в котором будет распреляться память
-				//
-				buf->pool = fiber->pool;
-
-				//
-				// Указатель на начало исходных данных поля
+				// Указатель на начало данных поля
 				//
 				void* fdata = buf->end;
 				//
@@ -1224,27 +1222,25 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				int fsize = buf->free;
 				//
 				// Ожидаемый размер данных поля после модификации равен максимальному
-				// из размера данных аргумента операции или размера данных поля
+				// из размера данных аргумента операции или размера данных поля но
+				// не менее 8 байт
 				//
-				int expected_size = MAX (arg_size, fsize);
+				int esize = MAX (8, MAX (args_sz, fsize));
 
 				//
-				// Распределяем память под модифицированные данные. Если ожидаемый
-				// размер данных равен нулю, то распределяем 8 байт
+				// Превращаем буфер в нормальный, для которого будут работать
+				// все операции
 				//
-				buf->ptr = palloc (buf->pool, expected_size ?: 8);
+				vbuf_rwpool (buf, fiber->pool);
 				//
-				// Копируем исходные данные поля в буфер
+				// Резервируем память под данные (учитываем, что vbuf_append
+				// всегда добавляет к заданному размеру один байт)
 				//
-				memcpy (buf->ptr, fdata, fsize);
+				vbuf_ensure (buf, esize + 1);
 				//
-				// Устанавливаем указатель на конец данных поля
+				// Пишем в буфер исходные данные поля
 				//
-				buf->end = buf->ptr + fsize;
-				//
-				// Устанавливаем размер свободной памяти в буфере
-				//
-				buf->free = expected_size - fsize;
+				vbuf_append (buf, fdata, fsize);
 			}
 		}
 
@@ -1265,12 +1261,12 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				//
 				// Увеличиваем общий размер записи на размер новой версии поля
 				//
-				bsize += varint32_sizeof (arg_size) + arg_size;
+				bsize += varint32_sizeof (args_sz) + args_sz;
 				//
 				// Устанавливаем новое значение поля
 				//
-				tbuf_reset  (buf);
-				tbuf_append (buf, arg, arg_size);
+				vbuf_reset  (buf);
+				vbuf_append (buf, args, args_sz);
 				break;
 
 			//
@@ -1278,14 +1274,14 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 			// с полями равных размеров, то bsize остаётся неизменным
 			//
 			case 1 ... 4:
-				do_field_arith (op, buf, arg, arg_size);
+				do_field_arith (op, buf, args, args_sz);
 				break;
 
 			//
 			// Заменить заданную часть поля с коррекцией итогового размера записи
 			//
 			case 5:
-				bsize += do_field_splice (buf, arg, arg_size);
+				bsize += do_field_splice (buf, args, args_sz);
 				break;
 
 			//
@@ -1295,7 +1291,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				//
 				// Операция удаления поля не должна иметь аргументов
 				//
-				if (arg_size != 0)
+				if (args_sz != 0)
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "delete must have empty arg");
 
 				//
@@ -1307,10 +1303,10 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				//
 				// Уменьшаем общий размер записи на размер удаляемого поля
 				//
-				if (buf->pool)
-					bsize -= field_len (buf);
+				if (vbuf_isro (buf))
+					bsize -= buf->end - buf->ptr + buf->free;
 				else
-					bsize -= tbuf_len (buf) + tbuf_free (buf);
+					bsize -= field_len (buf);
 
 				//
 				// Удаляем поле с заданным индексом из массива буферов
@@ -1347,11 +1343,11 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				// количество буферов на 128, чтобы уж с запасом, но считаем этот
 				// случай маловероятным
 				//
-				if (unlikely (cardinality == buffer_count))
+				if (cardinality == buffer_count)
 				{
-					struct tbuf* b = buffers;
-					buffers = palloc (fiber->pool, (buffer_count + 128)*sizeof (struct tbuf));
-					memcpy (buffers, b, buffer_count*sizeof (struct tbuf));
+					struct vbuf* b = buffers;
+					buffers = palloc (fiber->pool, (buffer_count + 128)*sizeof (struct vbuf));
+					memcpy (buffers, b, buffer_count*sizeof (struct vbuf));
 					buffer_count += 128;
 				}
 
@@ -1362,18 +1358,15 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 					buffers[i + 1] = buffers[i];
 
 				//
-				// Инициализируем данные поля
+				// Инициализируем буфер и пишем в него данные добавленного поля
 				//
-				{
-					void* p = palloc (fiber->pool, arg_size);
-					buffers[field_no] = TBUF (p, arg_size, fiber->pool);
-					memcpy (buffers[field_no].ptr, arg, arg_size);
-				}
+				vbuf_rwpool (&buffers[field_no], fiber->pool);
+				vbuf_append (&buffers[field_no], args, args_sz);
 
 				//
 				// Увеличиваем итоговый размер записи
 				//
-				bsize += varint32_sizeof (arg_size) + arg_size;
+				bsize += field_len (&buffers[field_no]);
 
 				//
 				// Увеличиваем число полей записи
@@ -1393,7 +1386,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	// Если операции закончились, а аргументы ещё нет, то это ошибка
 	// входящего запроса
 	//
-	if (tbuf_len (_args) != 0)
+	if (vbuf_len (_args) != 0)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't unpack request");
 
 	//
@@ -1407,7 +1400,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	//
 	{
 		//
-		// Указатель на область памяти в новой записи
+		// Указатель на область данных в новой записи
 		//
 		void* p = tuple_data (_bop->obj);
 
@@ -1420,7 +1413,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 			// Если поле не изменялось, то копируем его в итоговую запись
 			// "как есть"
 			//
-			if (!buffers[i].pool)
+			if (vbuf_isro (&buffers[i]))
 			{
 				//
 				// Начало и конец поля в исходной записи
@@ -1429,7 +1422,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				void* end = buffers[i].end + buffers[i].free;
 				//
 				// Копируем поле из буфера исходной записи в итоговую вместе
-				// с длиной
+				// с уже закодированной длиной поля
 				//
 				memcpy (p, ptr, end - ptr);
 				//
@@ -1446,14 +1439,14 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				//
 				// Размер поля равен размеру буфера
 				//
-				int len = tbuf_len (&buffers[i]);
+				int len = vbuf_len (&buffers[i]);
 				//
 				// Записываем размер поля со сдвигом указателя на свободную
 				// память за область длины
 				//
-				p = save_varint32 (p, len);
+				p = varint32_save (p, len);
 				//
-				// Копируем значение поля
+				// Копируем данные поля
 				//
 				memcpy (p, buffers[i].ptr, len);
 				//
@@ -1492,12 +1485,12 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
  * @brief Удалить запись из базы
  */
 static void __attribute__((noinline))
-prepare_delete (struct box_op* _bop, struct tbuf* _key)
+prepare_delete (struct box_op* _bop, struct vbuf* _key)
 {
 	//
 	// Число полей ключа
 	//
-	u32 c = read_u32 (_key);
+	u32 c = vbuf_read_u32 (_key);
 
 	//
 	// Запись для удаления
@@ -1564,8 +1557,12 @@ message_to_boxstat (enum messages _msg)
  * @return количество найденых записей
  */
 static u32 __attribute__((noinline))
-process_select (struct net_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32 _offset, u32 _kcount, struct tbuf* _data)
+process_select (struct net_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32 _offset, u32 _kcount, struct vbuf* _data)
 {
+	assert (_wbuf);
+	assert (_idx);
+	assert (_data);
+
 	//
 	// Признак того, что индекс является хэшем
 	//
@@ -1597,7 +1594,7 @@ process_select (struct net_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32
 		//
 		// Число полей ключа в запросе
 		//
-		u32 c = read_u32 (_data);
+		u32 c = vbuf_read_u32 (_data);
 
 		//
 		// Если число полей индекса совпадает с числом полей ключа
@@ -1645,14 +1642,14 @@ process_select (struct net_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32
 			// для выдачи или нет. Иначе невозможно будет проверить корректность
 			// запроса, так как он не будет вычитан полностью
 			//
-			if (unlikely (_limit == 0))
+			if (_limit == 0)
 				continue;
 
 			//
 			// Если задано смещение и оно ещё не достигнуто, то переходим к
 			// следующему ключу
 			//
-			if (unlikely (_offset > 0))
+			if (_offset > 0)
 			{
 				--_offset;
 				continue;
@@ -1698,7 +1695,7 @@ process_select (struct net_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32
 			// записей для выдачи или нет. Иначе невозможно будет проверить
 			// корректность запроса, так как он не будет вычитан полностью
 			//
-			if (unlikely (_limit == 0))
+			if (_limit == 0)
 				continue;
 
 			//
@@ -1718,14 +1715,14 @@ process_select (struct net_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32
 				// Если запись не найдена. По идее этого случиться не должно, но
 				// на всякий случай
 				//
-				if (unlikely (obj == NULL))
+				if (!obj)
 					continue;
 
 				//
 				// Если задано смещение и оно ещё не достигнуто, то продолжаем
 				// проход про индексу и/или выполнение операций
 				//
-				if (unlikely (_offset > 0))
+				if (_offset > 0)
 				{
 					--_offset;
 					continue;
@@ -1764,7 +1761,7 @@ process_select (struct net_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32
 	//
 	// Проверяем, что запрос полностью обработан
 	//
-	if (tbuf_len (_data) != 0)
+	if (vbuf_len (_data) != 0)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't unpack request");
 
 	//
@@ -1819,7 +1816,8 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 	//
 	// Буфер для распаковки данных стандартными процедурами
 	//
-	struct tbuf buf = TBUF (_data, _len, NULL);
+	struct vbuf buf;
+	vbuf_ro (&buf, _data, _len);
 
 	//
 	// Выполняемая операция
@@ -1829,7 +1827,7 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 	//
 	// Читаем номер таблицы
 	//
-	u32 n = read_u32 (&buf);
+	u32 n = vbuf_read_u32 (&buf);
 
 	//
 	// Таблица, для которой выполняется операция (для NOP пишется фейковая
@@ -1850,19 +1848,19 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 			//
 			// Флаги операции
 			//
-			bop->flags = read_u32 (&buf);
+			bop->flags = vbuf_read_u32 (&buf);
 			//
 			// Количество полей в записи
 			//
-			u32 cardinality = read_u32 (&buf);
+			u32 cardinality = vbuf_read_u32 (&buf);
 			//
 			// Размер данных записи
 			//
-			u32 tuple_blen = tbuf_len (&buf);
+			u32 tuple_blen = vbuf_len (&buf);
 			//
 			// Данные записи
 			//
-			const void* tuple_bytes = read_bytes (&buf, tuple_blen);
+			const void* tuple_bytes = vbuf_read_bytes (&buf, tuple_blen);
 
 			//
 			// Выполняем операцию вставки записи
@@ -1882,7 +1880,7 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 			//
 			// Флаги операции DELETE (только для версии > 1.3)
 			//
-			bop->flags = read_u32 (&buf); /* RETURN_TUPLE */
+			bop->flags = vbuf_read_u32 (&buf); /* RETURN_TUPLE */
 
 		//
 		// Для операции удаления v1.3 флаги операции не передаются
@@ -1906,7 +1904,7 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 			//
 			// Флаги операции
 			//
-			bop->flags = read_u32 (&buf);
+			bop->flags = vbuf_read_u32 (&buf);
 
 			//
 			// Обновляем данные записи
@@ -1959,7 +1957,7 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 	//
 	// Если не все данные запроса обработаны
 	//
-	if (tbuf_len (&buf) != 0)
+	if (vbuf_len (&buf) != 0)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't unpack request");
 
 	return bop;
@@ -1998,15 +1996,16 @@ txn_stat_cpu (struct box_txn* _txn)
 			//
 			// Имя статистики
 			//
-			struct tbuf name = TBUF (NULL, 0, fiber->pool);
-			tbuf_append_lit (&name, "TXN:");
-			tbuf_append (&name, _txn->name, _txn->namelen);
-			tbuf_append_lit (&name, ":cpu");
+			struct vbuf name;
+			vbuf_rwpool (&name, fiber->pool);
+			vbuf_append_lit (&name, "TXN:");
+			vbuf_append (&name, _txn->name, _txn->namelen);
+			vbuf_append_lit (&name, ":cpu");
 
 			//
 			// Статистика по имени транзакции
 			//
-			box_stat_avg_named (_txn->box, name.ptr, tbuf_len (&name), dtime);
+			box_stat_avg_named (_txn->box, name.ptr, vbuf_len (&name), dtime);
 		}
 
 		return now;
@@ -2210,12 +2209,13 @@ box_rollback (struct box_txn* _txn)
 			box_stat_sum_named (_txn->box, "TXN:rollback", 12, 1);
 			if (_txn->name)
 			{
-				struct tbuf buf = TBUF (NULL, 0, fiber->pool);
-				tbuf_append_lit (&buf, "TXN:");
-				tbuf_append (&buf, _txn->name, _txn->namelen);
-				tbuf_append_lit (&buf, ":rollback");
+				struct vbuf buf;
+				vbuf_rwpool (&buf, fiber->pool);
+				vbuf_append_lit (&buf, "TXN:");
+				vbuf_append (&buf, _txn->name, _txn->namelen);
+				vbuf_append_lit (&buf, ":rollback");
 
-				box_stat_sum_named (_txn->box, buf.ptr, tbuf_len (&buf), 1);
+				box_stat_sum_named (_txn->box, buf.ptr, vbuf_len (&buf), 1);
 			}
 		}
 
@@ -2351,20 +2351,21 @@ box_submit (struct box_txn* _txn)
 		//
 		// Буфер для записи данных об операциях
 		//
-		struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+		struct vbuf buf;
+		vbuf_rwpool (&buf, fiber->pool);
 
 		//
 		// Проверяем, что в буфере хватит места под заголовок tlv-структуры
 		// для мультиоперации
 		//
-		if (!tbuf_enough (&buf, sizeof (struct tlv)))
+		if (!vbuf_enough (&buf, sizeof (struct tlv)))
 			return -1;
 
 		//
 		// Добавляем в буфер заголовок tlv-структуры с тэгом
 		// последовательности операций
 		//
-		int off_mop = tlv_add (&buf, BOX_MULTI_OP);
+		int mop_off = tlv_add (&buf, BOX_MULTI_OP);
 
 		//
 		// Для каждой операции транзакции
@@ -2380,41 +2381,41 @@ box_submit (struct box_txn* _txn)
 				// Проверяем, что в буфере хватит места под заголовок tlv-структуры,
 				// код операции и данные операции
 				//
-				if (!tbuf_enough (&buf, sizeof (struct tlv) + sizeof (bop->op) + bop->data_len))
+				if (!vbuf_enough (&buf, sizeof (struct tlv) + sizeof (bop->op) + bop->data_len))
 					return -1;
 
 				//
 				// Добавляем в буфер заголовок tlv-структуры с тэгом
 				// одиночной операции
 				//
-				int off_op = tlv_add (&buf, BOX_OP);
+				int sop_off = tlv_add (&buf, BOX_OP);
 
 				//
 				// Добавляем в буфер код операции
 				//
-				tbuf_append (&buf, &bop->op, sizeof (bop->op));
+				vbuf_append (&buf, &bop->op, sizeof (bop->op));
 
 				//
 				// Добавляем в буфер данные операции
 				//
-				tbuf_append (&buf, bop->data, bop->data_len);
+				vbuf_append (&buf, bop->data, bop->data_len);
 
 				//
 				// Фиксируем размер данных tlv-структуры
 				//
-				tlv_end (&buf, off_op);
+				tlv_end (&buf, sop_off);
 			}
 		}
 
 		//
 		// Фиксируем размер данных tlv-структуры
 		//
-		tlv_end (&buf, off_mop);
+		tlv_end (&buf, mop_off);
 
 		//
 		// Записываем данные из буфера в журнал с тэгом tlv
 		//
-		_txn->submit = ([[_txn->box shard] submit:tlv|TAG_TYPE_XLOG len:tbuf_len (&buf) data:buf.ptr] > 0) ? 1 : 0;
+		_txn->submit = ([[_txn->box shard] submit:tlv|TAG_TYPE_XLOG len:vbuf_len (&buf) data:buf.ptr] > 0) ? 1 : 0;
 	}
 
 	//
@@ -2528,17 +2529,18 @@ box_proc_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data 
 	//
 	// Буфер, представляющий собой переданный запрос
 	//
-	struct tbuf req = TBUF (_request->data, _request->data_len, NULL);
+	struct vbuf req;
+	vbuf_ro (&req, _request->data, _request->data_len);
 
 	//
 	// Игнорируем переданные флаги
 	//
-	tbuf_ltrim (&req, sizeof (u32));
+	vbuf_ltrim (&req, sizeof (u32));
 
 	//
 	// Длина имени переданной процедуры
 	//
-	int len = read_varint32 (&req);
+	int len = vbuf_read_varint32 (&req);
 
 	//
 	// Имя переданной процедуры
@@ -2548,14 +2550,15 @@ box_proc_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data 
 	//
 	// Имя транзакции для расширенной статистики
 	//
-	struct tbuf txnname = TBUF (NULL, 0, fiber->pool);
+	struct vbuf txnname;
+	vbuf_rwpool (&txnname, fiber->pool);
 	if (cfg.box_extended_stat != 0)
 	{
 		//
 		// Имя статистической переменной
 		//
-		tbuf_append_lit (&txnname, "EXEC_LUA.");
-		tbuf_append (&txnname, proc, len);
+		vbuf_append_lit (&txnname, "EXEC_LUA.");
+		vbuf_append (&txnname, proc, len);
 
 		//
 		// Заменяем символы '.' на символы '-' только в имени вызываемой процедуры
@@ -2718,7 +2721,9 @@ box_select_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _dat
 	//
 	// Запрос
 	//
-	struct tbuf data = TBUF (_request->data, _request->data_len, fiber->pool);
+	struct vbuf data;
+	vbuf_ro (&data, _request->data, _request->data_len);
+
 	//
 	// Структура для формирования ответа на запрос
 	//
@@ -2728,11 +2733,11 @@ box_select_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _dat
 	// Параметры запроса: номер таблицы для выборки, номер индекса для выборки
 	// смещение окна данных, размер окна данных, общее число ключей в запросе
 	//
-	i32 n      = read_u32 (&data);
-	u32 indexn = read_u32 (&data);
-	u32 offset = read_u32 (&data);
-	u32 limit  = read_u32 (&data);
-	u32 kcount = read_u32 (&data);
+	i32 n      = vbuf_read_u32 (&data);
+	u32 indexn = vbuf_read_u32 (&data);
+	u32 offset = vbuf_read_u32 (&data);
+	u32 limit  = vbuf_read_u32 (&data);
+	u32 kcount = vbuf_read_u32 (&data);
 
 	//
 	// Таблица для выборки
