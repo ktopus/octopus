@@ -20,8 +20,7 @@
 #include <sys/ioctl.h>
 
 #include <iproto.h>
-#include <tbuf.h>
-#include <pickle.h>
+#include <vbuf.h>
 #include <say.h>
 #include <util.h>
 #include <fiber.h>
@@ -267,7 +266,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
  * @brief Декодировать состояние загрузчика из буфера
  */
 static struct wlog_state*
-decode_wstate (u16 _sid, struct tbuf* _b)
+decode_wstate (u16 _sid, struct vbuf* _b)
 {
 	assert ((_sid == SHARD_ID_UNDEFINED) || (_sid < MAX_SHARDS));
 	assert (_b);
@@ -277,7 +276,7 @@ decode_wstate (u16 _sid, struct tbuf* _b)
 	//
 	struct wlog_state* wstate = palloc (fiber->pool, sizeof (*wstate));
 	memset (wstate->scn, UINT8_MAX, sizeof (wstate->scn));
-	wstate->lsn = read_u64 (_b);
+	wstate->lsn = vbuf_read_u64 (_b);
 
 	//
 	// Если задан идентификатор шарда, то в буфере должен быть его scn.
@@ -287,8 +286,8 @@ decode_wstate (u16 _sid, struct tbuf* _b)
 	if (_sid < MAX_SHARDS)
 	{
 		wstate->scn[_sid] = 0;
-		if (tbuf_len (_b) > 0)
-			wstate->scn[_sid] = read_u64 (_b);
+		if (vbuf_len (_b) > 0)
+			wstate->scn[_sid] = vbuf_read_u64 (_b);
 		return wstate;
 	}
 
@@ -300,7 +299,7 @@ decode_wstate (u16 _sid, struct tbuf* _b)
 	// для такого случая клиенту проще закрыть соединение, если
 	// ему ничего не нужно)
 	//
-	if (tbuf_len (_b) == 0)
+	if (vbuf_len (_b) == 0)
 	{
 		memset (wstate->scn, 0, sizeof (wstate->scn));
 		return wstate;
@@ -309,7 +308,7 @@ decode_wstate (u16 _sid, struct tbuf* _b)
 	//
 	// Если буфер не пуст, то читаем из него число пересланных scn
 	//
-	u16 scount = read_u16 (_b);
+	u16 scount = vbuf_read_u16 (_b);
 
 	//
 	// Если присланное число scn меньше MAX_SHARDS, то следом следует
@@ -319,7 +318,7 @@ decode_wstate (u16 _sid, struct tbuf* _b)
 	if (scount < MAX_SHARDS)
 	{
 		for (u16 i = 0; i < scount; ++i)
-			wstate->scn[read_u16 (_b)] = read_u64 (_b);
+			wstate->scn[vbuf_read_u16 (_b)] = vbuf_read_u64 (_b);
 	}
 	//
 	// Иначе далее находится список scn всех шардов, который можно
@@ -327,7 +326,7 @@ decode_wstate (u16 _sid, struct tbuf* _b)
 	//
 	else
 	{
-		memcpy (wstate->scn, read_bytes (_b, sizeof (wstate->scn)), sizeof (wstate->scn));
+		memcpy (wstate->scn, vbuf_read_bytes (_b, sizeof (wstate->scn)), sizeof (wstate->scn));
 	}
 
 	return wstate;
@@ -346,7 +345,8 @@ handshake (int _fd, id<WLogReader> _reader, const struct iproto* _req)
 	//
 	// Буфер для разбора данных запроса
 	//
-	struct tbuf req_data = TBUF (_req->data, _req->data_len, NULL);
+	struct vbuf req_data;
+	vbuf_ro (&req_data, _req->data, _req->data_len);
 	@try
 	{
 		//
@@ -361,12 +361,12 @@ handshake (int _fd, id<WLogReader> _reader, const struct iproto* _req)
 		//
 		// Версия запроса
 		//
-		u32 ver = read_u32 (&req_data);
+		u32 ver = vbuf_read_u32 (&req_data);
 		switch (ver)
 		{
 			case 3:
 			{
-				const char* feeder = read_cstring_u8 (&req_data);
+				const char* feeder = vbuf_read_u8cstring (&req_data);
 				if (!feeder)
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong feeder name");
 
@@ -676,10 +676,10 @@ feeder_connect (va_list _ap)
 	}
 
 	//
-	// Буфер для накопления запросов от клиента
+	// Буфер для получения запросов от клиента
 	//
-	struct tbuf rbuf = TBUF (NULL, 0, fiber->pool);
-	palloc_register_gc_root (fiber->pool, &rbuf, tbuf_gc);
+	struct vbuf rbuf;
+	vbuf_rwchunk (&rbuf);
 	while (reader.reader)
 	{
 		//
@@ -802,7 +802,7 @@ feeder_connect (va_list _ap)
 			fiber_gc ();
 		}
 	}
-	palloc_unregister_gc_root (fiber->pool, &rbuf);
+	vbuf_destroy (&rbuf);
 
 	//
 	// Закрываем соединение с клиентом. Это нужно делать всегда, так как
@@ -1053,7 +1053,7 @@ feeder_worker (int _pfd, int _cfd, void* _data _unused_, int _len _unused_)
  *
  * Очередь глобальная, но управляет ею нить запуска дочерних процессов.
  */
-static struct tbuf g_feeder_spawn_queue = TBUF (NULL, 0, NULL);
+static struct vbuf g_feeder_spawn_queue;
 
 /**
  * @brief Нить для запуска дочерних процессов фидеров или передачи
@@ -1183,8 +1183,8 @@ feeder_monitor_child (va_list _ap)
 	//
 	sf->monitor = fiber;
 
-	struct tbuf rbuf = TBUF (NULL, 0, fiber->pool);
-	palloc_register_gc_root (fiber->pool, &rbuf, tbuf_gc);
+	struct vbuf rbuf;
+	vbuf_rwchunk (&rbuf);
 	for (;;)
 	{
 		//
@@ -1198,16 +1198,16 @@ feeder_monitor_child (va_list _ap)
 		// В буфере должно находиться число клиентов, возможно в виде
 		// множества 32-х разрядных чисел
 		//
-		while (tbuf_len (&rbuf) >= (int)sizeof (u32))
-			sf->clients = read_u32 (&rbuf);
+		while (vbuf_len (&rbuf) >= (int)sizeof (u32))
+			sf->clients = vbuf_read_u32 (&rbuf);
 		fiber_gc ();
 	}
-	palloc_unregister_gc_root (fiber->pool, &rbuf);
 
 	//
 	// Освобождаем ресурсы
 	//
 	say_info ("%s: feeder gone", __func__);
+	vbuf_destroy (&rbuf);
 	close (sf->feeder.fd);
 	sf->monitor    = nil;
 	sf->feeder.pid = 0;
@@ -1222,20 +1222,19 @@ static void
 feeder_spawner (va_list _ap _unused_)
 {
 	//
-	// Саязываем глобальную очередь с пулом памяти данной нити
+	// Инициализируем очередь сообщений
 	//
-	g_feeder_spawn_queue = TBUF (NULL, 0, fiber->pool);
+	vbuf_rwchunk (&g_feeder_spawn_queue);
 
 	//
 	// Данный обработчик работает бесконечно
 	//
-	palloc_register_gc_root (fiber->pool, &g_feeder_spawn_queue, tbuf_gc);
 	for (;;)
 	{
 		//
 		// Если очередь запросов пуста
 		//
-		if (tbuf_len (&g_feeder_spawn_queue) == 0)
+		if (vbuf_len (&g_feeder_spawn_queue) == 0)
 		{
 			//
 			// Перед тем как встать на ожидание чистим память
@@ -1255,8 +1254,8 @@ feeder_spawner (va_list _ap _unused_)
 		//
 		// Берём очередной дескриптор клиента из очереди
 		//
-		assert (tbuf_len (&g_feeder_spawn_queue) >= (int)sizeof (int));
-		int cfd = *(int*)read_bytes (&g_feeder_spawn_queue, sizeof (int));
+		assert (vbuf_len (&g_feeder_spawn_queue) >= (int)sizeof (int));
+		int cfd = *(int*)vbuf_read_bytes (&g_feeder_spawn_queue, sizeof (int));
 		assert (cfd >= 0);
 
 		//
@@ -1351,9 +1350,8 @@ feeder_spawner (va_list _ap _unused_)
 		//
 		close (cfd);
 	}
-	palloc_unregister_gc_root (fiber->pool, &g_feeder_spawn_queue);
 
-	g_feeder_spawn_queue = TBUF (NULL, 0, NULL);
+	vbuf_destroy (&g_feeder_spawn_queue);
 }
 
 /**
@@ -1363,13 +1361,12 @@ feeder_spawner (va_list _ap _unused_)
 static void
 feeder_send2feeder (int _cfd)
 {
-	assert (g_feeder_spawn_queue.pool);
 	assert (_cfd >= 0);
 
 	//
 	// Помещаем сокет в очередь
 	//
-	tbuf_append (&g_feeder_spawn_queue, &_cfd, sizeof (_cfd));
+	vbuf_append (&g_feeder_spawn_queue, &_cfd, sizeof (_cfd));
 	//
 	// Если нить диспетчера клиентов между фидерами простаивает,
 	// то снимаем её с ожидания. Для гарантии того, что пока нить
