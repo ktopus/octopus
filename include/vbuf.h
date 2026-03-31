@@ -180,6 +180,11 @@ int vbuf_len (const struct vbuf* _b);
 int vbuf_free (const struct vbuf* _b);
 
 /**
+ * @brief Смещение для заданного адреса относительно начала данных
+ */
+int vbuf_off (const struct vbuf* _b, const void* _p);
+
+/**
  * @brief Указатель на память в буфере по заданному смещению от начала
  *        данных
  */
@@ -377,7 +382,7 @@ int64_t vbuf_read_fi64 (struct vbuf* _b);
  * В буфер будет сохранена строка в заданном формате. Если длина строки не
  * позволяет её сохранить в заданном формате, то будет выброшено исключение.
  */
-void vbuf_write_u8cstring (struct vbuf* _b, const char* _s);
+void* vbuf_write_u8cstring (struct vbuf* _b, const char* _s);
 
 /**
  * @brief Записать в буфер с проверкой строку в формате:
@@ -386,7 +391,7 @@ void vbuf_write_u8cstring (struct vbuf* _b, const char* _s);
  * В буфер будет сохранена строка в заданном формате. Если длина строки не
  * позволяет её сохранить в заданном формате, то будет выброшено исключение.
  */
-void vbuf_write_u16cstring (struct vbuf* _b, const char* _s);
+void* vbuf_write_u16cstring (struct vbuf* _b, const char* _s);
 
 /**
  * @brief Записать в буфер 32х битное беззнаковое целое
@@ -394,7 +399,7 @@ void vbuf_write_u16cstring (struct vbuf* _b, const char* _s);
  * @param[inout] _b буфер для записи
  * @param[in]    _v значение
  */
-void vbuf_write_varint32 (struct vbuf* _b, uint32_t _v);
+void* vbuf_write_varint32 (struct vbuf* _b, uint32_t _v);
 
 /**
  * @brief Запись в буфер блока данных заданной длины
@@ -405,46 +410,46 @@ void vbuf_write_varint32 (struct vbuf* _b, uint32_t _v);
  * @param[in]    _s блок данных
  * @param[in]    _n длина блока данных
  */
-void vbuf_write_fs (struct vbuf* _b, const uint8_t* _s, uint32_t _n);
+void* vbuf_write_fs (struct vbuf* _b, const uint8_t* _s, uint32_t _n);
 
 /**
  * @name Запись в буфер целых без знака разной битности
  */
 /** @{*/
-void vbuf_write_u8  (struct vbuf* _b, uint8_t  _v);
-void vbuf_write_u16 (struct vbuf* _b, uint16_t _v);
-void vbuf_write_u32 (struct vbuf* _b, uint32_t _v);
-void vbuf_write_u64 (struct vbuf* _b, uint64_t _v);
+void* vbuf_write_u8  (struct vbuf* _b, uint8_t  _v);
+void* vbuf_write_u16 (struct vbuf* _b, uint16_t _v);
+void* vbuf_write_u32 (struct vbuf* _b, uint32_t _v);
+void* vbuf_write_u64 (struct vbuf* _b, uint64_t _v);
 /** @}*/
 
 /**
  * @name Запись в буфер целых со знаком разной битности
  */
 /** @{*/
-void vbuf_write_i8  (struct vbuf* _b, int8_t  _v);
-void vbuf_write_i16 (struct vbuf* _b, int16_t _v);
-void vbuf_write_i32 (struct vbuf* _b, int32_t _v);
-void vbuf_write_i64 (struct vbuf* _b, int64_t _v);
+void* vbuf_write_i8  (struct vbuf* _b, int8_t  _v);
+void* vbuf_write_i16 (struct vbuf* _b, int16_t _v);
+void* vbuf_write_i32 (struct vbuf* _b, int32_t _v);
+void* vbuf_write_i64 (struct vbuf* _b, int64_t _v);
 /** @}*/
 
 /**
  * @name Запись в буфер целого без знака в виде пары {размер, значение}
  */
 /** @{*/
-void vbuf_write_fu8  (struct vbuf* _b, uint8_t  _v);
-void vbuf_write_fu16 (struct vbuf* _b, uint16_t _v);
-void vbuf_write_fu32 (struct vbuf* _b, uint32_t _v);
-void vbuf_write_fu64 (struct vbuf* _b, uint64_t _v);
+void* vbuf_write_fu8  (struct vbuf* _b, uint8_t  _v);
+void* vbuf_write_fu16 (struct vbuf* _b, uint16_t _v);
+void* vbuf_write_fu32 (struct vbuf* _b, uint32_t _v);
+void* vbuf_write_fu64 (struct vbuf* _b, uint64_t _v);
 /** @}*/
 
 /**
  * @name Запись в буфер целого со знаком в виде пары {размер, значение}
  */
 /** @{*/
-void vbuf_write_fi8  (struct vbuf* _b, int8_t  _v);
-void vbuf_write_fi16 (struct vbuf* _b, int16_t _v);
-void vbuf_write_fi32 (struct vbuf* _b, int32_t _v);
-void vbuf_write_fi64 (struct vbuf* _b, int64_t _v);
+void* vbuf_write_fi8  (struct vbuf* _b, int8_t  _v);
+void* vbuf_write_fi16 (struct vbuf* _b, int16_t _v);
+void* vbuf_write_fi32 (struct vbuf* _b, int32_t _v);
+void* vbuf_write_fi64 (struct vbuf* _b, int64_t _v);
 /** @}*/
 
 /**

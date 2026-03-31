@@ -404,11 +404,21 @@ vbuf_free (const struct vbuf* _b)
 	return _b->free;
 }
 
+int
+vbuf_off (const struct vbuf* _b, const void* _p)
+{
+	vbuf_assert (_b);
+	assert ((!_b->ptr && !_b->end && !_p) ||
+			(_b->ptr && _b->end && _p && (_b->ptr <= _p) && (_p <= _b->end)));
+
+	return _p - _b->ptr;
+}
+
 void*
 vbuf_at (const struct vbuf* _b, int _off)
 {
 	vbuf_assert (_b);
-	assert (_off < (_b->end - _b->ptr));
+	assert ((_off >= 0) && _off < (_b->end - _b->ptr));
 
 	return _b->ptr + _off;
 }
@@ -658,7 +668,7 @@ vbuf_putxs (struct vbuf* _b, const char* _s, size_t _len)
 	char* p = _b->end;
 	char* v = _b->end;
 	char* e = _b->end + 2*_len;
-	for (; v != e; ++_s, p += 2)
+	for (; v != e; ++_s, v += 2)
 	{
 		v[0] = g_hex[((uint8_t)(*_s)) >> 4];
 		v[1] = g_hex[((uint8_t)(*_s)) & 0x0f];
@@ -701,7 +711,7 @@ void*
 vbuf_puti (struct vbuf* _b, int32_t _i)
 {
 	vbuf_assert (_b);
-	void* p = _b->ptr;
+	void* p = _b->end;
 
 	if (_i < 0)
 	{
@@ -717,7 +727,7 @@ void*
 vbuf_putul (struct vbuf* _b, uint64_t _u)
 {
 	vbuf_assert (_b);
-	void* p = _b->ptr;
+	void* p = _b->end;
 
 	const uint64_t e9 = (uint64_t)1e9;
 	bool zp = false;
@@ -745,7 +755,7 @@ void*
 vbuf_putl (struct vbuf* _b, int64_t _i)
 {
 	vbuf_assert (_b);
-	void* p = _b->ptr;
+	void* p = _b->end;
 
 	if (_i < 0)
 	{
@@ -936,7 +946,7 @@ vbuf_read_fi(16)
 vbuf_read_fi(32)
 vbuf_read_fi(64)
 
-void
+void*
 vbuf_write_u8cstring (struct vbuf* _b, const char* _s)
 {
 	vbuf_assert (_b);
@@ -945,12 +955,14 @@ vbuf_write_u8cstring (struct vbuf* _b, const char* _s)
 	if ((slen + 1) > UINT8_MAX)
 		raise_fmt ("can't pack string '%s' len into 8bit", _s);
 
+	void* p = _b->end;
 	vbuf_write_u8 (_b, slen);
 	if (slen > 0)
 		vbuf_append (_b, _s, slen);
+	return p;
 }
 
-void
+void*
 vbuf_write_u16cstring (struct vbuf* _b, const char* _s)
 {
 	vbuf_assert (_b);
@@ -959,12 +971,14 @@ vbuf_write_u16cstring (struct vbuf* _b, const char* _s)
 	if ((slen + 1) > UINT16_MAX)
 		raise_fmt ("can't pack string '%s' len into 16bit", _s);
 
+	void* p = _b->end;
 	vbuf_write_u16 (_b, slen);
 	if (slen > 0)
 		vbuf_append (_b, _s, slen);
+	return p;
 }
 
-void
+void*
 vbuf_write_varint32 (struct vbuf* _b, uint32_t _v)
 {
 	//
@@ -979,30 +993,35 @@ vbuf_write_varint32 (struct vbuf* _b, uint32_t _v)
 	//
 	vbuf_ensure (_b, 5);
 
+	void* p = _b->end;
 	uint8_t* end = varint32_save (_b->end, _v);
-
 	_b->free -= end - (uint8_t*)_b->end;
 	_b->end   = end;
+	return p;
 }
 
-void
+void*
 vbuf_write_fs (struct vbuf* _b, const uint8_t* _s, uint32_t _n)
 {
+	void* p = _b->end;
 	vbuf_write_varint32 (_b, _n);
 	vbuf_append (_b, _s, _n);
+	return p;
 }
 
 /**
  * @brief Шаблон функций записи в буфер целого без знака
  */
-#define vbuf_write_u(bits)                                       \
-	void vbuf_write_u##bits (struct vbuf* _b, uint##bits##_t _v) \
-	{                                                            \
-		vbuf_assert (_b);                                        \
-		vbuf_ensure (_b, bits/8);                                \
-		*(uint##bits##_t*)_b->end = _v;                          \
-		_b->end  += bits/8;                                      \
-		_b->free -= bits/8;                                      \
+#define vbuf_write_u(bits)                                        \
+	void* vbuf_write_u##bits (struct vbuf* _b, uint##bits##_t _v) \
+	{                                                             \
+		vbuf_assert (_b);                                         \
+		vbuf_ensure (_b, bits/8);                                 \
+		void* p = _b->end;                                        \
+		*(uint##bits##_t*)_b->end = _v;                           \
+		_b->end  += bits/8;                                       \
+		_b->free -= bits/8;                                       \
+		return p;                                                 \
 	}
 
 vbuf_write_u(8)
@@ -1013,14 +1032,16 @@ vbuf_write_u(64)
 /**
  * @brief Шаблон функций записи в буфер целого со знаком
  */
-#define vbuf_write_i(bits)                                      \
-	void vbuf_write_i##bits (struct vbuf* _b, int##bits##_t _v) \
-	{                                                           \
-		vbuf_assert (_b);                                       \
-		vbuf_ensure (_b, bits/8);                               \
-		*(int##bits##_t*)_b->end = _v;                          \
-		_b->end  += bits/8;                                     \
-		_b->free -= bits/8;                                     \
+#define vbuf_write_i(bits)                                       \
+	void* vbuf_write_i##bits (struct vbuf* _b, int##bits##_t _v) \
+	{                                                            \
+		vbuf_assert (_b);                                        \
+		vbuf_ensure (_b, bits/8);                                \
+		void* p = _b->end;                                       \
+		*(int##bits##_t*)_b->end = _v;                           \
+		_b->end  += bits/8;                                      \
+		_b->free -= bits/8;                                      \
+		return p;                                                \
 	}
 
 vbuf_write_i(8)
@@ -1032,15 +1053,17 @@ vbuf_write_i(64)
  * @brief Шаблон функции записи в буфер целого без знака в виде
  *        пары {длина/BER, значение}
  */
-#define vbuf_write_fu(bits)                                       \
-	void vbuf_write_fu##bits (struct vbuf* _b, uint##bits##_t _v) \
-	{                                                             \
-		assert (_b);                                              \
-		vbuf_ensure (_b, bits/8 + 1);                             \
-		*(uint8_t*)_b->end = bits/8;                              \
-		*(uint##bits##_t*)(_b->end + 1) = _v;                     \
-		_b->end  += bits/8 + 1;                                   \
-		_b->free -= bits/8 + 1;                                   \
+#define vbuf_write_fu(bits)                                        \
+	void* vbuf_write_fu##bits (struct vbuf* _b, uint##bits##_t _v) \
+	{                                                              \
+		assert (_b);                                               \
+		vbuf_ensure (_b, bits/8 + 1);                              \
+		void* p = _b->end;                                         \
+		*(uint8_t*)_b->end = bits/8;                               \
+		*(uint##bits##_t*)(_b->end + 1) = _v;                      \
+		_b->end  += bits/8 + 1;                                    \
+		_b->free -= bits/8 + 1;                                    \
+		return p;                                                  \
 	}
 
 vbuf_write_fu(8)
@@ -1052,15 +1075,17 @@ vbuf_write_fu(64)
  * @brief Шаблон функции записи в буфер целого со знаком в виде
  *        пары {длина/BER, значение}
  */
-#define vbuf_write_fi(bits)                                      \
-	void vbuf_write_fi##bits (struct vbuf* _b, int##bits##_t _v) \
-	{                                                            \
-		assert (_b);                                             \
-		vbuf_ensure (_b, bits/8 + 1);                            \
-		*(uint8_t*)_b->end = bits/8;                             \
-		*(int##bits##_t*)(_b->end + 1) = _v;                     \
-		_b->end  += bits/8 + 1;                                  \
-		_b->free -= bits/8 + 1;                                  \
+#define vbuf_write_fi(bits)                                       \
+	void* vbuf_write_fi##bits (struct vbuf* _b, int##bits##_t _v) \
+	{                                                             \
+		assert (_b);                                              \
+		vbuf_ensure (_b, bits/8 + 1);                             \
+		void* p = _b->end;                                        \
+		*(uint8_t*)_b->end = bits/8;                              \
+		*(int##bits##_t*)(_b->end + 1) = _v;                      \
+		_b->end  += bits/8 + 1;                                   \
+		_b->free -= bits/8 + 1;                                   \
+		return p;                                                 \
 	}
 
 vbuf_write_fi(8)
