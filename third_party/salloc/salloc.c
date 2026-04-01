@@ -7,15 +7,6 @@
  *
  * @copyright Mail.RU
  */
-#ifdef OCTOPUS
-#include <util.h>
-#include <vbuf.h>
-#include <say.h>
-#include <salloc.h>
-#else
-#include "salloc.h"
-#endif
-
 #include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -29,6 +20,15 @@
 #endif
 
 #include <sanitizer/asan_interface.h>
+
+#ifdef OCTOPUS
+#include <util.h>
+#include <vbuf.h>
+#include <say.h>
+#include <stat.h>
+#endif
+
+#include <salloc.h>
 
 #ifndef MAX
 #define MAX(a,b) (((a)>(b))?(a):(b))
@@ -1146,6 +1146,16 @@ salloc_cache_alloc (struct salloc_cache* _cache)
 	return (void*)item;
 }
 
+void
+salloc_cache_free (struct salloc_cache* _cache _unused_, void* _ptr)
+{
+	assert (_cache);
+	assert (_ptr);
+	assert (salloc_cache_of (_ptr) == _cache);
+
+	sfree (_ptr);
+}
+
 void*
 salloc (size_t _size)
 {
@@ -1259,13 +1269,44 @@ sfree (void* _ptr)
 }
 
 void
-salloc_cache_free (struct salloc_cache* _cache _unused_, void* _ptr)
+salloc_cache_total (struct salloc_cache* _cache, size_t* _bytes_used, size_t* _items)
 {
 	assert (_cache);
-	assert (_ptr);
-	assert (salloc_cache_of (_ptr) == _cache);
+	assert (_bytes_used);
+	assert (_items);
 
-	sfree (_ptr);
+	*_bytes_used = *_items = 0;
+
+	struct salloc_slab* slab;
+	TAILQ_FOREACH (slab, &_cache->slabs, cache_link)
+	{
+		*_bytes_used += slab->used;
+		*_items      += slab->items;
+	}
+}
+
+void
+salloc_total (size_t *_arena, size_t* _bytes_used, size_t* _items)
+{
+	assert (_arena);
+	assert (_bytes_used);
+	assert (_items);
+
+	*_arena = *_bytes_used = *_items = 0;
+	for (uint32_t i = 0; i < nelem (g_arena); ++i)
+	{
+		if (g_arena[i].inited)
+		{
+			*_arena += g_arena[i].size;
+
+			struct salloc_slab* slab;
+			SLIST_FOREACH (slab, &g_arena[i].slabs, link)
+			{
+				*_bytes_used += slab->used;
+				*_items      += slab->items;
+			}
+		}
+	}
 }
 
 #ifdef OCTOPUS
@@ -1342,6 +1383,40 @@ salloc_info (struct vbuf* _out)
 	assert (_out);
 
 	vbuf_printf (_out, "salloc:" CRLF);
+	//
+	// Суммарные данные
+	//
+	{
+		size_t arena      = 0;
+		size_t arena_used = 0;
+		size_t item_used  = 0;
+		for (int i = 0; i < nelem (g_arena); ++i)
+		{
+			if (g_arena[i].inited)
+			{
+				arena      += g_arena[i].size;
+				arena_used += g_arena[i].used - g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE;
+				item_used += g_arena[i].item_used;
+			}
+		}
+		vbuf_printf (_out, "  arena: %zu" CRLF, arena);
+		if (arena > 0)
+		{
+			vbuf_printf (_out, "  arena_used: %.2f"CRLF, 100.0*(double)arena_used/arena);
+			vbuf_printf (_out, "  item_used: %.2f" CRLF, 100.0*(double)item_used/arena);
+		}
+		else
+		{
+			vbuf_printf (_out, "  arena_used: %.2f"CRLF, 0.0);
+			vbuf_printf (_out, "  item_used: %.2f" CRLF, 0.0);
+		}
+		vbuf_printf (_out, "  slab_size: %zu"CRLF, SALLOC_PAGE_SIZE);
+		vbuf_printf (_out, "  smax_size: %zu"CRLF, MAX_SLAB_ITEM);
+		vbuf_printf (_out, "  page_size: %zu"CRLF, g_pagesize);
+		vbuf_printf (_out, "  head_size: %zu"CRLF, sizeof (struct salloc_slab));
+		vbuf_printf (_out, "  redz_size: %zu"CRLF, sizeof (g_red_zone));
+		vbuf_printf (_out, "  align: %d"     CRLF, SALLOC_ALIGN);
+	}
 
 	//
 	// Выводим статистику по аренам
@@ -1351,12 +1426,16 @@ salloc_info (struct vbuf* _out)
 	{
 		if (g_arena[i].inited)
 		{
-			double used = 0.0;
+			double arena_used = 0.0;
+			double items_used = 0.0;
 			if (g_arena[i].size > 0)
-				used = 100.0*g_arena[i].used/g_arena[i].size;
+			{
+				arena_used = 100.0*(double)(g_arena[i].used - g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE)/g_arena[i].size;
+				items_used = 100.0*(double)g_arena[i].item_used/g_arena[i].size;
+			}
 
-			vbuf_printf (_out, "    - { type: %s, used: %.2f, size: %zu, free_slabs: %i }" CRLF,
-				salloc_arena_type (&g_arena[i]), used, g_arena[i].size, g_arena[i].free_slabs_cnt);
+			vbuf_printf (_out, "    - { type: %s, size: %zu, free_slabs: %i, arena_used: %f, items_used: %.2f }" CRLF,
+				salloc_arena_type (&g_arena[i]), g_arena[i].size, g_arena[i].free_slabs_cnt, arena_used, items_used);
 		}
 	}
 
@@ -1373,30 +1452,6 @@ salloc_info (struct vbuf* _out)
 	struct salloc_cache* cache;
 	SLIST_FOREACH (cache, &g_slab_named_caches, link)
 		salloc_cache_info (cache, _out);
-
-	//
-	// Суммарные данные
-	//
-	size_t used       = 0;
-	size_t total      = 0;
-	size_t size       = 0;
-	for (int i = 0; i < nelem (g_arena); ++i)
-	{
-		if (g_arena[i].inited)
-		{
-			used       += g_arena[i].used - g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE;
-			total      += g_arena[i].item_used;
-			size       += g_arena[i].size;
-		}
-	}
-	vbuf_printf (_out, "  items_used: %.2f" CRLF, (double)total/size*100.0);
-	vbuf_printf (_out, "  arena_used: %.2f" CRLF, (double)used/size*100.0);
-	vbuf_printf (_out, "  slab_size: %zu"   CRLF, SALLOC_PAGE_SIZE);
-	vbuf_printf (_out, "  smax_size: %zu"   CRLF, MAX_SLAB_ITEM);
-	vbuf_printf (_out, "  page_size: %zu"   CRLF, g_pagesize);
-	vbuf_printf (_out, "  head_size: %zu"   CRLF, sizeof (struct salloc_slab));
-	vbuf_printf (_out, "  redz_size: %zu"   CRLF, sizeof (g_red_zone));
-	vbuf_printf (_out, "  align: %d"        CRLF, SALLOC_ALIGN);
 }
 
 static inline int
@@ -1406,81 +1461,51 @@ stradd (char* _d, char const* _s)
 }
 
 void
-salloc_report (void (*_report)(char const* _name, int _len, double _value))
+salloc_report (int _base, void* _data _unused_)
 {
-	assert (_report);
+	assert (_base >= 0);
 
+	size_t size       = 0;
+	size_t arena_used = 0;
+	size_t item_used  = 0;
 	for (int i = 0; i < nelem (g_arena); ++i)
 	{
 		if (!g_arena[i].inited)
 			continue;
 
-		int slen = 0;
-		double used = 0.0;
+		size       += g_arena[i].size;
+		arena_used += g_arena[i].used;
+		item_used  += g_arena[i].item_used;
 
-		char buf[64];
-		int len;
+		int  nlen = 0;
+		char name[64];
 		if (&g_arena[i] == g_fixed_arena)
-			len = stradd (buf, "fixed.");
+			nlen = snprintf (name, sizeof (name) - 1, "%s", "salloc.fixed.");
 		else if (&g_arena[i] == g_grow_arena)
-			len = stradd (buf, "grow.");
+			nlen = snprintf (name, sizeof (name) - 1, "%s", "salloc.grow.");
 		else
-			len = sprintf (buf, "unknown%i.", i);
+			nlen = snprintf (name, sizeof (name) - 1, "salloc.unknown%i.", i);
 
-		slen = stradd (buf + len, "size");
-		_report (buf, len + slen, (double)g_arena[i].size);
+		int slen = snprintf (name + nlen, sizeof (name) - nlen - 1, "%s", "size");
+		stat_gauge_named (_base, name, nlen + slen, (double)g_arena[i].size);
 
-		slen = stradd (buf + len, "sys_used");
-		_report (buf, len + slen, (double)g_arena[i].used/g_arena[i].size*100.0);
+		if (g_arena[i].size > 0)
+		{
+			slen = snprintf (name + nlen, sizeof (name) - nlen - 1, "%s", "sys_used");
+			stat_gauge_named (_base, name, nlen + slen, 100.0*(double)g_arena[i].used/g_arena[i].size);
 
-		slen = stradd (buf + len, "arena_used");
-		used = g_arena[i].used - g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE;
-		_report (buf, len + slen, (double)used/g_arena[i].size*100.0);
+			slen = snprintf (name + nlen, sizeof (name) - nlen - 1, "%s", "arena_used");
+			stat_gauge_named (_base, name, nlen + slen, 100.0*(double)(g_arena[i].used - g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE)/g_arena[i].size);
 
-		slen = stradd (buf + len, "item_used");
-		used = g_arena[i].item_used;
-		_report (buf, len + slen, (double)used/g_arena[i].size*100.0);
+			slen = snprintf (name + nlen, sizeof (name) - nlen - 1, "%s", "item_used");
+			stat_gauge_named (_base, name, nlen + slen, 100.0*(double)g_arena[i].item_used/g_arena[i].size);
+		}
 	}
+
+	stat_gauge_named (_base, "salloc.size"      , 11, size);
+	stat_gauge_named (_base, "salloc.arena_used", 17, 100.0*(double)arena_used/size);
+	stat_gauge_named (_base, "salloc.item_used" , 16, 100.0*(double)item_used/size);
 }
 
 register_source ()
 #endif
-
-void
-salloc_cache_total (struct salloc_cache* _cache, uint64_t* _bytes_used, uint64_t* _items)
-{
-	assert (_cache);
-	assert (_bytes_used);
-	assert (_items);
-
-	*_bytes_used = *_items = 0;
-
-	struct salloc_slab* slab;
-	TAILQ_FOREACH (slab, &_cache->slabs, cache_link)
-	{
-		*_bytes_used += slab->used;
-		*_items      += slab->items;
-	}
-}
-
-void
-salloc_total (uint64_t* _bytes_used, uint64_t* _items)
-{
-	assert (_bytes_used);
-	assert (_items);
-
-	*_bytes_used = *_items = 0;
-
-	for (uint32_t i = 0; i < nelem (g_arena); ++i)
-	{
-		if (g_arena[i].inited)
-		{
-			struct salloc_slab* slab;
-			SLIST_FOREACH (slab, &g_arena[i].slabs, link)
-			{
-				*_bytes_used += slab->used;
-				*_items      += slab->items;
-			}
-		}
-	}
-}

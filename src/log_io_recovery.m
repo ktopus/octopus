@@ -16,6 +16,7 @@
 
 #include <sys/resource.h>
 #include <sched.h>
+#include <malloc.h>
 
 #include <util.h>
 #include <palloc.h>
@@ -1261,28 +1262,43 @@ rcvr_info_brief (struct vbuf* _out)
 {
 	const char* ind = indent (1, IFMT_YAML);
 
-	u64 slab_bytes_used;
-	u64 slab_items;
-	salloc_total (&slab_bytes_used, &slab_items);
+	size_t salloc_arena;
+	size_t salloc_bytes_used;
+	size_t salloc_items;
+	salloc_total (&salloc_arena, &salloc_bytes_used, &salloc_items);
+
+	size_t palloc_arena;
+	size_t palloc_allocated;
+	size_t palloc_used;
+	palloc_total (&palloc_arena, &palloc_allocated, &palloc_used);
+
+	struct mallinfo2 m = mallinfo2 ();
 
 	vbuf_printf (_out, "info:"CRLF);
-	vbuf_printf (_out, "%sversion: '%s'"            CRLF, ind, octopus_version ());
-	vbuf_printf (_out, "%scmdversion: %"PRIu8       CRLF, ind, g_rcvr_version);
-	vbuf_printf (_out, "%sconfig: '%s'"             CRLF, ind, cfg_filename);
-	vbuf_printf (_out, "%spid: %i"                  CRLF, ind, getpid ());
-	vbuf_printf (_out, "%stime: %"PRIu32            CRLF, ind, (u32)ev_now ());
-	vbuf_printf (_out, "%suptime: %i"               CRLF, ind, tnt_uptime ());
-	vbuf_printf (_out, "%spointer_size: %zu"        CRLF, ind, sizeof (void*)*8/*bits*/);
-	vbuf_printf (_out, "%shostname: '%s'"           CRLF, ind, cfg.hostname);
-	vbuf_printf (_out, "%sslab_bytes_used: %"PRIu64 CRLF, ind, slab_bytes_used);
-	vbuf_printf (_out, "%sslab_items: %"PRIu64      CRLF, ind, slab_items);
-	vbuf_printf (_out, "%swlog_writer: %"PRIi32     CRLF, ind, rcvr_wlog () ? [rcvr_wlog () pid] : -1);
-	vbuf_printf (_out, "%smode: '%s'"               CRLF, ind, rcvr_mode_a (rcvr_mode ()));
-	vbuf_printf (_out, "%sbeholder: %"PRIi32        CRLF, ind, beholder_is_run ());
-	vbuf_printf (_out, "%slsn: %"PRIu64             CRLF, ind, (rcvr_wstate () ? rcvr_wstate ()->lsn : 0));
-	vbuf_printf (_out, "%ssnapshot: %"PRIu64        CRLF, ind, g_snapshot_lsn);
-	vbuf_printf (_out, "%snop_hb_delay: %0.3f"      CRLF, ind, cfg.nop_hb_delay);
-	vbuf_printf (_out, "%snop_hb_treshold: %0.3f"   CRLF, ind, cfg.nop_hb_treshold);
+	vbuf_printf (_out, "%sversion: '%s'"         CRLF, ind, octopus_version ());
+	vbuf_printf (_out, "%scmdversion: %"PRIu8    CRLF, ind, g_rcvr_version);
+	vbuf_printf (_out, "%sconfig: '%s'"          CRLF, ind, cfg_filename);
+	vbuf_printf (_out, "%spid: %i"               CRLF, ind, getpid ());
+	vbuf_printf (_out, "%stime: %"PRIu32         CRLF, ind, (u32)ev_now ());
+	vbuf_printf (_out, "%suptime: %i"            CRLF, ind, tnt_uptime ());
+	vbuf_printf (_out, "%spointer_size: %zu"     CRLF, ind, sizeof (void*)*8/*bits*/);
+	vbuf_printf (_out, "%shostname: '%s'"        CRLF, ind, cfg.hostname);
+	vbuf_printf (_out, "%sslab_arena: %zu"       CRLF, ind, salloc_arena);
+	vbuf_printf (_out, "%sslab_bytes_used: %zu"  CRLF, ind, salloc_bytes_used);
+	vbuf_printf (_out, "%sslab_items: %zu"       CRLF, ind, salloc_items);
+	vbuf_printf (_out, "%spalloc_arena: %zu"     CRLF, ind, palloc_arena);
+	vbuf_printf (_out, "%spalloc_allocated: %zu" CRLF, ind, palloc_allocated);
+	vbuf_printf (_out, "%spalloc_used: %zu"      CRLF, ind, palloc_used);
+	vbuf_printf (_out, "%smalloc_arena: %zu"     CRLF, ind, m.arena);
+	vbuf_printf (_out, "%smalloc_allocated: %zu" CRLF, ind, m.uordblks);
+	vbuf_printf (_out, "%smalloc_used: %zu"      CRLF, ind, m.uordblks - m.fordblks);
+	vbuf_printf (_out, "%swlog_writer: %"PRIi32  CRLF, ind, rcvr_wlog () ? [rcvr_wlog () pid] : -1);
+	vbuf_printf (_out, "%smode: '%s'"            CRLF, ind, rcvr_mode_a (rcvr_mode ()));
+	vbuf_printf (_out, "%sbeholder: %"PRIi32     CRLF, ind, beholder_is_run ());
+	vbuf_printf (_out, "%slsn: %"PRIu64          CRLF, ind, (rcvr_wstate () ? rcvr_wstate ()->lsn : 0));
+	vbuf_printf (_out, "%ssnapshot: %"PRIu64     CRLF, ind, g_snapshot_lsn);
+	vbuf_printf (_out, "%snop_hb_delay: %0.3f"   CRLF, ind, cfg.nop_hb_delay);
+	vbuf_printf (_out, "%snop_hb_treshold: %0.3f"CRLF, ind, cfg.nop_hb_treshold);
 }
 
 /**

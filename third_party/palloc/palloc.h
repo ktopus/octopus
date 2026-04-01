@@ -167,11 +167,25 @@ bool pchunk_sameklass (void* _ptr, size_t _size);
 void pchunk_free (void* _ptr);
 
 /**
+ * @brief Сборка мусора в системе palloc
+ */
+void palloc_gc ();
+
+/**
  * @brief Сброс всех свободных блоков памяти во всех классах
  *
  * Память, привязанная к пулам памяти не освобождается.
  */
 void palloc_unmap_unused (void);
+
+/**
+ * @brief Общая статистика по подсистеме управления памятью
+ *
+ * @param[out] _arena     общее количество памяти, распределённой в подсистеме
+ * @param[out] _allocated количество памяти, распределённой по пулам
+ * @param[out] _used      количество реально использованной памяти
+ */
+void palloc_total (size_t* _arena, size_t* _allocated, size_t* _used);
 
 #ifdef OCTOPUS
 struct vbuf;
@@ -180,6 +194,11 @@ struct vbuf;
  * @brief Вывести информацию по подсистеме в заданный буфер
  */
 void palloc_info (struct vbuf* _out);
+
+/**
+ * @brief Функция вывода статистики
+ */
+void palloc_report (int _base, void* _data);
 #endif
 
 #endif /* __PALLOC_H */

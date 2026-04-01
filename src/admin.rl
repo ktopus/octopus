@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include <malloc.h>
 
 #include <util.h>
 #include <palloc.h>
@@ -43,8 +44,10 @@ static const char help[] =
 	" - sh[ow] in[fo] [<sid1> <sid2> ... <sidN>|brief|net]"CRLF
 	" - sh[ow] fi[ber]"CRLF
 	" - sh[ow] co[nfiguration]"CRLF
-	" - sh[ow] sl[ab]"CRLF
+	" - sh[ow] sl[ab] (deprecated)"CRLF
+	" - sh[ow] sa[lloc]"CRLF
 	" - sh[ow] pa[lloc]"CRLF
+	" - sh[ow] ma[lloc]"CRLF
 	" - sh[ow] st[at] [yaml|stat] [<name of stat block>|<prefix of stat block>[*]]"CRLF
 	" - sh[ow] sh[ard]"CRLF
 	" - en[able] co[redump]"CRLF
@@ -56,7 +59,8 @@ static const char help[] =
 	" - dec[r] log[_level]"CRLF
 	" - inc[r] log[_level] source_name"CRLF
 	" - dec[r] log[_level] source_name"CRLF
-	" - ch[eck] sl[ab]"CRLF
+	" - ch[eck] sl[ab] (deprecated)"CRLF
+	" - ch[eck] sa[lloc]"CRLF
 	" - re[load] co[nfiguration]"CRLF;
 
 /**
@@ -115,6 +119,37 @@ fail (struct vbuf* _out, const char* _err, int _len)
 	start (_out, IFMT_YAML);
 	vbuf_printf (_out, "fail:%.*s" CRLF, _len, _err);
 	end (_out, IFMT_YAML);
+}
+
+static void
+malloc_infov (struct vbuf* _out)
+{
+	assert (_out);
+
+	struct mallinfo2 m = mallinfo2 ();
+
+	vbuf_printf (_out, "malloc:" CRLF);
+	vbuf_printf (_out, "  arena: %zu"CRLF, m.arena);
+	if (m.arena > 0)
+	{
+		vbuf_printf (_out, "  arena_used: %f"CRLF, 100.0*(double)m.uordblks/m.arena);
+		vbuf_printf (_out, "  used: %f"      CRLF, 100.0*(double)(m.uordblks - m.fordblks)/m.arena);
+	}
+	else
+	{
+		vbuf_printf (_out, "  arena_used: %f"CRLF, 0.0);
+		vbuf_printf (_out, "  used: %f"      CRLF, 0.0);
+	}
+
+	//vbuf_printf (_out, "  ordblks: %zu" CRLF, m.ordblks);
+	//vbuf_printf (_out, "  smblks: %zu"  CRLF, m.smblks);
+	//vbuf_printf (_out, "  hblks: %zu"   CRLF, m.hblks);
+	//vbuf_printf (_out, "  hblkhd: %zu"  CRLF, m.hblkhd);
+	//vbuf_printf (_out, "  usmblks: %zu" CRLF, m.usmblks);
+	//vbuf_printf (_out, "  fsmblks: %zu" CRLF, m.fsmblks);
+	//vbuf_printf (_out, "  uordblks: %zu"CRLF, m.uordblks);
+	//vbuf_printf (_out, "  fordblks: %zu"CRLF, m.fordblks);
+	//vbuf_printf (_out, "  keepcost: %zu"CRLF, m.keepcost);
 }
 
 #if CFG_lua_path
@@ -655,13 +690,14 @@ admin_postprocess (net_service* _s, net_io* _io)
 					info = "in"("f"("o")?)?;
 					log = "log"("_"("l"("e"("v"("e"("l")?)?)?)?)?)?;
 					lua = "lu"("a")?;
+					slab = "sl"("a"("b")?)?;
+					salloc = "sa"("l"("l"("o"("c")?)?)?)?;
 					palloc = "pa"("l"("l"("o"("c")?)?)?)?;
+					malloc = "ma"("l"("l"("o"("c")?)?)?)?;
 					reload = "re"("l"("o"("a"("d")?)?)?)?;
 					save = "sa"("v"("e")?)?;
 					shard = "sh"("a"("r"("d")?)?)?;
 					show = "sh"("o"("w")?)?;
-					slab = "sl"("a"("b")?)?;
-					salloc = "sa"("l"("l"("o"("c")?)?)?)?;
 					snapshot = "sn"("a"("p"("s"("h"("o"("t")?)?)?)?)?)?;
 					stat = "st"("a"("t")?)?;
 					string = [^\r\n]+ >{strstart = p;} %{ strend = p; };
@@ -678,26 +714,28 @@ admin_postprocess (net_service* _s, net_io* _io)
 					stat_opt = format_opt st_prefix_opt;
 
 					commands = (
-						help                      %help                                                                         |
-						exit                      %{ net_io_flush (_io); [_io close]; return; }                                 |
-						show " "+ info info_opt   %show_info                                                                    |
-						show " "+ fiber           %{ start (&out, IFMT_YAML); fiber_info (&out); end (&out, IFMT_YAML); }       |
-						show " "+ configuration   %show_configuration                                                           |
-						show " "+ slab            %{ start (&out, IFMT_YAML); salloc_info (&out); end (&out, IFMT_YAML); }      |
-						show " "+ salloc          %{ start (&out, IFMT_YAML); salloc_info (&out); end (&out, IFMT_YAML); }      |
-						show " "+ palloc          %{ start (&out, IFMT_YAML); palloc_info (&out); end (&out, IFMT_YAML); }      |
-						show " "+ stat stat_opt   %show_stat                                                                    |
-						show " "+ shard           %show_shard                                                                   |
-						enable " "+ coredump      %{ maximize_core_rlimit (); ok (&out, NULL); }                                |
-						save " "+ coredump        %save_core                                                                    |
-						save " "+ snapshot		  %save_snapshot                                                                |
-						incr " "+ log         	  %{log_level (&out, "ALL", NULL, 1); }                                         |
-						decr " "+ log         	  %{log_level (&out, "ALL", NULL, -1); }                                        |
-						incr " "+ log " "+ string %{log_level (&out, strstart, strend, 1); }                                    |
-						decr " "+ log " "+ string %{log_level (&out, strstart, strend, -1); }                                   |
-						exec " "+ lua " "+ string %lua_exec                                                                     |
-						exec " "+ lua             %lua_repl                                                                     |
-						check " "+ salloc         %{ salloc_validate (); ok (&out, NULL); }                                     |
+						help                      %help                                                                     |
+						exit                      %{ net_io_flush (_io); [_io close]; return; }                             |
+						show " "+ info info_opt   %show_info                                                                |
+						show " "+ fiber           %{ start (&out, IFMT_YAML); fiber_info (&out); end (&out, IFMT_YAML); }   |
+						show " "+ configuration   %show_configuration                                                       |
+						show " "+ slab            %{ start (&out, IFMT_YAML); salloc_info (&out); end (&out, IFMT_YAML); }  |
+						show " "+ salloc          %{ start (&out, IFMT_YAML); salloc_info (&out); end (&out, IFMT_YAML); }  |
+						show " "+ palloc          %{ start (&out, IFMT_YAML); palloc_info (&out); end (&out, IFMT_YAML); }  |
+						show " "+ malloc          %{ start (&out, IFMT_YAML); malloc_infov (&out); end (&out, IFMT_YAML); } |
+						show " "+ stat stat_opt   %show_stat                                                                |
+						show " "+ shard           %show_shard                                                               |
+						enable " "+ coredump      %{ maximize_core_rlimit (); ok (&out, NULL); }                            |
+						save " "+ coredump        %save_core                                                                |
+						save " "+ snapshot		  %save_snapshot                                                            |
+						incr " "+ log         	  %{log_level (&out, "ALL", NULL, 1); }                                     |
+						decr " "+ log         	  %{log_level (&out, "ALL", NULL, -1); }                                    |
+						incr " "+ log " "+ string %{log_level (&out, strstart, strend, 1); }                                |
+						decr " "+ log " "+ string %{log_level (&out, strstart, strend, -1); }                               |
+						exec " "+ lua " "+ string %lua_exec                                                                 |
+						exec " "+ lua             %lua_repl                                                                 |
+						check " "+ slab           %{ salloc_validate (); ok (&out, NULL); }                                 |
+						check " "+ salloc         %{ salloc_validate (); ok (&out, NULL); }                                 |
 						reload " "+ configuration %reload_configuration
 					);
 

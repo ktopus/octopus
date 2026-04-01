@@ -68,6 +68,7 @@
 # include <sys/prctl.h>
 #endif
 #include <sys/utsname.h>
+#include <malloc.h>
 
 #include <sched.h>
 
@@ -1112,6 +1113,26 @@ octopus_ev_backgroud_tasks ()
 #endif
 }
 
+static void
+malloc_report (int _base, void* _data _unused_)
+{
+	assert (_base >= 0);
+
+	struct mallinfo2 m = mallinfo2 ();
+
+	stat_gauge_named (_base, "malloc.arena", 12, m.arena);
+	if (m.arena > 0)
+	{
+		stat_gauge_named (_base, "malloc.arena_used", 17, 100.0*m.uordblks/m.arena);
+		stat_gauge_named (_base, "malloc.used"      , 11, 100.0*(double)(m.uordblks - m.fordblks)/m.arena);
+	}
+	else
+	{
+		stat_gauge_named (_base, "malloc.arena_used", 17, 0.0);
+		stat_gauge_named (_base, "malloc.used"      , 11, 0.0);
+	}
+}
+
 char **octopus_argv;
 static int
 octopus(int argc, char **argv)
@@ -1579,7 +1600,9 @@ octopus(int argc, char **argv)
 	if ((size_t)fixed_arena != fixed_arena)
 		panic ("%s: slab_alloc_arena overflow", __func__);
 	salloc_init (fixed_arena, cfg.slab_alloc_minimal, cfg.slab_alloc_factor, cfg.slab_arena_hugepage != 0);
-	stat_register_callback ("slab", salloc_stat_report_cb, NULL);
+	stat_register_callback ("mem", salloc_report, NULL);
+	stat_register_callback ("mem", palloc_report, NULL);
+	stat_register_callback ("mem", malloc_report, NULL);
 
 	//
 	// Инициализация всей подсистемы модулей

@@ -188,6 +188,16 @@ size_t salloc_usable_size (const void* _ptr);
  */
 void salloc_validate ();
 
+/**
+ * @brief Статистика по заданному кэшу
+ */
+void salloc_cache_total (struct salloc_cache* _cache, size_t* _bytes_used, size_t* _items);
+
+/**
+ * @brief Общая статистика по подсистеме управления памятью
+ */
+void salloc_total (size_t* _arena, size_t* _bytes_used, size_t* _items);
+
 #ifdef OCTOPUS
 /**
  * @brief Вывести информацию по подсистеме управления памятью в заданный буфер
@@ -195,19 +205,9 @@ void salloc_validate ();
 void salloc_info (struct vbuf* _out);
 
 /**
- * @brief Задать функцию для вывода статистики
+ * @brief Функция вывода статистики
  */
-void salloc_report (void (*_report) (char const* _name, int _len, double _value));
+void salloc_report (int _base, void* _data);
 #endif
-
-/**
- * @brief Статистика по заданному кэшу
- */
-void salloc_cache_total (struct salloc_cache* _cache, uint64_t* _bytes_used, uint64_t* _items);
-
-/**
- * @brief Общая статистика по подсистеме управления памятью
- */
-void salloc_total (uint64_t* _bytes_used, uint64_t* _items);
 
 #endif /* __SALLOC_H */

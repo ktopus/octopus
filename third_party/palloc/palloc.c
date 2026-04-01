@@ -8,24 +8,7 @@
  *
  * @copyright Mail.RU
  */
-#ifdef OCTOPUS
-#include <util.h>
-#include <palloc.h>
-#include <say.h>
-#include <vbuf.h>
-#include <stat.h>
-#else
-#include "palloc.h"
-#endif
-
-#if HAVE_THIRD_PARTY_QUEUE_H
-# include <third_party/queue.h>
-#elif HAVE_UTIL
-# include "../include/queue.h"
-#else
-# include "queue.h"
-#endif
-
+#include <sys/mman.h>
 #include <assert.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -33,9 +16,23 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#include <sys/mman.h>
 
 #include <sanitizer/asan_interface.h>
+
+#ifdef OCTOPUS
+#include <util.h>
+#include <say.h>
+#include <vbuf.h>
+#include <stat.h>
+#endif
+
+#if HAVE_THIRD_PARTY_QUEUE_H
+#include <third_party/queue.h>
+#else
+#include "queue.h"
+#endif
+
+#include <palloc.h>
 
 #ifndef PALLOC_CHUNK_TTL
 #define PALLOC_CHUNK_TTL 4096
@@ -247,9 +244,27 @@ static struct chunk_klass g_chunk_klasses[12];
 struct chunk_list g_chunks = TAILQ_HEAD_INITIALIZER (g_chunks);
 
 /**
- * @brief Общий размер распределённой памяти
+ * @brief Общий размер памяти в подсистеме
  */
 static size_t g_allocated = 0;
+
+/**
+ * @brief Свободной памяти из общей
+ *
+ * Считается по свободным блокам. То есть чтобы получить количество памяти,
+ * распределённой по пулам, нужно из g_allocated вычесть g_allocated_unused.
+ */
+static size_t g_allocated_unused = 0;
+
+/**
+ * @brief Реально использованной памяти из распределённой по пулам
+ *
+ * Чтобы получить коэффициент эффективности использования распределённой по
+ * пулам памяти нужно вязть отношение g_allocated_used/(g_allocated -
+ * g_allocated_unused). А чтобы получить эффективность использования общей
+ * памяти нужно взять отношение g_allocated_used/g_allocated.
+ */
+static size_t g_allocated_used = 0;
 
 /**
  * @brief Счётчик освобождений чанков для сбора мусора
@@ -304,6 +319,7 @@ chunk_for_klass (struct chunk_klass* _klass, size_t _size)
 	{
 		ASAN_UNPOISON_MEMORY_REGION (chunk, chunk->size);
 		TAILQ_REMOVE (&_klass->chunks, chunk, link);
+		g_allocated_unused -= chunk->size;
 	}
 	//
 	// Если свободных чанков в классе нет, то создаём новый
@@ -448,6 +464,7 @@ chunk_alloc (struct chunk* _chunk, size_t _size)
 
 	_chunk->brk += _size;
 	assert (ALIGN_LO (_chunk->brk, PALLOC_ALIGN) == _chunk->brk);
+	g_allocated_used += _size;
 
 	ASAN_UNPOISON_MEMORY_REGION (ptr, _size);
 	memcpy (ptr + _size - sizeof (g_red_zone), g_red_zone, sizeof (g_red_zone));
@@ -461,6 +478,7 @@ release_chunk (struct chunk* _chunk)
 {
 	assert (_chunk);
 
+	g_allocated_used -= _chunk->brk - (void*)_chunk - sizeof (*_chunk) - sizeof (g_red_zone);
 	if (_chunk->klass->size < ALMOST_UNLIMITED)
 	{
 		ASAN_POISON_MEMORY_REGION ((void*)_chunk + sizeof (*_chunk), _chunk->size - sizeof (*_chunk));
@@ -470,6 +488,7 @@ release_chunk (struct chunk* _chunk)
 		// Добавляем чанк в список чанков класса (он уже должен быть
 		// отвязан от пула)
 		//
+		g_allocated_unused += _chunk->size;
 		TAILQ_INSERT_HEAD (&_chunk->klass->chunks, _chunk, link);
 		_chunk->last_use = g_release_cnt;
 	}
@@ -481,45 +500,6 @@ release_chunk (struct chunk* _chunk)
 		g_allocated -= _chunk->size;
 		ASAN_UNPOISON_MEMORY_REGION (_chunk, _chunk->size);
 		munmap (_chunk, _chunk->size);
-	}
-}
-
-/**
- * @brief Сборка мусора
- */
-static void
-chunks_gc (void)
-{
-	//
-	// Сборку мусора делаем только каждый 256-й вызов
-	//
-	if (++g_release_cnt%256)
-		return;
-
-	//
-	// Проходим по всем классам
-	//
-	for (uint32_t i = 0; i < nelem (g_chunk_klasses); ++i)
-	{
-		struct chunk_klass* klass = &g_chunk_klasses[i];
-		if (klass->size < ALMOST_UNLIMITED)
-		{
-			struct chunk* chunk;
-			struct chunk* tvar;
-			TAILQ_FOREACH_REVERSE_SAFE (chunk, &klass->chunks, chunk_list, link, tvar)
-			{
-				if ((g_release_cnt - chunk->last_use) < PALLOC_CHUNK_TTL)
-					break;
-
-				TAILQ_REMOVE (&klass->chunks, chunk, link);
-				assert (klass->chunks_cnt > 0);
-				--klass->chunks_cnt;
-
-				g_allocated -= chunk->size;
-				ASAN_UNPOISON_MEMORY_REGION (chunk, chunk->size);
-				munmap (chunk, chunk->size);
-			}
-		}
 	}
 }
 
@@ -550,7 +530,7 @@ release_chunks (struct chunk_list* _chunks)
 	//
 	// Собираем мусор
 	//
-	chunks_gc ();
+	palloc_gc ();
 }
 
 /**
@@ -667,6 +647,7 @@ prealloc (struct palloc_pool* _pool, void* _ptr, size_t _osize, size_t _nsize)
 		{
 			chunk->brk = _ptr + nsize;
 			assert (ALIGN_LO (chunk->brk, PALLOC_ALIGN) == chunk->brk);
+			g_allocated_used -= osize - nsize;
 
 			ASAN_UNPOISON_MEMORY_REGION (_ptr, osize);
 			memcpy (_ptr + nsize - sizeof (g_red_zone), g_red_zone, sizeof (g_red_zone));
@@ -680,6 +661,7 @@ prealloc (struct palloc_pool* _pool, void* _ptr, size_t _osize, size_t _nsize)
 	{
 		chunk->brk = _ptr + nsize;
 		assert (ALIGN_LO (chunk->brk, PALLOC_ALIGN) == chunk->brk);
+		g_allocated_used += nsize - osize;
 
 		ASAN_UNPOISON_MEMORY_REGION (_ptr, nsize);
 		memcpy (_ptr + nsize - sizeof (g_red_zone), g_red_zone, sizeof (g_red_zone));
@@ -865,12 +847,8 @@ pchunk_alloc (size_t _size)
 		//
 		// Весь чанк отдаём пользователю
 		//
-		void* p = chunk->brk;
-
-		ASAN_UNPOISON_MEMORY_REGION (chunk->brk, chunk_free (chunk));
-		chunk->brk += chunk_free (chunk);
-		memcpy (chunk->brk - sizeof (g_red_zone), g_red_zone, sizeof (g_red_zone));
-		ASAN_POISON_MEMORY_REGION (chunk->brk - sizeof (g_red_zone), sizeof (g_red_zone));
+		void* p = chunk_alloc (chunk, chunk_free (chunk) - sizeof (g_red_zone));
+		assert (p);
 
 		TAILQ_INSERT_TAIL (&g_chunks, chunk, link);
 		return p;
@@ -912,7 +890,44 @@ pchunk_free (void* _ptr)
 	//
 	// Собираем мусор
 	//
-	chunks_gc ();
+	palloc_gc ();
+}
+
+void
+palloc_gc (void)
+{
+	//
+	// Сборку мусора делаем только каждый 1024-й вызов
+	//
+	if (++g_release_cnt%1024)
+		return;
+
+	//
+	// Проходим по всем классам
+	//
+	for (uint32_t i = 0; i < nelem (g_chunk_klasses); ++i)
+	{
+		struct chunk_klass* klass = &g_chunk_klasses[i];
+		if (klass->size < ALMOST_UNLIMITED)
+		{
+			struct chunk* chunk;
+			struct chunk* tvar;
+			TAILQ_FOREACH_REVERSE_SAFE (chunk, &klass->chunks, chunk_list, link, tvar)
+			{
+				if ((g_release_cnt - chunk->last_use) < PALLOC_CHUNK_TTL)
+					break;
+
+				TAILQ_REMOVE (&klass->chunks, chunk, link);
+				assert (klass->chunks_cnt > 0);
+				--klass->chunks_cnt;
+
+				g_allocated_unused -= chunk->size;
+				g_allocated -= chunk->size;
+				ASAN_UNPOISON_MEMORY_REGION (chunk, chunk->size);
+				munmap (chunk, chunk->size);
+			}
+		}
+	}
 }
 
 void
@@ -939,6 +954,18 @@ palloc_unmap_unused (void)
 	}
 }
 
+void
+palloc_total (size_t* _arena, size_t* _allocated, size_t* _used)
+{
+	assert (_arena);
+	assert (_allocated);
+	assert (_used);
+
+	*_arena     = g_allocated;
+	*_allocated = g_allocated - g_allocated_unused;
+	*_used      = g_allocated_used;
+}
+
 #ifdef OCTOPUS
 void
 palloc_info (struct vbuf* _out)
@@ -946,7 +973,17 @@ palloc_info (struct vbuf* _out)
 	size_t chunks[nelem (g_chunk_klasses)];
 
 	vbuf_printf (_out, "palloc:" CRLF);
-	vbuf_printf (_out, "  allocated: %zu" CRLF, g_allocated);
+	vbuf_printf (_out, "  arena: %zu"CRLF, g_allocated);
+	if (g_allocated > 0)
+	{
+		vbuf_printf (_out, "  arena_used: %f"CRLF, 100.0*(double)(g_allocated - g_allocated_unused)/g_allocated);
+		vbuf_printf (_out, "  used: %f"      CRLF, 100.0*(double)g_allocated_used/g_allocated);
+	}
+	else
+	{
+		vbuf_printf (_out, "  arena_used: %f"CRLF, 0.0);
+		vbuf_printf (_out, "  used: %f"      CRLF, 0.0);
+	}
 	vbuf_printf (_out, "  page_size: %zu" CRLF, g_pagesize);
 	vbuf_printf (_out, "  head_size: %zu" CRLF, sizeof (struct chunk));
 	vbuf_printf (_out, "  redz_size: %zu" CRLF, sizeof (g_red_zone));
@@ -1031,6 +1068,19 @@ palloc_info (struct vbuf* _out)
 							 klass->size, chunks[i]);
 			}
 		}
+	}
+}
+
+void
+palloc_report (int _base, void* _data _unused_)
+{
+	assert (_base >= 0);
+
+	stat_gauge_named (_base, "palloc.arena", 12, (double)g_allocated);
+	if (g_allocated > 0)
+	{
+		stat_gauge_named (_base, "palloc.arena_used", 17, 100.0*(double)(g_allocated - g_allocated_unused)/g_allocated);
+		stat_gauge_named (_base, "palloc.used"      , 11, 100.0*(double)g_allocated_used/g_allocated);
 	}
 }
 
