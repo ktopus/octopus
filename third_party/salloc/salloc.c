@@ -1400,8 +1400,8 @@ salloc_info (struct vbuf* _out)
 			if (g_arena[i].inited)
 			{
 				arena      += g_arena[i].size;
-				arena_used += g_arena[i].used - g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE;
-				item_used += g_arena[i].item_used;
+				arena_used += g_arena[i].used - (size_t)g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE;
+				item_used  += g_arena[i].item_used;
 			}
 		}
 		vbuf_printf (_out, "  arena: %zu" CRLF, arena);
@@ -1435,8 +1435,8 @@ salloc_info (struct vbuf* _out)
 			double items_used = 0.0;
 			if (g_arena[i].size > 0)
 			{
-				arena_used = 100.0*(double)(g_arena[i].used - g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE)/g_arena[i].size;
-				items_used = 100.0*(double)g_arena[i].item_used/g_arena[i].size;
+				arena_used = 100.0*((double)(g_arena[i].used - (size_t)g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE))/g_arena[i].size;
+				items_used = 100.0*((double)g_arena[i].item_used)/g_arena[i].size;
 			}
 
 			vbuf_printf (_out, "    - { type: %s, size: %zu, free_slabs: %i, arena_used: %.2f, items_used: %.2f }" CRLF,
