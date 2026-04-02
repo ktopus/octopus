@@ -83,6 +83,12 @@ twl_realloc (void* _old, size_t _nsize)
 		//        страницы и размера элемента в данном кэще. Так хоть память
 		//        не жрётся
 		//
+		// А может никакой ошибки нет и здесь сами себя перехитрили создавая
+		// под каждый размер страницы свой кэш. Можно попробовать переделать
+		// функцию realloc, чтобы она возвращала не только страницу, но и её
+		// полезный размер. Тогда вызывающий код мог бы использовать всё место
+		// под страницу и эффективность использования памяти выросло бы
+		//
 		if (_nsize <= twl_slabs[i]->item_size)
 		{
 			cache = twl_slabs[i];
@@ -98,7 +104,7 @@ twl_realloc (void* _old, size_t _nsize)
 		//
 		// Создаём новый кэш
 		//
-		cache = xmalloc (sizeof (struct salloc_cache));
+		cache = xcalloc (1, sizeof (struct salloc_cache));
 		salloc_cache_init (cache, _nsize, SALLOC_ARENA_GROW, "twl_common");
 
 		//
@@ -161,7 +167,7 @@ twl_compact_realloc (void* _old, size_t _nsize)
 		assert (twltree_compact_conf.page_sizes_n != 0);
 
 		twl_compact_slabs = xcalloc (twltree_compact_conf.page_sizes_n, sizeof (*twl_compact_slabs));
-		for (u_int32_t i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
+		for (u32 i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
 		{
 			salloc_cache_init (&twl_compact_slabs[i],
 								twltree_page_header_size () + sizeof (tnt_ptr)*twltree_compact_conf.page_sizes[i],
@@ -176,15 +182,7 @@ twl_compact_realloc (void* _old, size_t _nsize)
 	for (u32 i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
 	{
 		//
-		// FIXME: где-то в twltree.c ошибка с вычислением размера страницы и
-		//        поэтому если здесь оставить всё, как было раньше, то
-		//        генерируется несколько наборов кэшей, немного отличающихся
-		//        размерами и дико выжирается память под grow арену если не
-		//        очень удачно подобраны коэфициенты. Надо разбираться. Пока
-		//        просто маскируем эту ошибку с помощью поиска подходящего
-		//        кэша по всему списку не упираясь в идеальное совпадение
-		//        страницы и размера элемента в данном кэще. Так хоть память
-		//        не жрётся
+		// См. комментарий к подбору кэша для страницы в функции twl_realloc
 		//
 		if (_nsize <= twl_compact_slabs[i].item_size)
 		{
