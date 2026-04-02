@@ -52,15 +52,19 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 	struct salloc_cache *cache = NULL;
 	for (i = 0; i < nih_slabs_n; ++i)
 	{
+		//
+		// FIXME: по образу и подобию twltree.m. Но здесь это вроде изначально
+		//        работало, но всё равно надо разобраться
+		//
 		if (_nsize <= nih_slabs[i]->item_size)
 		{
 			cache = nih_slabs[i];
 			break;
 		}
-		else if (_nsize > nih_slabs[i]->item_size)
-		{
-			break;
-		}
+		// else if (_nsize > nih_slabs[i]->item_size)
+		// {
+		// 	break;
+		// }
 	}
 
 	if (!cache)

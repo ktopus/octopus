@@ -87,10 +87,10 @@ twl_realloc (void* _old, size_t _nsize)
 			cache = twl_slabs[i];
 			break;
 		}
-		else if (_nsize > twl_slabs[i]->item_size)
-		{
-			break;
-		}
+		// else if (_nsize > twl_slabs[i]->item_size)
+		// {
+		// 	break;
+		// }
 	}
 
 	//
