@@ -1439,7 +1439,7 @@ salloc_info (struct vbuf* _out)
 				items_used = 100.0*(double)g_arena[i].item_used/g_arena[i].size;
 			}
 
-			vbuf_printf (_out, "    - { type: %s, size: %zu, free_slabs: %i, arena_used: %f, items_used: %.2f }" CRLF,
+			vbuf_printf (_out, "    - { type: %s, size: %zu, free_slabs: %i, arena_used: %.2f, items_used: %.2f }" CRLF,
 				salloc_arena_type (&g_arena[i]), g_arena[i].size, g_arena[i].free_slabs_cnt, arena_used, items_used);
 		}
 	}

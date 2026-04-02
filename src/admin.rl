@@ -136,13 +136,13 @@ malloc_infov (struct vbuf* _out)
 	vbuf_printf (_out, "  arena: %zu"CRLF, (size_t)m.arena);
 	if (m.arena > 0)
 	{
-		vbuf_printf (_out, "  arena_used: %f"CRLF, 100.0*(double)m.uordblks/m.arena);
-		vbuf_printf (_out, "  used: %f"      CRLF, 100.0*(double)(m.uordblks - m.fordblks)/m.arena);
+		vbuf_printf (_out, "  arena_used: %.2f"CRLF, 100.0*(double)m.uordblks/m.arena);
+		vbuf_printf (_out, "  used: %.2f"      CRLF, 100.0*(double)(m.uordblks - m.fordblks)/m.arena);
 	}
 	else
 	{
-		vbuf_printf (_out, "  arena_used: %f"CRLF, 0.0);
-		vbuf_printf (_out, "  used: %f"      CRLF, 0.0);
+		vbuf_printf (_out, "  arena_used: %.2f"CRLF, 0.0);
+		vbuf_printf (_out, "  used: %f.2"      CRLF, 0.0);
 	}
 
 	//vbuf_printf (_out, "  ordblks: %zu" CRLF, (size_t)m.ordblks);

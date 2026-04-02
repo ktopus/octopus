@@ -951,13 +951,13 @@ palloc_info (struct vbuf* _out)
 	vbuf_printf (_out, "  arena: %zu"CRLF, g_allocated);
 	if (g_allocated > 0)
 	{
-		vbuf_printf (_out, "  arena_used: %f"CRLF, 100.0*(double)(g_allocated - g_allocated_unused)/g_allocated);
-		vbuf_printf (_out, "  used: %f"      CRLF, 100.0*(double)g_allocated_used/g_allocated);
+		vbuf_printf (_out, "  arena_used: %.2f"CRLF, 100.0*(double)(g_allocated - g_allocated_unused)/g_allocated);
+		vbuf_printf (_out, "  used: %.2f"      CRLF, 100.0*(double)g_allocated_used/g_allocated);
 	}
 	else
 	{
-		vbuf_printf (_out, "  arena_used: %f"CRLF, 0.0);
-		vbuf_printf (_out, "  used: %f"      CRLF, 0.0);
+		vbuf_printf (_out, "  arena_used: %.2f"CRLF, 0.0);
+		vbuf_printf (_out, "  used: %.2f"      CRLF, 0.0);
 	}
 	vbuf_printf (_out, "  page_size: %zu" CRLF, g_pagesize);
 	vbuf_printf (_out, "  head_size: %zu" CRLF, sizeof (struct chunk));
