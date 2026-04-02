@@ -868,7 +868,7 @@ mc_o_construct (struct vbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
 	//
 	// Теперь можно зарезервировать достаточно памяти под версию объекта
 	//
-	vbuf_ensure (_out, sizeof (struct MC_Object) + klen + slen + vlen);
+	vbuf_ensure (_out, sizeof (struct MC_Object) + klen + slen + vlen + 1);
 
 	//
 	// Добавляем и инициализируем заголовок версии объекта
@@ -1325,8 +1325,9 @@ memcached_write (const struct MC_Config* _config, struct MC_Object* _o, i8 _nove
 	MC_ADD_DUP (_config, NULL, _wbuf, mc_o_sfx (_o), _o->slen);
 	if (_nover < 0)
 	{
+		char bmem[512];
 		struct vbuf b;
-		vbuf_rwpool (&b, fiber->pool);
+		vbuf_rwfixed (&b, bmem, sizeof (bmem));
 		vbuf_printf (&b, " %"PRIu64, _o->version);
 
 		//
@@ -1916,8 +1917,8 @@ memcached_gets_op_merge (u16 _ocount, struct MC_OP* _ops0, struct MC_OP* _ops)
 				if (memcmp (&_ops0[i], &_ops[i], sizeof (_ops[i])) != 0)
 				{
 					struct vbuf boo;
-					vbuf_rwpool (&boo, fiber->pool);
 					struct vbuf bno;
+					vbuf_rwpool (&boo, fiber->pool);
 					vbuf_rwpool (&bno, fiber->pool);
 
 					mc_op_print (&boo, &_ops0[i]);
@@ -2978,7 +2979,7 @@ memcached_store_remote (const struct MC_Config* _config, u16 _sid, u16 _ocount, 
 		if (!vbuf_enough (&b, blen + 1))
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't allocate buffer with "
 													   "%"PRIu16" bytes long", blen + 1);
-		vbuf_ensure (&b, blen);
+		vbuf_ensure (&b, blen + 1);
 	}
 
 	//
