@@ -641,8 +641,9 @@ luaT_box_truncate0 (lua_State* _L)
 	//
 	// Пакуем параметры команды в буфер
 	//
+	char bufmem[2*sizeof (u32)];
 	struct vbuf buf;
-	vbuf_rwpool (&buf, fiber->pool);
+	vbuf_rwfixed (&buf, bufmem, sizeof (bufmem));
 	vbuf_write_u32 (&buf, n);
 	vbuf_write_u32 (&buf, 0);
 
@@ -659,8 +660,8 @@ luaT_box_truncate0 (lua_State* _L)
 		//
 		// Подготавливаемся к выполнению мета-команды
 		//
-		// Данные передаём через временный буфер, так как нам потребуется
-		// ещё записать эти данные в журнал
+		// Данные в prepare передаём через временный буфер, так как нам
+		// потребуется ещё записать эти данные в журнал
 		//
 		struct vbuf rbuf;
 		vbuf_ro (&rbuf, buf.ptr, vbuf_len (&buf));

@@ -54,5 +54,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:key fields count doesn't match primary key cardinality at:mod/box/op.m[1054]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:key fields count doesn't match primary key cardinality at:mod/box/op.m[1058]
 

@@ -788,7 +788,9 @@ field_len (const struct vbuf* _buf)
 /**
  * @brief Заменить заданную часть буфера заданным блоком
  *
- * @param[inout] _buf буфер, в котором должна быть замещена часть
+ * @param[inout] _buf буфер, который изначально содержит данные записи, в
+ *                    которых должна быть замещена часть и на выходе содержит
+ *                    новую версию записи
  * @param[in] _args аргументы операции
  * @param[in] _size размер аргументов операции
  *
@@ -979,14 +981,14 @@ do_field_splice (struct vbuf* _buf, const void* _args, u32 _size)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "do_field_splice: list_size is too long");
 
 	//
-	// Новый буфер распределяем в пуле памяти текущей нити
+	// Буфер для создания новой версии объекта
 	//
 	struct vbuf buf_new;
 	vbuf_rwpool (&buf_new, fiber->pool);
 
 	//
-	// Добавляем в новый буфер часть входного буфера от его начала до начала вырезаемой
-	// части
+	// Добавляем в новый буфер часть входного буфера от его начала до начала
+	// вырезаемой части
 	//
 	vbuf_append (&buf_new, _buf->ptr, noffset);
 	//
@@ -994,9 +996,11 @@ do_field_splice (struct vbuf* _buf, const void* _args, u32 _size)
 	//
 	vbuf_append (&buf_new, fdata, data_size);
 	//
-	// Добавляем в новый буфер хвост входного буфера после вырезаемой части и до его конца
+	// Добавляем в новый буфер хвост входного буфера после вырезаемой части
+	// и до его конца
 	//
-	vbuf_append (&buf_new, _buf->ptr + noffset + nlength, vbuf_len (_buf) - (noffset + nlength));
+	vbuf_append (&buf_new, _buf->ptr + noffset + nlength,
+				 vbuf_len (_buf) - (noffset + nlength));
 
 	//
 	// Изменение размера буфера
@@ -1998,6 +2002,7 @@ txn_stat_cpu (struct box_txn* _txn)
 			//
 			struct vbuf name;
 			vbuf_rwpool (&name, fiber->pool);
+			vbuf_ensure (&name, 4 + _txn->namelen + 4 + 1);
 			vbuf_append_lit (&name, "TXN:");
 			vbuf_append (&name, _txn->name, _txn->namelen);
 			vbuf_append_lit (&name, ":cpu");
@@ -2358,7 +2363,7 @@ box_submit (struct box_txn* _txn)
 		// Проверяем, что в буфере хватит места под заголовок tlv-структуры
 		// для мультиоперации
 		//
-		if (!vbuf_enough (&buf, sizeof (struct tlv)))
+		if (!vbuf_enough (&buf, sizeof (struct tlv) + 1))
 			return -1;
 
 		//
@@ -2381,7 +2386,7 @@ box_submit (struct box_txn* _txn)
 				// Проверяем, что в буфере хватит места под заголовок tlv-структуры,
 				// код операции и данные операции
 				//
-				if (!vbuf_enough (&buf, sizeof (struct tlv) + sizeof (bop->op) + bop->data_len))
+				if (!vbuf_enough (&buf, sizeof (struct tlv) + sizeof (bop->op) + bop->data_len + 1))
 					return -1;
 
 				//
@@ -2554,6 +2559,8 @@ box_proc_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data 
 	vbuf_rwpool (&txnname, fiber->pool);
 	if (cfg.box_extended_stat != 0)
 	{
+		vbuf_ensure (&txnname, sizeof ("EXEC_LUA") + len + 1);
+
 		//
 		// Имя статистической переменной
 		//
@@ -2582,6 +2589,11 @@ box_proc_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data 
 	struct box_txn* txn = box_txn_alloc (_request->shard_id, txnname.ptr, false);
 	if (!txn)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is not a Box or can't start transaction");
+
+	//
+	// Статистика в целом по шарду
+	//
+	box_stat_sum (txn->box, _request->msg_code, 1);
 
 	//
 	// Из-за того, что функция box_txn_alloc может вызываться из LUA-скриптов,
@@ -2614,13 +2626,6 @@ box_proc_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data 
 		box_rollback (txn);
 		@throw;
 	}
-	@finally
-	{
-		//
-		// Общее количество вызовов LUA-процедур
-		//
-		box_stat_sum (txn->box, _request->msg_code, 1);
-	}
 }
 #endif
 
@@ -2636,6 +2641,11 @@ box_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data _unus
 	struct box_txn* txn = box_txn_alloc (_request->shard_id, box_op_name (_request->msg_code), false);
 	if (!txn)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is not a Box or can't start transaction");
+
+	//
+	// Статистика в целом по шарду
+	//
+	box_stat_sum (txn->box, _request->msg_code, 1);
 
 	//
 	// Весь остальной блок выполняем в try, так как нужно корректно очистить
@@ -2789,6 +2799,7 @@ box_select_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _dat
 		box_stat_sum       (box, _request->msg_code, 1     );
 		box_stat_aggregate (box, SELECT_KEYS       , kcount);
 		box_stat_aggregate (box, SELECT_TUPLES     , tcount);
+
 		//
 		// Статистика по индексу для выборки
 		//
