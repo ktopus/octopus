@@ -169,6 +169,8 @@ AS_IF([test $ac_cv_sizeof_off_t -ne 8 -a $ac_cv_sizeof_off_t -ne 4],
 # Checks for required library functions.
 AC_FUNC_ALLOCA
 AC_CHECK_FUNCS([setproctitle sigaltstack prctl fdatasync posix_fadvise sync_file_range madvise sysconf memrchr recvmmsg])
+# info about heap usage
+AC_CHECK_FUNCS([mallinfo2])
 # mod_try_xdata
 AC_CHECK_FUNCS([fallocate posix_fallocate])
 # for ptr_hash
@@ -184,7 +186,6 @@ dnl MacOS X 10.7 has fdatasync but does not declare it.
 AC_CHECK_DECLS_ONCE([fdatasync])
 
 # checks for compiler characteristics
-
 AC_DEFUN([AC_CC_FLAG_CHECK], [
   AC_REQUIRE([AC_PROG_CC])
   AC_MSG_CHECKING([whether the _AC_LANG compiler accepts the $1 flag])

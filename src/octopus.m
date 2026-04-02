@@ -1118,9 +1118,13 @@ malloc_report (int _base, void* _data _unused_)
 {
 	assert (_base >= 0);
 
+#if HAVE_MALLINFO2
 	struct mallinfo2 m = mallinfo2 ();
+#else
+	struct mallinfo m = mallinfo ();
+#endif
 
-	stat_gauge_named (_base, "malloc.arena", 12, m.arena);
+	stat_gauge_named (_base, "malloc.arena", 12, (size_t)m.arena);
 	if (m.arena > 0)
 	{
 		stat_gauge_named (_base, "malloc.arena_used", 17, 100.0*m.uordblks/m.arena);

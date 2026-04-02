@@ -126,10 +126,14 @@ malloc_infov (struct vbuf* _out)
 {
 	assert (_out);
 
+#if HAVE_MALLINFO2
 	struct mallinfo2 m = mallinfo2 ();
+#else
+	struct mallinfo m = mallinfo ();
+#endif
 
 	vbuf_printf (_out, "malloc:" CRLF);
-	vbuf_printf (_out, "  arena: %zu"CRLF, m.arena);
+	vbuf_printf (_out, "  arena: %zu"CRLF, (size_t)m.arena);
 	if (m.arena > 0)
 	{
 		vbuf_printf (_out, "  arena_used: %f"CRLF, 100.0*(double)m.uordblks/m.arena);
@@ -141,15 +145,15 @@ malloc_infov (struct vbuf* _out)
 		vbuf_printf (_out, "  used: %f"      CRLF, 0.0);
 	}
 
-	//vbuf_printf (_out, "  ordblks: %zu" CRLF, m.ordblks);
-	//vbuf_printf (_out, "  smblks: %zu"  CRLF, m.smblks);
-	//vbuf_printf (_out, "  hblks: %zu"   CRLF, m.hblks);
-	//vbuf_printf (_out, "  hblkhd: %zu"  CRLF, m.hblkhd);
-	//vbuf_printf (_out, "  usmblks: %zu" CRLF, m.usmblks);
-	//vbuf_printf (_out, "  fsmblks: %zu" CRLF, m.fsmblks);
-	//vbuf_printf (_out, "  uordblks: %zu"CRLF, m.uordblks);
-	//vbuf_printf (_out, "  fordblks: %zu"CRLF, m.fordblks);
-	//vbuf_printf (_out, "  keepcost: %zu"CRLF, m.keepcost);
+	//vbuf_printf (_out, "  ordblks: %zu" CRLF, (size_t)m.ordblks);
+	//vbuf_printf (_out, "  smblks: %zu"  CRLF, (size_t)m.smblks);
+	//vbuf_printf (_out, "  hblks: %zu"   CRLF, (size_t)m.hblks);
+	//vbuf_printf (_out, "  hblkhd: %zu"  CRLF, (size_t)m.hblkhd);
+	//vbuf_printf (_out, "  usmblks: %zu" CRLF, (size_t)m.usmblks);
+	//vbuf_printf (_out, "  fsmblks: %zu" CRLF, (size_t)m.fsmblks);
+	//vbuf_printf (_out, "  uordblks: %zu"CRLF, (size_t)m.uordblks);
+	//vbuf_printf (_out, "  fordblks: %zu"CRLF, (size_t)m.fordblks);
+	//vbuf_printf (_out, "  keepcost: %zu"CRLF, (size_t)m.keepcost);
 }
 
 #if CFG_lua_path

@@ -1272,7 +1272,11 @@ rcvr_info_brief (struct vbuf* _out)
 	size_t palloc_used;
 	palloc_total (&palloc_arena, &palloc_allocated, &palloc_used);
 
+#if HAVE_MALLINFO2
 	struct mallinfo2 m = mallinfo2 ();
+#else
+	struct mallinfo m = mallinfo ();
+#endif
 
 	vbuf_printf (_out, "info:"CRLF);
 	vbuf_printf (_out, "%sversion: '%s'"         CRLF, ind, octopus_version ());
@@ -1289,9 +1293,9 @@ rcvr_info_brief (struct vbuf* _out)
 	vbuf_printf (_out, "%spalloc_arena: %zu"     CRLF, ind, palloc_arena);
 	vbuf_printf (_out, "%spalloc_allocated: %zu" CRLF, ind, palloc_allocated);
 	vbuf_printf (_out, "%spalloc_used: %zu"      CRLF, ind, palloc_used);
-	vbuf_printf (_out, "%smalloc_arena: %zu"     CRLF, ind, m.arena);
-	vbuf_printf (_out, "%smalloc_allocated: %zu" CRLF, ind, m.uordblks);
-	vbuf_printf (_out, "%smalloc_used: %zu"      CRLF, ind, m.uordblks - m.fordblks);
+	vbuf_printf (_out, "%smalloc_arena: %zu"     CRLF, ind, (size_t)m.arena);
+	vbuf_printf (_out, "%smalloc_allocated: %zu" CRLF, ind, (size_t)m.uordblks);
+	vbuf_printf (_out, "%smalloc_used: %zu"      CRLF, ind, (size_t)m.uordblks - m.fordblks);
 	vbuf_printf (_out, "%swlog_writer: %"PRIi32  CRLF, ind, rcvr_wlog () ? [rcvr_wlog () pid] : -1);
 	vbuf_printf (_out, "%smode: '%s'"            CRLF, ind, rcvr_mode_a (rcvr_mode ()));
 	vbuf_printf (_out, "%sbeholder: %"PRIi32     CRLF, ind, beholder_is_run ());
