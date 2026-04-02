@@ -48,35 +48,28 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 		return NULL;
 	}
 
-	int i;
+	//
+	// FIXME: по образу и подобию twltree.m. Но здесь это вроде изначально
+	//        и старый код работал, но всё равно для гарантии поменя и надо
+	//        разбираться
+	//
 	struct salloc_cache *cache = NULL;
-	for (i = 0; i < nih_slabs_n; ++i)
+	for (int i = 0; i < nih_slabs_n; ++i)
 	{
-		//
-		// FIXME: по образу и подобию twltree.m. Но здесь это вроде изначально
-		//        работало, но всё равно надо разобраться
-		//
 		if (_nsize <= nih_slabs[i]->item_size)
 		{
 			cache = nih_slabs[i];
 			break;
 		}
-		// else if (_nsize > nih_slabs[i]->item_size)
-		// {
-		// 	break;
-		// }
 	}
 
 	if (!cache)
 	{
-		cache = xmalloc (sizeof (struct salloc_cache));
+		cache = xcalloc (1, sizeof (struct salloc_cache));
 		salloc_cache_init (cache, _nsize, SALLOC_ARENA_GROW, "nih_tree");
 
 		nih_slabs = xrealloc (nih_slabs, sizeof (nih_slabs[0])*(nih_slabs_n + 1));
-		memmove (nih_slabs + i + 1, nih_slabs + i, sizeof(nih_slabs[0])*(nih_slabs_n - i));
-		nih_slabs[i] = cache;
-
-		++nih_slabs_n;
+		nih_slabs[nih_slabs_n++] = cache;
 	}
 
 	void* new = salloc_cache_alloc (cache);
