@@ -52,7 +52,7 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 	struct salloc_cache *cache = NULL;
 	for (i = 0; i < nih_slabs_n; ++i)
 	{
-		if (_nsize == nih_slabs[i]->item_size)
+		if (_nsize <= nih_slabs[i]->item_size)
 		{
 			cache = nih_slabs[i];
 			break;

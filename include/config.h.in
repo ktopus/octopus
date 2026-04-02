@@ -94,6 +94,9 @@
 /* Define to 1 if PAGE_SIZE provided */
 #undef HAVE_PAGE_SIZE
 
+/* Define to 1 if MADV_HUGEPAGE provided */
+#undef HAVE_MADV_HUGEPAGE
+
 /* Define to 1 if you have the `poll' function. */
 #undef HAVE_POLL
 

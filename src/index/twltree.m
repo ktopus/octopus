@@ -35,7 +35,7 @@ static struct twltree_conf_t twltree_fast_conf = {
 	.tuple_key_cmp         = twl_index_key_cmp,
 	.index_key_cmp         = NULL,
 	.page_sizes            = NULL,
-	.page_sizes_n          = 0,
+	.page_sizes_n          = 0
 };
 
 static struct twltree_conf_t twltree_compact_conf = {
@@ -44,7 +44,7 @@ static struct twltree_conf_t twltree_compact_conf = {
 	.tuple_key_cmp         = NULL,
 	.index_key_cmp         = twl_index_key_cmp,
 	.page_sizes            = NULL,
-	.page_sizes_n          = 0,
+	.page_sizes_n          = 0
 };
 
 /**
@@ -74,7 +74,7 @@ twl_realloc (void* _old, size_t _nsize)
 	struct salloc_cache* cache = NULL;
 	for (i = 0; i < twl_slabs_n; ++i)
 	{
-		if (_nsize == twl_slabs[i]->item_size)
+		if (_nsize <= twl_slabs[i]->item_size)
 		{
 			cache = twl_slabs[i];
 			break;
@@ -168,7 +168,7 @@ twl_compact_realloc (void* _old, size_t _nsize)
 	void* new = NULL;
 	for (u_int32_t i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
 	{
-		if (_nsize == twl_compact_slabs[i].item_size)
+		if (_nsize <= twl_compact_slabs[i].item_size)
 		{
 			new = salloc_cache_alloc (&twl_compact_slabs[i]);
 			if (!new)

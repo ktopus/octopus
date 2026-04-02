@@ -694,10 +694,15 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 		//
 		if (_hugepage)
 		{
+#if HAVE_MADV_HUGEPAGE
 			if (madvise (g_fixed_arena->base, g_fixed_arena->size, MADV_HUGEPAGE) != 0)
-				say_warn ("%s: can't enable hugepage support for fixed_arena", __func__);
+				say_warn ("can't enable hugepage support for fixed_arena");
 			else
 				say_info ("slab allocator enable HUGEPAGE for fixed_arena");
+#else
+			panic ("%s: MADV_HUGEPAGE is not supported on this system, disable "
+				   "slab_arena_hugepage", __func__);
+#endif
 		}
 #endif
 	}

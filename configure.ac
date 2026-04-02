@@ -181,6 +181,7 @@ AC_CHECK_DECL(TCP_KEEPIDLE, AC_DEFINE(HAVE_TCP_KEEPIDLE, 1, [Define to 1 if sets
           [], [[#include <sys/socket.h>]
 [#include <netinet/in.h>]
 [#include <netinet/tcp.h>]])
+AC_CHECK_DECL(MADV_HUGEPAGE, [AC_DEFINE(HAVE_MADV_HUGEPAGE, 1, [Define to 1 if MADV_HUGEPAGE provided])], [], [[#include <sys/mman.h>]])
 
 dnl MacOS X 10.7 has fdatasync but does not declare it.
 AC_CHECK_DECLS_ONCE([fdatasync])
