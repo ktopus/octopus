@@ -187,7 +187,8 @@ vbuf_enlarge_chunk (struct vbuf* _b, int _add)
 			//
 			// Если уменьшить размер чанка под буфер с выполнением условия
 			// по свободному месту не получается, то просто дефрагментируем
-			// буфер, свободного места там достаточно
+			// буфер, свободного места в нём достаточно и распределять новый
+			// чанк нет необходимости
 			//
 			if (_b->mem && pchunk_sameklass (_b->mem, len + _b->free + _add))
 			{
@@ -307,6 +308,17 @@ vbuf_enlarge_fixed (struct vbuf* _b, int _add)
 }
 
 void
+vbuf_ro (struct vbuf* _b, const void* _data, int _len)
+{
+	assert (_b);
+	assert (_data || (!_data && (_len == 0)));
+
+	bzero (_b, sizeof (*_b));
+	_b->ptr = (void*)_data;
+	_b->end = (void*)_data + _len;
+}
+
+void
 vbuf_rwpool (struct vbuf* _b, struct palloc_pool* _pool)
 {
 	assert (_b);
@@ -337,17 +349,6 @@ vbuf_rwfixed (struct vbuf* _b, void* _buf, int _size)
 	_b->end = _buf;
 	_b->free = _size;
 	_b->enlarge = vbuf_enlarge_fixed;
-}
-
-void
-vbuf_ro (struct vbuf* _b, const void* _data, int _len)
-{
-	assert (_b);
-	assert (_data || (!_data && (_len == 0)));
-
-	bzero (_b, sizeof (*_b));
-	_b->ptr = (void*)_data;
-	_b->end = (void*)_data + _len;
 }
 
 void

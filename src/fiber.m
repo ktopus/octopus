@@ -876,7 +876,7 @@ fiber_zombificate (struct Fiber* _f)
 	//
 	// Чистим и удаляем пул памяти нити
 	//
-	palloc_destroy_pool (_f->pool);
+	palloc_pool_destroy (_f->pool);
 	_f->pool = NULL;
 
 	//
@@ -1024,7 +1024,7 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	//
 	assert (!new->pool);
 	struct palloc_config pool_cfg = { .name = (new->name = _name) };
-	new->pool = palloc_create_pool (pool_cfg);
+	new->pool = palloc_pool_create (pool_cfg);
 
 	//
 	// Назначаем идентификатор нити
@@ -1679,7 +1679,7 @@ fiber_init (const char* _sched_name)
 	sched->fid  = 1;
 	sched->name = _sched_name ?: "sched";
 	struct palloc_config pool_cfg = { .name = sched->name };
-	sched->pool = palloc_create_pool (pool_cfg);
+	sched->pool = palloc_pool_create (pool_cfg);
 
 	//
 	// Идентификаторы остальных нитей начинаются с 101

@@ -1237,7 +1237,7 @@ stat_register_any (char const* _bname, stat_cb _cb, void* _cbdata,
 	//
 	// Пул памяти для блока
 	//
-	sb->pool = palloc_create_pool (g_stat_pool_cfg);
+	sb->pool = palloc_pool_create (g_stat_pool_cfg);
 
 	//
 	// Имя блока распределяем в его пуле памяти
@@ -1352,7 +1352,7 @@ stat_unregister (int _base)
 	//
 	// Удаляем пул памяти вместе со всей распределённой в нём памятью
 	//
-	palloc_destroy_pool (sb->pool);
+	palloc_pool_destroy (sb->pool);
 	sb->pool = NULL;
 
 	//

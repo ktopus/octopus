@@ -1848,22 +1848,22 @@ reader_remote_encode_wstate (WLogReaderRemote* _self, struct vbuf* _out)
 		//
 		// Если размер данных, требуемых для передачи всего массива scn меньше,
 		// чем размер данных, требуемых для передачи массива пар {sid, scn},
-		// то отправляем весь массив
+		// то отправляем весь массив (+1 из-за использования vbuf_append)
 		//
 		if (sizeof (wstate->scn) <= (scount*(sizeof (u16) + sizeof (u64))))
 		{
-			vbuf_ensure (_out, sizeof (u16) + sizeof (wstate->scn));
-
+			vbuf_ensure (_out, sizeof (u16) + sizeof (wstate->scn) + 1);
 			vbuf_write_u16 (_out, MAX_SHARDS);
 			vbuf_append (_out, wstate->scn, sizeof (wstate->scn));
 		}
 		//
 		// Если более компактным будет отправить пары {sid, scn}
 		//
+		// Поскольку здесь vbuf_append не используется, то +1 не нужен
+		//
 		else
 		{
 			vbuf_ensure (_out, sizeof (u16) + scount*(sizeof (u16) + sizeof (u64)));
-
 			vbuf_write_u16 (_out, scount);
 			for (u16 sid = reader_nsid (_self, SHARD_ID_UNDEFINED);
 				 sid < SHARD_ID_UNDEFINED;
@@ -1877,10 +1877,9 @@ reader_remote_encode_wstate (WLogReaderRemote* _self, struct vbuf* _out)
 		return SHARD_ID_UNDEFINED;
 	}
 
-	assert ("no shards, connection may be only closed" && false);
+	assert ("no shards, nothing to load" && false);
 	return SHARD_ID_UNDEFINED;
 }
-
 
 /**
  * @brief Загрузка данных для протокола версии 3
@@ -1898,6 +1897,13 @@ reader_remote_handshake_v3 (WLogReaderRemote* _self)
 
 	//
 	// Упаковываем состояние загрузчика для запроса
+	//
+	// Не смотря на то, что здесь заранее известен максимальный размер буфера
+	// используем fiber->pool, так как в большинстве своём размер итогового
+	// запроса будет очень маленьким, а распределить максимальный размер на
+	// стеке не получается, так как его не хватает (8 + 2 + 4096*8 + 1 = 32779)
+	// и увеличивать только ради этого места размер стека в oc_coro_create
+	// свыше 32Кбайт не хочется
 	//
 	struct vbuf wstate;
 	vbuf_rwpool (&wstate, fiber->pool);

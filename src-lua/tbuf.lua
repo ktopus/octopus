@@ -227,7 +227,7 @@ local __tbuf_op = {
 	-- невалидным.
 	--
 	need = function (_self, _xbytes)
-		return ffi.C.vbuf_append (_self, NULL, _xbytes);
+		return ffi.C.vbuf_append (_self, nil, _xbytes);
 	end,
 
 	--
@@ -282,7 +282,7 @@ local __tbuf_op = {
 	--
 	u64 = function (_self, _i)
 		if type (_i) == "string" then
-			_i = ffi.C.strtoull (_i, NULL, 10)
+			_i = ffi.C.strtoull (_i, nil, 10)
 		end
 
 		ffi.C.vbuf_write_u64 (_self, _i)
@@ -314,7 +314,7 @@ local __tbuf_op = {
 	--
 	i64 = function (_self, _i)
 		if type (_i) == "string" then
-			_i = ffi.C.strtoll (_i, NULL, 10)
+			_i = ffi.C.strtoll (_i, nil, 10)
 		end
 
 		ffi.C.vbuf_write_i64 (_self, _i)
@@ -372,7 +372,7 @@ local __tbuf_op = {
 	--
 	field_u64 = function (_self, _i)
 		if type (_i) == "string" then
-			_i = ffi.C.strtoull (_i, NULL, 10)
+			_i = ffi.C.strtoull (_i, nil, 10)
 		end
 
 		ffi.C.vbuf_write_fu64 (_self, _i)
@@ -404,7 +404,7 @@ local __tbuf_op = {
 	--
 	field_i64 = function (_self, _i)
 		if type (_i) == "string" then
-			_i = ffi.C.strtoll (_i, NULL, 10)
+			_i = ffi.C.strtoll (_i, nil, 10)
 		end
 
 		ffi.C.vbuf_write_fi64 (_self, _i)
@@ -505,7 +505,7 @@ local __tbuf_op = {
 			_n = _self:len ()
 		end
 
-		return tbuf.ronew (ffi.C.vbuf_read_bytes (_self, _n), _n)
+		return __M.ronew (ffi.C.vbuf_read_bytes (_self, _n), _n)
 	end,
 
 	--
@@ -644,7 +644,7 @@ __M.tbuf_t = ffi.metatype (ffi.typeof ("struct vbuf"), __tbuf_mt)
 __M.tbuf_ptr_t = ffi.typeof ("struct vbuf*")
 
 --
--- Глобальная функция создания нового буфера Read/Only
+-- Глобальная функция создания нового Read/Only буфера
 --
 function __M.ronew (_p, _size)
 	local b = __M.tbuf_t ()
@@ -653,7 +653,7 @@ function __M.ronew (_p, _size)
 end
 
 --
--- Глобальная функция создания нового буфера Read/Write произвольного размера
+-- Глобальная функция создания нового Read/Write буфера произвольного размера
 --
 function __M.rwnew ()
 	local b = __M.tbuf_t ()
@@ -662,7 +662,7 @@ function __M.rwnew ()
 end
 
 --
--- Глобальная функция создания нового буфера Read/Write фиксированного размера
+-- Глобальная функция создания нового Read/Write буфера фиксированного размера
 --
 function __M.fxnew (_p, _size)
 	local b = __M.tbuf_t ()

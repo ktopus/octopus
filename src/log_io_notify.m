@@ -643,7 +643,7 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 			//
 			// Помещаем блок в очередь
 			//
-			vbuf_ensure (&g_block_queue, sizeof (g_buf_len) + g_buf_len);
+			vbuf_ensure (&g_block_queue, sizeof (g_buf_len) + g_buf_len + 1);
 			vbuf_append (&g_block_queue, &g_buf_len, sizeof (g_buf_len));
 			vbuf_append (&g_block_queue, g_buf, g_buf_len);
 

@@ -218,9 +218,9 @@ convert_row_v12_to_v14 (struct vbuf* _b, u16 _type)
 	// во всех!)
 	//
 	if (_type == TAG_TYPE_SNAP)
-		vbuf_ensure (&b, sizeof (struct row_v14) + v12->len);
+		vbuf_ensure (&b, sizeof (struct row_v14) + v12->len + 1);
 	else
-		vbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v12->len);
+		vbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v12->len + 1);
 
 	//
 	// Добавляем заголовок записи в буфер

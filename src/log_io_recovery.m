@@ -739,7 +739,7 @@ rcvr_snapshot_run ()
 			// обратно. Процедура должна завершаться только через _exit
 			//
 			fiber_cleanup_all (true);
-			palloc_unmap_unused ();
+			palloc_gc (true);
 			close_all_xcpt (3, stderrfd, sayfd, xdir_fd (g_snap_dir));
 
 			int fd = open ("/proc/self/oom_score_adj", O_WRONLY);

@@ -864,7 +864,7 @@ raft_print_row (struct vbuf* _out, const struct tnt_module* _m,
 	//
 	// Сразу распределям всю необходимую память
 	//
-	vbuf_ensure (&brow, sizeof (struct row_v14) + 2*sizeof (u64) + _len);
+	vbuf_ensure (&brow, sizeof (struct row_v14) + 2*sizeof (u64) + _len + 1);
 
 	//
 	// Заполняем заголовок записи
@@ -4937,23 +4937,17 @@ raft_run_crc_submit (va_list _ap)
 	//
 	// Блокируем шард для согласования с остальными операциями над ним
 	//
-	// Здесь данная нить прервана быть не может, так как она прерывается только
-	// как воркер в процедуре сохранения записи, поэтому данное исключение здесь
-	// не обрабатываем
+	// Здесь данная нить прервана быть не может, так как она прерывается
+	// только как воркер в процедуре сохранения записи
 	//
 	rlock (rcvr_lock (self->m_id));
 
 	//
 	// Буфер для создания записи о конрольной сумме в журнале
 	//
+	char bufmem[sizeof (scn) + sizeof (run_crc_val) + sizeof (run_crc_mod) + 1];
 	struct vbuf buf;
-	vbuf_rwpool (&buf, fiber->pool);
-
-	//
-	// Сразу резервируем нужный объём памяти, чтобы лишний раз её
-	// не перераспределять
-	//
-	vbuf_ensure (&buf, sizeof (scn) + sizeof (run_crc_val) + sizeof (run_crc_mod));
+	vbuf_rwfixed (&buf, bufmem, sizeof (bufmem));
 
 	//
 	// Добавляем в буфер заданный scn шарда (до него просчитана

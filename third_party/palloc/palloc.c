@@ -216,7 +216,8 @@ const uint64_t PALLOC_CHUNK_MAGIC = 0xafafafafafafafafULL;
 /**
  * @brief Размер страницы памяти системы
  *
- * Здесь имеется в виду базовый размер страницы, а не HUGEPAGE.
+ * Здесь имеется в виду базовый размер страницы, а не HUGEPAGE. На Linux
+ * системах, как правило, равен 4096 байт.
  */
 static size_t g_pagesize = 0;
 
@@ -530,7 +531,7 @@ release_chunks (struct chunk_list* _chunks)
 	//
 	// Собираем мусор
 	//
-	palloc_gc ();
+	palloc_gc (false);
 }
 
 /**
@@ -565,7 +566,7 @@ prealloc_slow (struct palloc_pool* _pool, void* _ptr, size_t _osize, size_t _nsi
 }
 
 struct palloc_pool*
-palloc_create_pool (struct palloc_config _cfg)
+palloc_pool_create (struct palloc_config _cfg)
 {
 	struct palloc_pool* pool = malloc (sizeof (struct palloc_pool));
 	assert (pool);
@@ -579,7 +580,7 @@ palloc_create_pool (struct palloc_config _cfg)
 }
 
 void
-palloc_destroy_pool (struct palloc_pool* _pool)
+palloc_pool_destroy (struct palloc_pool* _pool)
 {
 	assert (_pool);
 
@@ -890,16 +891,16 @@ pchunk_free (void* _ptr)
 	//
 	// Собираем мусор
 	//
-	palloc_gc ();
+	palloc_gc (false);
 }
 
 void
-palloc_gc (void)
+palloc_gc (bool _force)
 {
 	//
 	// Сборку мусора делаем только каждый 1024-й вызов
 	//
-	if (++g_release_cnt%1024)
+	if (!_force && (++g_release_cnt%1024))
 		return;
 
 	//
@@ -908,49 +909,23 @@ palloc_gc (void)
 	for (uint32_t i = 0; i < nelem (g_chunk_klasses); ++i)
 	{
 		struct chunk_klass* klass = &g_chunk_klasses[i];
-		if (klass->size < ALMOST_UNLIMITED)
-		{
-			struct chunk* chunk;
-			struct chunk* tvar;
-			TAILQ_FOREACH_REVERSE_SAFE (chunk, &klass->chunks, chunk_list, link, tvar)
-			{
-				if ((g_release_cnt - chunk->last_use) < PALLOC_CHUNK_TTL)
-					break;
-
-				TAILQ_REMOVE (&klass->chunks, chunk, link);
-				assert (klass->chunks_cnt > 0);
-				--klass->chunks_cnt;
-
-				g_allocated_unused -= chunk->size;
-				g_allocated -= chunk->size;
-				ASAN_UNPOISON_MEMORY_REGION (chunk, chunk->size);
-				munmap (chunk, chunk->size);
-			}
-		}
-	}
-}
-
-void
-palloc_unmap_unused (void)
-{
-	for (uint32_t i = 0; i < nelem (g_chunk_klasses); ++i)
-	{
-		struct chunk_klass* klass = &g_chunk_klasses[i];
 
 		struct chunk* chunk;
 		struct chunk* tvar;
-		TAILQ_FOREACH_SAFE (chunk, &klass->chunks, link, tvar)
+		TAILQ_FOREACH_REVERSE_SAFE (chunk, &klass->chunks, chunk_list, link, tvar)
 		{
+			if (!_force && ((g_release_cnt - chunk->last_use) < PALLOC_CHUNK_TTL))
+				break;
+
 			TAILQ_REMOVE (&klass->chunks, chunk, link);
 			assert (klass->chunks_cnt > 0);
 			--klass->chunks_cnt;
 
+			g_allocated_unused -= chunk->size;
 			g_allocated -= chunk->size;
 			ASAN_UNPOISON_MEMORY_REGION (chunk, chunk->size);
 			munmap (chunk, chunk->size);
 		}
-
-		TAILQ_INIT (&klass->chunks);
 	}
 }
 

@@ -26,7 +26,7 @@ palloc_pool_ref_create (struct palloc_config _cfg)
 	//
 	// Создаём пул памяти как обычно
 	//
-	return palloc_create_pool (_cfg);
+	return palloc_pool_create (_cfg);
 }
 
 void
@@ -45,7 +45,7 @@ palloc_pool_ref_release (struct palloc_pool* _pool)
 	assert (rc > 0);
 
 	if (rc == 1)
-		palloc_destroy_pool (_pool);
+		palloc_pool_destroy (_pool);
 	else
 		palloc_ctx (_pool, (void*)(rc - 1));
 }

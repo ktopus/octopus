@@ -27,13 +27,12 @@ ffi.cdef[[
 ]]
 
 --
--- Распределяем глобальный буфер для преобразований чтобы не дёргать
--- память каждый раз
+-- Глобальный буфер для преобразований чтобы не дёргать память каждый раз
 --
 local ptg = ffi.new ("pack_it_gently")
 
 --
--- Буфер для функци преобразования tovarint32 и tofield
+-- Глобальный буфер для функций преобразования tovarint32 и tofield
 --
 local sbuf = tbf.rwnew ()
 
@@ -73,7 +72,7 @@ end
 
 function string.tou64 (_i)
 	if type (_i) == "string" then
-		ptg.u64 = ffi.C.strtoull (_i, NULL, 10)
+		ptg.u64 = ffi.C.strtoull (_i, nil, 10)
 	else
 		ptg.u64 = _i
 	end
@@ -117,7 +116,7 @@ end
 
 function string.toi64 (_i)
 	if type (_i) == "string" then
-		ptg.i64 = ffi.C.strtoll (_i, NULL, 10)
+		ptg.i64 = ffi.C.strtoll (_i, nil, 10)
 	else
 		ptg.i64 = _i
 	end
@@ -221,5 +220,5 @@ end
 function string.tofield (_s)
 	sbuf:reset ()
 	sbuf:field (_s)
-	return b:read_string ()
+	return sbuf:read_string ()
 end

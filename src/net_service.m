@@ -837,20 +837,14 @@ init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit
 	//
 	// Формируем имена
 	//
-	struct vbuf name;
-	vbuf_rwpool (&name, fiber->pool);
-
-	vbuf_ensure (&name, 1024);
-	vbuf_printf (&name, "%s/%s", [[self class] name], _addr);
-	m_name = xstrdup (name.ptr);
-
-	vbuf_reset (&name);
-	vbuf_printf (&name, "%s/acceptor", m_name);
-	m_name_acceptor = xstrdup (name.ptr);
-
-	vbuf_reset (&name);
-	vbuf_printf (&name, "%s/worker", m_name);
-	m_name_worker = xstrdup (name.ptr);
+	{
+		char namebuf[1024];
+		struct vbuf name;
+		vbuf_rwfixed (&name, namebuf, sizeof (namebuf));
+		m_name          = xstrdup (VBUF_PRINTF (&name, "%s/%s", [[self class] name], _addr));
+		m_name_acceptor = xstrdup (VBUF_PRINTF (&name, "%s/acceptor", m_name));
+		m_name_worker   = xstrdup (VBUF_PRINTF (&name, "%s/worker", m_name));
+	}
 
 	//
 	// Инициализация списка клиентов
