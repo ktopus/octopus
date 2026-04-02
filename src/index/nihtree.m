@@ -2,6 +2,7 @@
  * @file
  * @brief Реализация NIHTree
  * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich<syatskevich@mail.ru>
  *
  * @copyright Mail.RU
  */
@@ -49,33 +50,60 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 	}
 
 	//
-	// FIXME: по образу и подобию twltree.m. Но здесь вроде изначально и
-	//        старый код работал, но всё равно для гарантии поменял и надо
-	//        разбираться как это всё должно работать
+	// Логика и причины выравнивания ровно такие же как и для twltree.
+	// Подробности смотри там
+	//
+	_nsize = SALLOC_ALIGN_UP (_nsize, SALLOC_ALIGN);
+
+	//
+	// Ищем кэш для страниц соответствующего размера или место для вставки
+	// нового. Алгоритм постоен так, что кэши упорядочены в списке от больших
+	// размеров к меньшим
 	//
 	struct salloc_cache *cache = NULL;
-	for (int i = 0; i < nih_slabs_n; ++i)
+	int i = 0;
+	for (; i < nih_slabs_n; ++i)
 	{
-		if (_nsize <= nih_slabs[i]->item_size)
+		//
+		// Нашли кэш для страниц ровно такого размера, как нам нужно
+		//
+		if (_nsize == nih_slabs[i]->item_size)
 		{
 			cache = nih_slabs[i];
 			break;
 		}
+
+		//
+		// Если остались только кэши для страниц меньшего размера то дальше
+		// смотреть нет смысла
+		//
+		if (nih_slabs[i]->item_size < _nsize)
+			break;
 	}
 
+	//
+	// Если кэш не найден, то вставляем новый на найденное место. Страницы
+	// могут распределяться произвольно а не в каком-то определённом порядке
+	// размеров
+	//
 	if (!cache)
 	{
 		cache = xcalloc (1, sizeof (struct salloc_cache));
 		salloc_cache_init (cache, _nsize, SALLOC_ARENA_GROW, "nih_tree");
+		assert (_nsize == cache->item_size);
 
 		nih_slabs = xrealloc (nih_slabs, sizeof (nih_slabs[0])*(nih_slabs_n + 1));
-		nih_slabs[nih_slabs_n++] = cache;
+		memmove (nih_slabs + i + 1, nih_slabs + i, sizeof (nih_slabs[0])*(nih_slabs_n - i));
+		nih_slabs[i] = cache;
+		++nih_slabs_n;
 	}
 
+	//
+	// Кэш найден или создан, можно создавать страницу
+	//
 	void* new = salloc_cache_alloc (cache);
 	if (!new)
 		panic ("Out of memory");
-
 	t->used_bytes += salloc_usable_size (new);
 	if (_old)
 	{
@@ -84,7 +112,6 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 		t->used_bytes -= osize;
 		sfree (_old);
 	}
-
 	return new;
 }
 

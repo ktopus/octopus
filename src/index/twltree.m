@@ -2,6 +2,7 @@
  * @file
  * @brief Реализация TWLTree
  * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich<syatskevich@mail.ru>
  *
  * @copyright Mail.RU
  */
@@ -57,7 +58,7 @@ twl_realloc (void* _old, size_t _nsize)
 	static struct salloc_cache** twl_slabs   = NULL;
 
 	//
-	// Если память больше не нужна, то просто удаляем её
+	// Если страница больше не нужна, то удаляем её
 	//
 	if (_nsize == 0)
 	{
@@ -67,37 +68,45 @@ twl_realloc (void* _old, size_t _nsize)
 	}
 
 	//
-	// Ищем подходящий кэш для нового размера страницы
+	// Выравниваем размер страницы по размеру, используемому salloc
+	//
+	// FIXME: у нас больше не работает вариант с кэшами ровно под размеры
+	//        страниц индексов из-за выравнивания в salloc для LUA (и для
+	//        тестирования под address-sanitize). Поэтому хитрим, округляя
+	//        размеры страниц как в salloc и вот этот размер и ищем
+	//
+	_nsize = SALLOC_ALIGN_UP (_nsize, SALLOC_ALIGN);
+
+	//
+	// Ищем кэш для страниц соответствующего размера или место для вставки
+	// нового. Алгоритм постоен так, что кэши упорядочены в списке от больших
+	// размеров к меньшим
 	//
 	struct salloc_cache* cache = NULL;
-	for (int i = 0; i < twl_slabs_n; ++i)
+	int i = 0;
+	for (; i < twl_slabs_n; ++i)
 	{
 		//
-		// FIXME: где-то в twltree.c ошибка с вычислением размера страницы и
-		//        поэтому если здесь оставить всё, как было раньше, то
-		//        генерируется несколько наборов кэшей, немного отличающихся
-		//        размерами и дико выжирается память под grow арену если не
-		//        очень удачно подобраны коэфициенты. Надо разбираться. Пока
-		//        просто маскируем эту ошибку с помощью поиска подходящего
-		//        кэша по всему списку не упираясь в идеальное совпадение
-		//        страницы и размера элемента в данном кэще. Так хоть память
-		//        не жрётся
+		// Нашли кэш для страниц ровно такого размера, как нам нужно
 		//
-		// А может никакой ошибки нет и здесь сами себя перехитрили создавая
-		// под каждый размер страницы свой кэш. Можно попробовать переделать
-		// функцию realloc, чтобы она возвращала не только страницу, но и её
-		// полезный размер. Тогда вызывающий код мог бы использовать всё место
-		// под страницу и эффективность использования памяти выросло бы
-		//
-		if (_nsize <= twl_slabs[i]->item_size)
+		if (twl_slabs[i]->item_size == _nsize)
 		{
 			cache = twl_slabs[i];
 			break;
 		}
+
+		//
+		// Если остались только кэши для страниц меньшего размера то дальше
+		// смотреть нет смысла
+		//
+		if (twl_slabs[i]->item_size < _nsize)
+			break;
 	}
 
 	//
-	// Если подходящий кэш не найден
+	// Если кэш не найден, то вставляем новый на найденное место. Страницы
+	// могут распределяться произвольно а не в каком-то определённом порядке
+	// размеров
 	//
 	if (!cache)
 	{
@@ -106,31 +115,29 @@ twl_realloc (void* _old, size_t _nsize)
 		//
 		cache = xcalloc (1, sizeof (struct salloc_cache));
 		salloc_cache_init (cache, _nsize, SALLOC_ARENA_GROW, "twl_common");
+		assert (_nsize == cache->item_size);
 
 		//
-		// Добавляем новый кэш в конец списка кэшей
+		// Добавляем новый кэш в найденную позицию списка кэшей
 		//
 		twl_slabs = xrealloc (twl_slabs, sizeof (twl_slabs[0])*(twl_slabs_n + 1));
-		twl_slabs[twl_slabs_n++] = cache;
+		memmove (twl_slabs + i + 1, twl_slabs + i, sizeof (twl_slabs[0])*(twl_slabs_n - i));
+		twl_slabs[i] = cache;
+		++twl_slabs_n;
 	}
 
 	//
-	// Распределяем память для страницы
+	// Кэш найден или создан, можно создавать страницу
 	//
 	void* new = salloc_cache_alloc (cache);
 	if (!new)
 		panic ("Out of memory");
-
-	//
-	// Копируем данные в новую страницу и удаляем старую
-	//
 	if (_old)
 	{
 		size_t osize = salloc_usable_size (_old);
 		memcpy (new, _old, MIN (_nsize, osize));
 		sfree (_old);
 	}
-
 	return new;
 }
 
@@ -139,9 +146,8 @@ twl_realloc (void* _old, size_t _nsize)
  *
  * Для компактных индексов заранее определён набор наиболее часто используемых
  * размеров страниц. Это даёт возможность заранее сформировать для них набор
- * слабов и искать нужный слаб не сразу в общем списке всех слабов а сначала
- * в этом ограниченном списке ускоряя таким образом создание страниц с наиболее
- * часто используемыми размерами.
+ * кэшей и искать нужный кэш не сразу в общем списке а сначала в этом ограниченном
+ * списке.
  */
 static void*
 twl_compact_realloc (void* _old, size_t _nsize)
@@ -149,7 +155,7 @@ twl_compact_realloc (void* _old, size_t _nsize)
 	static struct salloc_cache* twl_compact_slabs = NULL;
 
 	//
-	// Если память больше не нужна, то просто удаляем её
+	// Если страница больше не нужна, то удаляем её
 	//
 	if (_nsize == 0)
 	{
@@ -159,8 +165,10 @@ twl_compact_realloc (void* _old, size_t _nsize)
 	}
 
 	//
-	// Сразу создаём набор кэшей для набора страниц с размерами по умолчанию
-	// (twltree.c::default_sizes)
+	// Для мелких размеров создаём набор таблиц по заданной конфигурации
+	//
+	// Здесь важно, чтобы размеры задавались от меньших к большим. На этом
+	// построен алгоритм поиска подходящего кэша
 	//
 	if (!twl_compact_slabs)
 	{
@@ -169,20 +177,28 @@ twl_compact_realloc (void* _old, size_t _nsize)
 		twl_compact_slabs = xcalloc (twltree_compact_conf.page_sizes_n, sizeof (*twl_compact_slabs));
 		for (u32 i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
 		{
-			salloc_cache_init (&twl_compact_slabs[i],
-								twltree_page_header_size () + sizeof (tnt_ptr)*twltree_compact_conf.page_sizes[i],
-								SALLOC_ARENA_GROW, "twl_compact");
+			//
+			// Размер здесь равен: 2*4 + 2*8 + 6*twltree.c::default_sizes[i]
+			//
+			size_t size = twltree_page_header_size () + sizeof (tnt_ptr)*twltree_compact_conf.page_sizes[i];
+
+			salloc_cache_init (&twl_compact_slabs[i], size, SALLOC_ARENA_GROW, "twl_compact");
+			assert (twl_compact_slabs[i].item_size == SALLOC_ALIGN_UP (size, SALLOC_ALIGN));
 		}
 	}
 
 	//
-	// Пытаемся распределить память для страницы в кэшах по умолчанию
+	// Пытаемся распределить память для страницы в кэшах для мелких страниц
 	//
 	void* new = NULL;
 	for (u32 i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
 	{
 		//
-		// См. комментарий к подбору кэша для страницы в функции twl_realloc
+		// Здесь получается, что мы пытаемся распределить страницу в кэшах,
+		// размеры элементов которых выровнены по 8 байт. То есть они уже
+		// не в точности соответствуют размерам страниц. Поэтому не ищем
+		// здесь в точности кэш страниц нужного размера, а выбираем ближайший
+		// подходящий, если он есть
 		//
 		if (_nsize <= twl_compact_slabs[i].item_size)
 		{
@@ -194,8 +210,8 @@ twl_compact_realloc (void* _old, size_t _nsize)
 	}
 
 	//
-	// Если страницу не удалось создать в кэше по умолчанию, то распределяем
-	// память для страницы в динамическом наборе кэшей
+	// Если страницу не удалось создать в кэше для мелких размеров, то
+	// распределяем память для страницы в динамическом наборе кэшей
 	//
 	if (!new)
 		return twl_realloc (_old, _nsize);

@@ -61,58 +61,18 @@ static uint8_t g_red_zone[0] = {};
 #endif
 \
 #ifndef OCTOPUS
-# define panic(...) abort()
-# define panic_syserror(...) abort()
-# define say_syserror(...) (void)0;
-# define say_info(...) (void)0;
+#define panic(...) abort()
+#define panic_syserror(...) abort()
+#define say_syserror(...) (void)0;
+#define say_info(...) (void)0;
 #endif
 
 //
 // По умолчанию SLAB_SIZE равен 4Мб
 //
 #ifndef SALLOC_PAGE_SIZE
-# define SALLOC_PAGE_SIZE ((size_t)1 << 22)
+#define SALLOC_PAGE_SIZE ((size_t)1 << 22)
 #endif
-
-/**
- * @brief Все элементы slab-блока выравниваем по 8 байт
- *
- * Это нужно для корректной работы ASAN, ну и для скорости доступа к памяти.
- */
-#define SALLOC_ALIGN (8)
-
-/**
- * @brief Выровнять заданное значение @a _v по заданной границе @a _a в
- *        меньшую сторону или не менять, если оно уже выровнено или
- *        выравнивание не задано
- */
-#define ALIGN_LO(_v, _a)                   \
-	({                                     \
-		uintptr_t __0_v = (uintptr_t)(_v); \
-		uintptr_t __0_a = (uintptr_t)(_a); \
-		if (__0_a)                         \
-			__0_v &= ~(__0_a - 1);         \
-		(__typeof__ (_v))__0_v;            \
-	})
-
-/**
- * @brief Выровнять заданное значение @a _v по заданной границе @a _a в
- *        большую сторону или не менять, если оно уже выровнено или
- *        выравнивание не задано
- */
-#define ALIGN_UP(_v, _a)                   \
-	({                                     \
-		uintptr_t __0_v = (uintptr_t)(_v); \
-		uintptr_t __0_a = (uintptr_t)(_a); \
-		uintptr_t __0_n = __0_v;           \
-		if (__0_a)                         \
-		{                                  \
-			__0_n &= ~(__0_a - 1);         \
-			if (__0_n < __0_v)             \
-				__0_n += __0_a;            \
-		}                                  \
-		(__typeof__ (_v))__0_n;            \
-	})
 
 /**
  * @brief Размер страницы памяти системы
@@ -330,7 +290,7 @@ salloc_slab_of (const void* _ptr)
 {
 	assert (_ptr);
 
-	const struct salloc_slab* slab = ALIGN_LO (_ptr, SALLOC_PAGE_SIZE);
+	const struct salloc_slab* slab = SALLOC_ALIGN_LO (_ptr, SALLOC_PAGE_SIZE);
 	ASAN_UNPOISON_MEMORY_REGION (slab, sizeof (slab->magic));
 	assert (slab->magic == SALLOC_SLAB_MAGIC);
 	ASAN_POISON_MEMORY_REGION (slab, sizeof (slab->magic));
@@ -369,7 +329,10 @@ salloc_cache_init (struct salloc_cache* _cache, size_t _item_size, enum salloc_a
 	assert ((_name && (((_cache + 1) <= g_slab_cache_series) || ((_cache - g_slab_cache_series) >= nelem (g_slab_cache_series)))) ||
 			(!_name && (_cache == (g_slab_cache_series + g_slab_cache_series_count))));
 
-	_cache->item_size = ALIGN_UP (_item_size, SALLOC_ALIGN);
+	//
+	// Выравниваем заданый размер
+	//
+	_cache->item_size = SALLOC_ALIGN_UP (_item_size, SALLOC_ALIGN);
 	if (_cache->item_size < sizeof (struct salloc_slab_item))
 		_cache->item_size = sizeof (struct salloc_slab_item);
 
@@ -414,7 +377,7 @@ salloc_cache_series_init (enum salloc_arena_type _arena_type, size_t _minimal, d
 {
 	assert (g_slab_cache_series_count == 0);
 
-	size_t size = ALIGN_UP (_minimal, SALLOC_ALIGN);
+	size_t size = SALLOC_ALIGN_UP (_minimal, SALLOC_ALIGN);
 	while ((g_slab_cache_series_count < (nelem (g_slab_cache_series) - 1)) && (size < MAX_SLAB_ITEM))
 	{
 		//
@@ -426,8 +389,8 @@ salloc_cache_series_init (enum salloc_arena_type _arena_type, size_t _minimal, d
 		//
 		// Размер элементов следующего кэша в серии
 		//
-		size = ALIGN_UP ((size_t)(size*_factor), SALLOC_ALIGN);
-		size = MAX (size, ALIGN_UP (size + SALLOC_ALIGN, SALLOC_ALIGN));
+		size = SALLOC_ALIGN_UP ((size_t)(size*_factor), SALLOC_ALIGN);
+		size = MAX (size, SALLOC_ALIGN_UP (size + SALLOC_ALIGN, SALLOC_ALIGN));
 	}
 
 	//
@@ -467,7 +430,7 @@ salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
 	// Если выделенное нам адресное пространство уже выровнено так как
 	// нужно, то его полностью и используем ничего не возвращая системе
 	//
-	if (ALIGN_LO (ptr, SALLOC_PAGE_SIZE) == ptr)
+	if (SALLOC_ALIGN_LO (ptr, SALLOC_PAGE_SIZE) == ptr)
 	{
 		//
 		// Корректируем парамеры арены
@@ -489,7 +452,7 @@ salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
 	// Вычисляем ближайший к началу выделенного блока адрес внутри выделенного
 	// пространства выровненный по SLAB_SIZE и больший ptr
 	//
-	void* aptr = ALIGN_UP (ptr, SALLOC_PAGE_SIZE);
+	void* aptr = SALLOC_ALIGN_UP (ptr, SALLOC_PAGE_SIZE);
 	//
 	// Вычисляем размер памяти от начала выделенного пространства до начала
 	// выровненного
@@ -618,7 +581,7 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 	//
 	// Проверяем условия работы
 	//
-	if (ALIGN_LO (sizeof (struct salloc_slab), SALLOC_ALIGN) != sizeof (struct salloc_slab))
+	if (SALLOC_ALIGN_LO (sizeof (struct salloc_slab), SALLOC_ALIGN) != sizeof (struct salloc_slab))
 		panic ("%s: SLAB header size:%zu is not aligned to %d byte", __func__,
 			   sizeof (struct salloc_slab), SALLOC_ALIGN);
 	if (sizeof (struct salloc_slab) > g_pagesize)
@@ -840,7 +803,7 @@ salloc_validate (void)
 			//
 			// Проверяем выровненность slab-блоков
 			//
-			if (ALIGN_LO (slab, SALLOC_PAGE_SIZE) != slab)
+			if (SALLOC_ALIGN_LO (slab, SALLOC_PAGE_SIZE) != slab)
 				panic ("%s: slab:%p is NOT aligned by SLAB_SIZE:%zu", __func__,
 					   slab, SALLOC_PAGE_SIZE);
 
@@ -990,6 +953,9 @@ salloc_validate (void)
 static struct salloc_cache*
 salloc_cache_for (size_t _size)
 {
+	//
+	// FIXME: быстрый поиск?
+	//
 	for (uint32_t i = 0; i < g_slab_cache_series_count; ++i)
 	{
 		if (_size <= g_slab_cache_series[i].item_size)
