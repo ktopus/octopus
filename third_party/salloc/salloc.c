@@ -711,6 +711,11 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 	//
 	// Сообщаем о конфигурации
 	//
+	// О конфигурации только с grow ареной не сообщаем, так как это
+	// не очень хорошо совместимо с режимом запуска octopus как
+	// утилиты для чтения журнала или конфигурации, так как в
+	// этих режимах fixed арена не конфигурируется
+	//
 	if (g_fixed_arena->inited)
 		say_info ("slab allocator configured with fixed arena:%.1fGB",
 				  (double)g_fixed_arena->size/(1024.0*1024.0*1024.0));
