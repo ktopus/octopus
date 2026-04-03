@@ -199,6 +199,11 @@ struct salloc_arena
 	bool inited;
 
 	/**
+	 * @brief Использовать большие страницы для данной арены
+	 */
+	bool hugepage;
+
+	/**
 	 * @brief Базовый адрес памяти арены
 	 */
 	void* base;
@@ -413,6 +418,7 @@ static bool
 salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
 {
 	assert (_arena);
+	assert (_arena->inited);
 	assert ((_size%SALLOC_PAGE_SIZE) == 0);
 
 	//
@@ -444,54 +450,105 @@ salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
 		// выровнено
 		//
 		g_mmap_hint_address = _arena->base + _size + SALLOC_PAGE_SIZE;
+	}
+	//
+	// Иначе выделенная нам память не выровнена по SALLOC_PAGE_SIZE и мы
+	// вовращаем системе кусок памяти из начала до границы, выровненной
+	// по SALLOC_PAGE_SIZE и кусок памяти в конце, после полного блока
+	// размером SALLOC_PAGE_SIZE. В итоге получаем одну кусок памяти
+	// размером SALLOC_PAGE_SIZE, выровненный по SALLOC_PAGE_SIZE
+	//
+	else
+	{
+		//
+		// Вычисляем ближайший к началу выделенного блока адрес внутри выделенного
+		// пространства выровненный по SLAB_SIZE и больший ptr
+		//
+		void* aptr = SALLOC_ALIGN_UP (ptr, SALLOC_PAGE_SIZE);
+		//
+		// Вычисляем размер памяти от начала выделенного пространства до начала
+		// выровненного
+		//
+		size_t pad_begin = aptr - ptr;
+		//
+		// Вычисляем размер памяти после выровненного пространства размера _size
+		// и до конца выделенного пространства
+		//
+		size_t pad_end = SALLOC_PAGE_SIZE - pad_begin;
 
-		return true;
+		//
+		// Отрезаем начало выделенного пространства по начало выровненного
+		//
+		if (pad_begin > 0)
+			munmap (ptr, pad_begin);
+		//
+		// Новый адрес выделенного пространства
+		//
+		ptr += pad_begin;
+		//
+		// Отрезаем конец выделенного пространства от конца выровненного и до
+		// конца выделенного
+		//
+		if (pad_end > 0)
+			munmap (ptr + _size, pad_end);
+
+		//
+		// Корректируем параметры арены
+		//
+		_arena->size += _size;
+		_arena->brk = _arena->base = ptr;
+
+		//
+		// Корректируем подсказку. Адрес выровнен по SALLOC_PAGE_SIZE и
+		// если никто не вмешается, то следующее распределение будет тоже
+		// выровнено
+		//
+		g_mmap_hint_address = _arena->base + _size;
 	}
 
+#ifdef HAVE_MADVISE
 	//
-	// Вычисляем ближайший к началу выделенного блока адрес внутри выделенного
-	// пространства выровненный по SLAB_SIZE и больший ptr
+	// Используем madvise/MADV_HUGEPAGE а не mmap/MAP_HUGETLB, так как для
+	// mmap/MAP_HUGETLB требуется, чтобы HUGEPAGE были заранее распределены
+	// в системе и представляли собой непрерывную область памяти (через sysctl
+	// vm.nr_hugepages), для чего может потребоваться рестарт всей системы.
+	// Для madvise/MADV_HUGEPAGE требуется только рестарт программы, что для
+	// нас удобнее, хотя и менее надёжно, так как не гарантирует немедленного
+	// выделения всей памяти в виде больших страниц если оперативная память
+	// на момент запуска программы сильно фрагментирована. Если память
+	// фрагментирована, то она будет выделяться стандартными страницами
+	// по 4Кб с последующими попытками слияния стандартных страниц в большие
+	// специальным фоновым процессом дефрагментации
 	//
-	void* aptr = SALLOC_ALIGN_UP (ptr, SALLOC_PAGE_SIZE);
+	// Чтобы выделение больших страниц вместе с дефрагментацией работало и
+	// влияло только на явно указанные диапазоны памяти следует установить
+	// /sys/kernel/mm/transparent_hugepage/{enabled,defrag} в значение madvise
 	//
-	// Вычисляем размер памяти от начала выделенного пространства до начала
-	// выровненного
+	// Разрешаем HUGEPAGE только для арены фиксированного размера, так как
+	// динамическая арена в основном используется для распределения относительно
+	// небольшого количества памяти, поэтому здесь важнее оптимальное её
+	// использование а не размер таблицы TLB. арена фиксрованного же размера
+	// предназначена для работы с большим объёмом памяти и здесь размер
+	// таблицы TLB может играть уже относительно большую роль
 	//
-	size_t pad_begin = aptr - ptr;
+	// Чтобы посмотреть текущее количество выделенных HUGEPAGE в системе
+	// можно использовать команду: grep Huge /proc/meminfo
 	//
-	// Вычисляем размер памяти после выровненного пространства размера _size
-	// и до конца выделенного пространства
+	// Для оценки эффективности работы HUGEPAGE можно использовать команду:
+	// perf stat -p <pid of octopus> -e 'faults,dTLB-loads,dTLB-load-misses,cache-misses,cache-references'
 	//
-	size_t pad_end = SALLOC_PAGE_SIZE - pad_begin;
-
-	//
-	// Отрезаем начало выделенного пространства по начало выровненного
-	//
-	if (pad_begin > 0)
-		munmap (ptr, pad_begin);
-	//
-	// Новый адрес выделенного пространства
-	//
-	ptr += pad_begin;
-	//
-	// Отрезаем конец выделенного пространства от конца выровненного и до
-	// конца выделенного
-	//
-	if (pad_end > 0)
-		munmap (ptr + _size, pad_end);
-
-	//
-	// Корректируем параметры арены
-	//
-	_arena->size += _size;
-	_arena->brk = _arena->base = ptr;
-
-	//
-	// Корректируем подсказку. Адрес выровнен по SALLOC_PAGE_SIZE и
-	// если никто не вмешается, то следующее распределение будет тоже
-	// выровнено
-	//
-	g_mmap_hint_address = _arena->base + _size;
+	if (_arena->hugepage)
+	{
+#if HAVE_MADV_HUGEPAGE
+		if (madvise (_arena->base, _arena->size, MADV_HUGEPAGE) != 0)
+			say_warn ("%s: can't enable hugepage support for arena pages, "
+					  "disable slab_arena_hugepage", __func__);
+#else
+		say_error ("%s: MADV_HUGEPAGE is not supported on this system, disable "
+					"slab_arena_hugepage", __func__);
+#endif
+	}
+#endif
 
 	return true;
 }
@@ -500,15 +557,20 @@ salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
  * @brief Начальная инициализация арены
  */
 static bool
-salloc_arena_init (struct salloc_arena* _arena, size_t _size)
+salloc_arena_init (struct salloc_arena* _arena, size_t _size, bool _hugepage)
 {
 	assert (_arena);
 	assert (!_arena->inited);
 
+	_arena->inited   = true;
+	_arena->hugepage = _hugepage;
 	if ((_size > 0) && !salloc_arena_add_mmap (_arena, _size))
+	{
+		_arena->inited   = false;
+		_arena->hugepage = false;
 		return false;
+	}
 
-	_arena->inited = true;
 	SLIST_INIT (&_arena->slabs);
 	SLIST_INIT (&_arena->free_slabs);
 	return true;
@@ -621,59 +683,14 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 		//
 		// Инициализируем арену фиксированного размера
 		//
-		if (!salloc_arena_init (g_fixed_arena, _size))
+		if (!salloc_arena_init (g_fixed_arena, _size, _hugepage))
 			panic_syserror ("%s: can't initialize fixed_arena", __func__);
-
-#ifdef HAVE_MADVISE
-		//
-		// Используем madvise/MADV_HUGEPAGE а не mmap/MAP_HUGETLB, так как для
-		// mmap/MAP_HUGETLB требуется, чтобы HUGEPAGE были заранее распределены
-		// в системе и представляли собой непрерывную область памяти (через sysctl
-		// vm.nr_hugepages), для чего может потребоваться рестарт всей системы.
-		// Для madvise/MADV_HUGEPAGE требуется только рестарт программы, что для
-		// нас удобнее, хотя и менее надёжно, так как не гарантирует немедленного
-		// выделения всей памяти в виде больших страниц если оперативная память
-		// на момент запуска программы сильно фрагментирована. Если память
-		// фрагментирована, то она будет выделяться стандартными страницами
-		// по 4Кб с последующими попытками слияния стандартных страниц в большие
-		// специальным фоновым процессом дефрагментации
-		//
-		// Чтобы выделение больших страниц вместе с дефрагментацией работало и
-		// влияло только на явно указанные диапазоны памяти следует установить
-		// /sys/kernel/mm/transparent_hugepage/{enabled,defrag} в значение madvise
-		//
-		// Разрешаем HUGEPAGE только для арены фиксированного размера, так как
-		// динамическая арена в основном используется для распределения относительно
-		// небольшого количества памяти, поэтому здесь важнее оптимальное её
-		// использование а не размер таблицы TLB. арена фиксрованного же размера
-		// предназначена для работы с большим объёмом памяти и здесь размер
-		// таблицы TLB может играть уже относительно большую роль
-		//
-		// Чтобы посмотреть текущее количество выделенных HUGEPAGE в системе
-		// можно использовать команду: grep Huge /proc/meminfo
-		//
-		// Для оценки эффективности работы HUGEPAGE можно использовать команду:
-		// perf stat -p <pid of octopus> -e 'faults,dTLB-loads,dTLB-load-misses,cache-misses,cache-references'
-		//
-		if (_hugepage)
-		{
-#if HAVE_MADV_HUGEPAGE
-			if (madvise (g_fixed_arena->base, g_fixed_arena->size, MADV_HUGEPAGE) != 0)
-				say_warn ("can't enable hugepage support for fixed_arena");
-			else
-				say_info ("slab allocator enable HUGEPAGE for fixed_arena");
-#else
-			panic ("%s: MADV_HUGEPAGE is not supported on this system, disable "
-				   "slab_arena_hugepage", __func__);
-#endif
-		}
-#endif
 	}
 
 	//
 	// Инициализируем арену динамического размера
 	//
-	if (!salloc_arena_init (g_grow_arena, 0))
+	if (!salloc_arena_init (g_grow_arena, 0, _hugepage))
 		panic_syserror ("%s: can't initialize grow arena", __func__);
 
 	//
