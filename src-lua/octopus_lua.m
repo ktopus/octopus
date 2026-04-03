@@ -8,8 +8,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-#include <third_party/luajit/src/lj_state.h>
+#include <stdlib.h>
 
 #include <salloc.h>
 #include <say.h>
@@ -92,26 +91,51 @@ luaO_stat_cb (int _base, void* _data _unused_)
 }
 
 /**
- * @brief slab-аллокатор памяти для LUA
+ * @brief malloc/salloc аллокатор памяти для LUA
  */
 static void*
 luaO_realloc (void* _ud _unused_, void* _ptr, size_t _osize, size_t _nsize)
 {
+	if (cfg.lua_use_salloc == 0)
+	{
+		g_lua_gc_allocated += _nsize;
+		g_lua_gc_allocated -= _osize;
+		g_lua_gc_used += _nsize;
+		g_lua_gc_used -= _osize;
+
+		if (_nsize == 0)
+		{
+			stat_sum_static (g_statbase, LUA_GC_FREE, 1);
+			free (_ptr);
+			return NULL;
+		}
+
+		if (!_ptr)
+		{
+			_ptr = malloc (_nsize);
+			if (_ptr)
+				stat_sum_static (g_statbase, LUA_GC_ALLOC, 1);
+			return _ptr;
+		}
+
+		_ptr = realloc (_ptr, _nsize);
+		if (_ptr)
+			stat_sum_static (g_statbase, LUA_GC_REALLOC_MISS, 1);
+		return _ptr;
+	}
+
 	//
 	// Удаление блока памяти
 	//
 	if (_nsize == 0)
 	{
-		if (_osize > 0)
+		if (_ptr)
  		{
-			assert (_ptr);
-
 			g_lua_gc_used      -= _osize;
 			g_lua_gc_allocated -= salloc_usable_size (_ptr);
 			stat_sum_static (g_statbase, LUA_GC_FREE, 1);
 
 			sfree (_ptr);
-			return NULL;
 		}
 
 		return NULL;
@@ -120,10 +144,8 @@ luaO_realloc (void* _ud _unused_, void* _ptr, size_t _osize, size_t _nsize)
 	//
 	// Распределение нового блока памяти
 	//
-	if (_osize == 0)
+	if (!_ptr)
 	{
-		assert (!_ptr);
-
 		if (_nsize > 0)
 		{
 			void* ptr = salloc (_nsize);
@@ -726,10 +748,9 @@ luaO_module_root_init ()
 	g_statbase = stat_register_any ("lua", luaO_stat_cb, NULL, g_lua_stat_ops, nelem (g_lua_stat_ops));
 
 	//
-	// Создаём корневой контекст LUA с нашим аллокатором памяти или
-	// аллокатором по умолчанию в зависимости от параметра конфигурации
+	// Создаём корневой контекст LUA с нашим аллокатором памяти
 	//
-	g_rootL = lua_newstate ((cfg.lua_use_salloc > 0) ? luaO_realloc : LJ_ALLOCF_INTERNAL, NULL);
+	g_rootL = lua_newstate (luaO_realloc, NULL);
 	if (!g_rootL)
 		panic ("%s: can't create root LUA", __func__);
 
