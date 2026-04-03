@@ -58,7 +58,7 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 	_nsize = SALLOC_ALIGN_UP (_nsize, SALLOC_ALIGN);
 
 	struct salloc_cache *cache = NULL;
-	size_t i = salloc_lowerbound (nih_slabs, nih_slabs_n, _nsize);
+	size_t i = salloc_cache_lowerbound (nih_slabs, nih_slabs_n, _nsize);
 	if ((i < nih_slabs_n) && (nih_slabs[i]->item_size == _nsize))
 		cache = nih_slabs[i];
 

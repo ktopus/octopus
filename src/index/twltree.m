@@ -83,7 +83,7 @@ twl_realloc (void* _old, size_t _nsize)
 	// в списке от меньших размеров к большим
 	//
 	struct salloc_cache* cache = NULL;
-	size_t i = salloc_lowerbound (twl_slabs, twl_slabs_n, _nsize);
+	size_t i = salloc_cache_lowerbound (twl_slabs, twl_slabs_n, _nsize);
 	if ((i < twl_slabs_n) && (twl_slabs[i]->item_size == _nsize))
 		cache = twl_slabs[i];
 
@@ -197,7 +197,7 @@ twl_compact_realloc (void* _old, size_t _nsize)
 	//
 	void* new = NULL;
 	{
-		size_t i = salloc_lowerbound (twl_compact_slabs, twltree_compact_conf.page_sizes_n, _nsize);
+		size_t i = salloc_cache_lowerbound (twl_compact_slabs, twltree_compact_conf.page_sizes_n, _nsize);
 		if (i < twltree_compact_conf.page_sizes_n)
 		{
 			assert (_nsize <= twl_compact_slabs[i]->item_size);

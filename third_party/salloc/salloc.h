@@ -261,7 +261,7 @@ void salloc_report (int _base, void* _data);
  *        чем заданный размер
  */
 static inline size_t
-salloc_lowerbound (struct salloc_cache** _slabs, size_t _slabs_n, size_t _nsize)
+salloc_cache_lowerbound (struct salloc_cache** _slabs, size_t _slabs_n, size_t _nsize)
 {
 	//
 	// Сразу проверяем крайние случаи
