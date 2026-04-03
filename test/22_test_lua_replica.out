@@ -93,7 +93,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[392]
+---/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[418]
 ---/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x2702 reason:fooo
 ---/sched net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x2702 reason:fooo
 
@@ -119,7 +119,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[392]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[418]
 ---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x2702 reason:fooo
 ---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x2702 reason:fooo
 

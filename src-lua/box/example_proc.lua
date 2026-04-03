@@ -172,7 +172,8 @@ user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs)
 	-- ВНИМАНИЕ: нить всегда оформляется как функция без параметров. Все
 	--           параметры передаются в теле функции
 	--
-	fbr.create (function () drop_first_tuple_fb (_u:version (), _u:id (), _n, _bs) end)
+	fbr.create (function () drop_first_tuple_fb (_u:version (), _u:id (), _n, _bs) end,
+				"drop_first_tuple")
 	return 0
 end)
 
