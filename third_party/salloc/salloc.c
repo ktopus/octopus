@@ -638,7 +638,7 @@ salloc_arena_alloc (struct salloc_arena* _arena)
 }
 
 void
-salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
+salloc_init (size_t _fxsize, size_t _minimal, double _factor, bool _hugepage)
 {
 #if HAVE_PAGE_SIZE
 	g_pagesize = PAGE_SIZE;
@@ -674,24 +674,24 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 	//
 	// Если задан размер арены фиксированного размера
 	//
-	if (_size > 0)
+	if (_fxsize > 0)
 	{
 		//
 		// Округляем заданный размер до кратного размеру slab-блока в
 		// большую сторону
 		//
-		_size = SALLOC_ALIGN_UP (_size, SALLOC_PAGE_SIZE);
+		_fxsize = SALLOC_ALIGN_UP (_fxsize, SALLOC_PAGE_SIZE);
 		//
 		// Минимально возможный размер фиксированной памяти не менее двух
 		// размеров slab-блока
 		//
-		if (_size < 2*SALLOC_PAGE_SIZE)
-			_size = 2*SALLOC_PAGE_SIZE;
+		if (_fxsize < 2*SALLOC_PAGE_SIZE)
+			_fxsize = 2*SALLOC_PAGE_SIZE;
 
 		//
 		// Инициализируем арену фиксированного размера
 		//
-		if (!salloc_arena_init (g_fixed_arena, _size, _hugepage))
+		if (!salloc_arena_init (g_fixed_arena, _fxsize, _hugepage))
 			panic_syserror ("%s: can't initialize fixed_arena", __func__);
 	}
 
