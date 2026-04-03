@@ -680,7 +680,7 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 		// Округляем заданный размер до кратного размеру slab-блока в
 		// большую сторону
 		//
-		_size = (_size/SALLOC_PAGE_SIZE + ((_size%SALLOC_PAGE_SIZE != 0) ? 1 : 0))*SALLOC_PAGE_SIZE;
+		_size = SALLOC_ALIGN_UP (_size, SALLOC_PAGE_SIZE);
 		//
 		// Минимально возможный размер фиксированной памяти не менее двух
 		// размеров slab-блока
@@ -712,8 +712,10 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 	// Сообщаем о конфигурации
 	//
 	if (g_fixed_arena->inited)
-		say_info ("slab allocator configured, fixed_arena:%.1fGB",
+		say_info ("slab allocator configured with fixed arena:%.1fGB",
 				  (double)g_fixed_arena->size/(1024.0*1024.0*1024.0));
+	else
+		say_info ("slab allocator configured with grow arena only");
 }
 
 void
