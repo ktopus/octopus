@@ -98,10 +98,10 @@ luaO_realloc (void* _ud _unused_, void* _ptr, size_t _osize, size_t _nsize)
 {
 	if (cfg.lua_use_salloc == 0)
 	{
-		g_lua_gc_allocated += _nsize;
-		g_lua_gc_allocated -= _osize;
 		g_lua_gc_used += _nsize;
 		g_lua_gc_used -= _osize;
+		g_lua_gc_allocated += _nsize;
+		g_lua_gc_allocated -= _osize;
 
 		if (_nsize == 0)
 		{
@@ -179,10 +179,10 @@ luaO_realloc (void* _ud _unused_, void* _ptr, size_t _osize, size_t _nsize)
 
 		memcpy (ptr, _ptr, MIN (_osize, _nsize));
 
-		g_lua_gc_used -= _osize;
 		g_lua_gc_used += _nsize;
-		g_lua_gc_allocated -= salloc_usable_size (_ptr);
+		g_lua_gc_used -= _osize;
 		g_lua_gc_allocated += salloc_usable_size (ptr);
+		g_lua_gc_allocated -= salloc_usable_size (_ptr);
 		stat_sum_static (g_statbase, LUA_GC_REALLOC_MISS, 1);
 
 		sfree (_ptr);
@@ -192,8 +192,8 @@ luaO_realloc (void* _ud _unused_, void* _ptr, size_t _osize, size_t _nsize)
 	//
 	// В остальных случаях ничего не делаем
 	//
-	g_lua_gc_used -= _osize;
 	g_lua_gc_used += _nsize;
+	g_lua_gc_used -= _osize;
 	stat_sum_static (g_statbase, LUA_GC_REALLOC_HIT, 1);
 
 	return _ptr;
