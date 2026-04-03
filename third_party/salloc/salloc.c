@@ -714,8 +714,6 @@ salloc_init (size_t _size, size_t _minimal, double _factor, bool _hugepage)
 	if (g_fixed_arena->inited)
 		say_info ("slab allocator configured with fixed arena:%.1fGB",
 				  (double)g_fixed_arena->size/(1024.0*1024.0*1024.0));
-	else
-		say_info ("slab allocator configured with grow arena only");
 }
 
 void

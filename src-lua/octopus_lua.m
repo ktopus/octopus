@@ -9,6 +9,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <third_party/luajit/src/lj_state.h>
+
 #include <salloc.h>
 #include <say.h>
 #include <objc.h>
@@ -724,9 +726,10 @@ luaO_module_root_init ()
 	g_statbase = stat_register_any ("lua", luaO_stat_cb, NULL, g_lua_stat_ops, nelem (g_lua_stat_ops));
 
 	//
-	// Создаём корневой контекст LUA с нашим аллокатором памяти
+	// Создаём корневой контекст LUA с нашим аллокатором памяти или
+	// аллокатором по умолчанию в зависимости от параметра конфигурации
 	//
-	g_rootL = lua_newstate (luaO_realloc, NULL);
+	g_rootL = lua_newstate ((cfg.lua_use_salloc > 0) ? luaO_realloc : LJ_ALLOCF_INTERNAL, NULL);
 	if (!g_rootL)
 		panic ("%s: can't create root LUA", __func__);
 

@@ -2,3 +2,8 @@
 # Каталоги для поиска файлов LUA-скиптов
 #
 lua_path = "src-lua/?.lua;?.lua", ro
+
+#
+# Использовать salloc вместо malloc
+#
+lua_use_salloc = 1
