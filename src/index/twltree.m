@@ -49,59 +49,6 @@ static struct twltree_conf_t twltree_compact_conf = {
 };
 
 /**
- * @brief Поиск индекса кэша в заданном списке, для элементов не меньших
- *        чем заданный размер
- */
-static inline size_t
-twl_lowerbound (struct salloc_cache** _slabs, size_t _slabs_n, size_t _nsize)
-{
-	assert (_slabs);
-	assert (_slabs_n > 0);
-
-	//
-	// Сразу проверяем крайние случаи
-	//
-	if (_nsize <= _slabs[0]->item_size)
-		return 0;
-	if (_nsize  > _slabs[_slabs_n - 1]->item_size)
-		return _slabs_n;
-
-	//
-	// Индексы первого и последнего элементов массива
-	//
-	size_t low  = 0;
-	size_t high = _slabs_n;
-
-	//
-	// Пока диапазон поиска не пуст
-	//
-	size_t mid;
-	while (low < high)
-	{
-		//
-		// Середина диапазона поиска
-		//
-		mid = low + (high - low)/2;
-
-		//
-		// Если заданный размер меньше или равен размеру элементов кэшей
-		// слева, то корректируем правую границу диапазона поиска
-		//
-		if (_nsize <= _slabs[mid]->item_size)
-			high = mid;
-
-		//
-		// Иначе корректируем левую границу диапазона
-		//
-		else
-			low = mid + 1;
-	}
-
-	assert ((low > 0) && (low < _slabs_n));
-	return low;
-}
-
-/**
  * @brief Базовая функция изменения размера страницы
  */
 static void*
@@ -135,18 +82,10 @@ twl_realloc (void* _old, size_t _nsize)
 	// нового. Алгоритм постоен так, что кэши упорядочены в списке от больших
 	// размеров к меньшим
 	//
-	// FIXME: может быть использовать что-то похожее на std::lower_bound,
-	//        а не простой перебор? Кэши пересортируются от меньшим к большим,
-	//        но здесь нам без разницы
-	//
 	struct salloc_cache* cache = NULL;
-	size_t i = twl_slabs_n;
-	if (twl_slabs)
-	{
-		i = twl_lowerbound (twl_slabs, twl_slabs_n, _nsize);
-		if ((i < twl_slabs_n) && (twl_slabs[i]->item_size == _nsize))
-			cache = twl_slabs[i];
-	}
+	size_t i = salloc_lowerbound (twl_slabs, twl_slabs_n, _nsize);
+	if ((i < twl_slabs_n) && (twl_slabs[i]->item_size == _nsize))
+		cache = twl_slabs[i];
 
 	//
 	// Если кэш не найден, то вставляем новый на найденное место, сохраняя
@@ -241,7 +180,7 @@ twl_compact_realloc (void* _old, size_t _nsize)
 	//
 	void* new = NULL;
 	{
-		size_t i = twl_lowerbound (twl_compact_slabs, twltree_compact_conf.page_sizes_n, _nsize);
+		size_t i = salloc_lowerbound (twl_compact_slabs, twltree_compact_conf.page_sizes_n, _nsize);
 		if (i < twltree_compact_conf.page_sizes_n)
 		{
 			new = salloc_cache_alloc (twl_compact_slabs[i]);

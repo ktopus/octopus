@@ -256,4 +256,56 @@ void salloc_info (struct vbuf* _out);
 void salloc_report (int _base, void* _data);
 #endif
 
+/**
+ * @brief Поиск индекса кэша в заданном списке, для элементов не меньших
+ *        чем заданный размер
+ */
+static inline size_t
+salloc_lowerbound (struct salloc_cache** _slabs, size_t _slabs_n, size_t _nsize)
+{
+	//
+	// Сразу проверяем крайние случаи
+	//
+	if (!_slabs)
+		return _slabs_n;
+	if (_nsize <= _slabs[0]->item_size)
+		return 0;
+	if (_nsize  > _slabs[_slabs_n - 1]->item_size)
+		return _slabs_n;
+
+	//
+	// Индексы первого и последнего элементов массива
+	//
+	size_t low  = 0;
+	size_t high = _slabs_n;
+
+	//
+	// Пока диапазон поиска не пуст
+	//
+	size_t mid;
+	while (low < high)
+	{
+		//
+		// Середина диапазона поиска
+		//
+		mid = low + (high - low)/2;
+
+		//
+		// Если заданный размер меньше или равен размеру элементов кэшей
+		// слева, то корректируем правую границу диапазона поиска
+		//
+		if (_nsize <= _slabs[mid]->item_size)
+			high = mid;
+
+		//
+		// Иначе корректируем левую границу диапазона
+		//
+		else
+			low = mid + 1;
+	}
+
+	assert ((low > 0) && (low < _slabs_n));
+	return low;
+}
+
 #endif /* __SALLOC_H */

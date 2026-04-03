@@ -39,7 +39,7 @@ nih_index_key_cmp (const void* _a, const void* _b, void* _arg)
 static void*
 nih_realloc (void* _old, size_t _nsize, void* _arg)
 {
-	static int                   nih_slabs_n = 0;
+	static size_t                nih_slabs_n = 0;
 	static struct salloc_cache** nih_slabs   = NULL;
 
 	NIHTree* t = (NIHTree*)_arg;
@@ -58,18 +58,9 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 	_nsize = SALLOC_ALIGN_UP (_nsize, SALLOC_ALIGN);
 
 	struct salloc_cache *cache = NULL;
-	int i = 0;
-	for (; i < nih_slabs_n; ++i)
-	{
-		if (_nsize == nih_slabs[i]->item_size)
-		{
-			cache = nih_slabs[i];
-			break;
-		}
-
-		if (nih_slabs[i]->item_size < _nsize)
-			break;
-	}
+	size_t i = salloc_lowerbound (nih_slabs, nih_slabs_n, _nsize);
+	if ((i < nih_slabs_n) && (nih_slabs[i]->item_size == _nsize))
+		cache = nih_slabs[i];
 
 	if (!cache)
 	{
