@@ -98,7 +98,7 @@ twl_realloc (void* _old, size_t _nsize)
 		// мы затем найдём для аналогично выровненного размера
 		//
 		cache = xcalloc (1, sizeof (struct salloc_cache));
-		salloc_cache_init (cache, _nsize, SALLOC_ARENA_GROW, "twl_common");
+		salloc_cache_init (cache, _nsize, SALLOC_ARENA_GROW, "tree/twl/common");
 		assert (_nsize == cache->item_size);
 
 		//
@@ -171,7 +171,7 @@ twl_compact_realloc (void* _old, size_t _nsize)
 			size_t size = twltree_page_header_size () + sizeof (tnt_ptr)*twltree_compact_conf.page_sizes[i];
 
 			twl_compact_slabs[i] = xcalloc (1, sizeof (struct salloc_cache));
-			salloc_cache_init (twl_compact_slabs[i], size, SALLOC_ARENA_GROW, "twl_compact");
+			salloc_cache_init (twl_compact_slabs[i], size, SALLOC_ARENA_GROW, "tree/twl/compact");
 			assert (twl_compact_slabs[i]->item_size == SALLOC_ALIGN_UP (size, SALLOC_ALIGN));
 		}
 	}

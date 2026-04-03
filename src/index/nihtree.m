@@ -65,7 +65,7 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 	if (!cache)
 	{
 		cache = xcalloc (1, sizeof (struct salloc_cache));
-		salloc_cache_init (cache, _nsize, SALLOC_ARENA_GROW, "nih_tree");
+		salloc_cache_init (cache, _nsize, SALLOC_ARENA_GROW, "tree/nih");
 		assert (_nsize == cache->item_size);
 
 		nih_slabs = xrealloc (nih_slabs, sizeof (nih_slabs[0])*(nih_slabs_n + 1));
