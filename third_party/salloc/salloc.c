@@ -258,6 +258,11 @@ struct salloc_arena
 static struct salloc_cache g_slab_cache_series[256];
 
 /**
+ * @brief Массив указателей для быстрого поиска подходящего кэша
+ */
+static struct salloc_cache* g_slab_cache_seriesp[nelem (g_slab_cache_series)] = {NULL};
+
+/**
  * @brief Общее число серии кэшей
  */
 static uint32_t g_slab_cache_series_count = 0;
@@ -389,6 +394,7 @@ salloc_cache_series_init (enum salloc_arena_type _arena_type, size_t _minimal, d
 		// Кэши в серии никогда не имеют имени
 		//
 		size = salloc_cache_init (&g_slab_cache_series[g_slab_cache_series_count], size, _arena_type, NULL);
+		g_slab_cache_seriesp[g_slab_cache_series_count] = &g_slab_cache_series[g_slab_cache_series_count];
 		++g_slab_cache_series_count;
 
 		//
@@ -403,6 +409,7 @@ salloc_cache_series_init (enum salloc_arena_type _arena_type, size_t _minimal, d
 	// размером
 	//
 	salloc_cache_init (&g_slab_cache_series[g_slab_cache_series_count], MAX_SLAB_ITEM, _arena_type, NULL);
+	g_slab_cache_seriesp[g_slab_cache_series_count] = &g_slab_cache_series[g_slab_cache_series_count];
 	++g_slab_cache_series_count;
 }
 
@@ -752,6 +759,7 @@ salloc_destroy (void)
 	// просто помечаем сами кэши
 	//
 	memset (g_slab_cache_series, 'a', sizeof (g_slab_cache_series));
+	memset (g_slab_cache_seriesp, 0, sizeof (g_slab_cache_seriesp));
 	g_slab_cache_series_count = 0;
 	//
 	// ... и неименованные тоже
@@ -983,14 +991,9 @@ salloc_validate (void)
 static struct salloc_cache*
 salloc_cache_for (size_t _size)
 {
-	//
-	// FIXME: быстрый поиск?
-	//
-	for (uint32_t i = 0; i < g_slab_cache_series_count; ++i)
-	{
-		if (_size <= g_slab_cache_series[i].item_size)
-			return &g_slab_cache_series[i];
-	}
+	size_t i = salloc_cache_lowerbound (g_slab_cache_seriesp, g_slab_cache_series_count, _size);
+	if (i < g_slab_cache_series_count)
+		return g_slab_cache_seriesp[i];
 
 	salloc_error = ESALLOC_NOCACHE;
 	return NULL;
@@ -1435,7 +1438,7 @@ salloc_info (struct vbuf* _out)
 	//
 	vbuf_printf (_out, "  caches:" CRLF);
 	for (uint32_t i = 0; i < g_slab_cache_series_count; ++i)
-		salloc_cache_info (&g_slab_cache_series[i], _out);
+		salloc_cache_info (g_slab_cache_seriesp[i], _out);
 
 	//
 	// Выводим в буфер статистику по всем именованным кэшам
