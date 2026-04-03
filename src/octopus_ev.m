@@ -332,7 +332,7 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	{
 		ev_tstamp dtime = ev_time () - a;
 		if (dtime > cfg.warn_ev_time)
-			say_warn ("%s: too long event processing %s(%s):%.3f",
+			say_warn ("%s: too long event processing [%s(%s)]:%.3f",
 					  __func__, cb_src, fb_src, dtime);
 		stat_aggregate_static (g_octopus_ev_statbase, QEV_PROCESS_INVOKE_TIME, 1000000.0*dtime);
 	}
