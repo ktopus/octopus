@@ -407,6 +407,19 @@ salloc_cache_series_init (enum salloc_arena_type _arena_type, size_t _minimal, d
 }
 
 /**
+ * @brief Тип арены
+ */
+static const char*
+salloc_arena_type (struct salloc_arena* _arena)
+{
+	if (_arena == g_fixed_arena)
+		return "fixed";
+	if (_arena == g_grow_arena)
+		return "grow";
+	return "unknown";
+}
+
+/**
  * @brief Добавить память заданного размера к арене
  *
  * Память всегда выравнивается по размерам slab-блока вне зависимости от того,
@@ -439,17 +452,9 @@ salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
 	if (SALLOC_ALIGN_LO (ptr, SALLOC_PAGE_SIZE) == ptr)
 	{
 		//
-		// Корректируем парамеры арены
+		// Корректируем размер выделенной арены
 		//
-		_arena->size += _size + SALLOC_PAGE_SIZE;
-		_arena->brk = _arena->base = ptr;
-
-		//
-		// Корректируем подсказку. Адрес выровнен по SALLOC_PAGE_SIZE и
-		// если никто не вмешается, то следующее распределение будет тоже
-		// выровнено
-		//
-		g_mmap_hint_address = _arena->base + _size + SALLOC_PAGE_SIZE;
+		_size += SALLOC_PAGE_SIZE;
 	}
 	//
 	// Иначе выделенная нам память не выровнена по SALLOC_PAGE_SIZE и мы
@@ -491,20 +496,20 @@ salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
 		//
 		if (pad_end > 0)
 			munmap (ptr + _size, pad_end);
-
-		//
-		// Корректируем параметры арены
-		//
-		_arena->size += _size;
-		_arena->brk = _arena->base = ptr;
-
-		//
-		// Корректируем подсказку. Адрес выровнен по SALLOC_PAGE_SIZE и
-		// если никто не вмешается, то следующее распределение будет тоже
-		// выровнено
-		//
-		g_mmap_hint_address = _arena->base + _size;
 	}
+
+	//
+	// Корректируем парамеры арены
+	//
+	_arena->size += _size;
+	_arena->brk = _arena->base = ptr;
+
+	//
+	// Корректируем подсказку. Адрес выровнен по SALLOC_PAGE_SIZE и
+	// если никто не вмешается, то следующее распределение будет тоже
+	// выровнено
+	//
+	g_mmap_hint_address = _arena->base + _size;
 
 #ifdef HAVE_MADVISE
 	//
@@ -540,9 +545,10 @@ salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
 	if (_arena->hugepage)
 	{
 #if HAVE_MADV_HUGEPAGE
-		if (madvise (_arena->base, _arena->size, MADV_HUGEPAGE) != 0)
-			say_warn ("%s: can't enable hugepage support for arena pages, "
-					  "disable slab_arena_hugepage", __func__);
+		if (madvise (_arena->brk, _arena->size, MADV_HUGEPAGE) != 0)
+			say_warn ("%s: can't enable hugepage support for %s arena pages, "
+					  "disable slab_arena_hugepage", __func__,
+					  salloc_arena_type (_arena));
 #else
 		say_error ("%s: MADV_HUGEPAGE is not supported on this system, disable "
 					"slab_arena_hugepage", __func__);
@@ -1298,16 +1304,6 @@ salloc_total (size_t *_arena, size_t* _bytes_used, size_t* _items)
 }
 
 #ifdef OCTOPUS
-const char*
-salloc_arena_type (struct salloc_arena* _arena)
-{
-	if (_arena == g_fixed_arena)
-		return "fixed";
-	if (_arena == g_grow_arena)
-		return "grow";
-	return "unknown";
-}
-
 /**
  * @brief Вывод статистики по заданному кэшу
  */
