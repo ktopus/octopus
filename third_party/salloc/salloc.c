@@ -452,7 +452,7 @@ salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
 	if (SALLOC_ALIGN_LO (ptr, SALLOC_PAGE_SIZE) == ptr)
 	{
 		//
-		// Корректируем размер выделенной арены
+		// Корректируем размер выделенной памяти
 		//
 		_size += SALLOC_PAGE_SIZE;
 	}
@@ -499,17 +499,22 @@ salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
 	}
 
 	//
-	// Корректируем парамеры арены
+	// Корректируем подсказку. Адрес выровнен по SALLOC_PAGE_SIZE и если
+	// никто не вмешается, то следующее распределение будет тоже выровнено
+	// по SALLOC_PAGE_SIZE
 	//
-	_arena->size += _size;
-	_arena->brk = _arena->base = ptr;
+	g_mmap_hint_address = ptr + _size;
 
 	//
-	// Корректируем подсказку. Адрес выровнен по SALLOC_PAGE_SIZE и
-	// если никто не вмешается, то следующее распределение будет тоже
-	// выровнено
+	// Задаём новую область распределения страниц памяти аллокатора
 	//
-	g_mmap_hint_address = _arena->base + _size;
+	_arena->base = ptr;
+	_arena->brk  = ptr;
+
+	//
+	// Увеличиваем общий размер арены
+	//
+	_arena->size += _size;
 
 #ifdef HAVE_MADVISE
 	//
@@ -545,7 +550,7 @@ salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
 	if (_arena->hugepage)
 	{
 #if HAVE_MADV_HUGEPAGE
-		if (madvise (_arena->brk, _size, MADV_HUGEPAGE) != 0)
+		if (madvise (ptr, _size, MADV_HUGEPAGE) != 0)
 			say_syswarn ("%s: can't enable hugepage support for %s arena pages, "
 							"disable slab_arena_hugepage", __func__,
 							salloc_arena_type (_arena));
