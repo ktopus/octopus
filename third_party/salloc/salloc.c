@@ -546,9 +546,9 @@ salloc_arena_add_mmap (struct salloc_arena* _arena, size_t _size)
 	{
 #if HAVE_MADV_HUGEPAGE
 		if (madvise (_arena->brk, _arena->size, MADV_HUGEPAGE) != 0)
-			say_warn ("%s: can't enable hugepage support for %s arena pages, "
-					  "disable slab_arena_hugepage", __func__,
-					  salloc_arena_type (_arena));
+			say_syswarn ("%s: can't enable hugepage support for %s arena pages, "
+							"disable slab_arena_hugepage", __func__,
+							salloc_arena_type (_arena));
 #else
 		say_error ("%s: MADV_HUGEPAGE is not supported on this system, disable "
 					"slab_arena_hugepage", __func__);
