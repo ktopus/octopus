@@ -30,6 +30,12 @@ nih_index_key_cmp (const void* _a, const void* _b, void* _arg)
 	return t->compare (an, bn, t->dtor_arg);
 }
 
+/**
+ * @brief Базовая функция изменения размера страницы
+ *
+ * Данная функция полностью аналогична функции twltree.m:twl_realloc, все
+ * подробности смотри там.
+ */
 static void*
 nih_realloc (void* _old, size_t _nsize, void* _arg)
 {
@@ -49,43 +55,22 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 		return NULL;
 	}
 
-	//
-	// Логика и причины выравнивания ровно такие же как и для twltree.
-	// Подробности смотри там
-	//
 	_nsize = SALLOC_ALIGN_UP (_nsize, SALLOC_ALIGN);
 
-	//
-	// Ищем кэш для страниц соответствующего размера или место для вставки
-	// нового. Алгоритм постоен так, что кэши упорядочены в списке от больших
-	// размеров к меньшим
-	//
 	struct salloc_cache *cache = NULL;
 	int i = 0;
 	for (; i < nih_slabs_n; ++i)
 	{
-		//
-		// Нашли кэш для страниц ровно такого размера, как нам нужно
-		//
 		if (_nsize == nih_slabs[i]->item_size)
 		{
 			cache = nih_slabs[i];
 			break;
 		}
 
-		//
-		// Если остались только кэши для страниц меньшего размера то дальше
-		// смотреть нет смысла
-		//
 		if (nih_slabs[i]->item_size < _nsize)
 			break;
 	}
 
-	//
-	// Если кэш не найден, то вставляем новый на найденное место. Страницы
-	// могут распределяться произвольно а не в каком-то определённом порядке
-	// размеров
-	//
 	if (!cache)
 	{
 		cache = xcalloc (1, sizeof (struct salloc_cache));
@@ -98,9 +83,6 @@ nih_realloc (void* _old, size_t _nsize, void* _arg)
 		++nih_slabs_n;
 	}
 
-	//
-	// Кэш найден или создан, можно создавать страницу
-	//
 	void* new = salloc_cache_alloc (cache);
 	if (!new)
 		panic ("Out of memory");

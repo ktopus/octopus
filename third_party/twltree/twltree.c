@@ -91,7 +91,12 @@ inner_tuple_key_2_index_key(void* index_key, const void* tuple_key, void* arg) {
 	return true;
 }
 
-static u_int32_t default_sizes[] = {29, 33, 37, 41, 45, 49, 53, 57};
+static u_int32_t default_sizes[] = {
+	  29,   33,   37,   41,   45,   49,   53,   57, //   +4 (  24 байта)
+	 185,  313,  441,  569,  697,  825,  953, 1081, // +128 ( 768 байт )
+	1337, 1593, 1849, 2105, 2361, 2617, 2873, 3129, // +256 (1536 байт )
+};
+
 #define SMALLEST(tt) ((tt)->conf->page_sizes[0])
 #define LARGEST(tt) ((tt)->conf->page_sizes[(tt)->conf->page_sizes_n - 1])
 static inline u_int32_t
