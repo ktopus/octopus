@@ -49,12 +49,65 @@ static struct twltree_conf_t twltree_compact_conf = {
 };
 
 /**
+ * @brief Поиск индекса кэша в заданном списке, для элементов не меньших
+ *        чем заданный размер
+ */
+static inline size_t
+twl_lowerbound (struct salloc_cache** _slabs, size_t _slabs_n, size_t _nsize)
+{
+	assert (_slabs);
+	assert (_slabs_n > 0);
+
+	//
+	// Сразу проверяем крайние случаи
+	//
+	if (_nsize <= _slabs[0]->item_size)
+		return 0;
+	if (_nsize  > _slabs[_slabs_n - 1]->item_size)
+		return _slabs_n;
+
+	//
+	// Индексы первого и последнего элементов массива
+	//
+	size_t low  = 0;
+	size_t high = _slabs_n;
+
+	//
+	// Пока диапазон поиска не пуст
+	//
+	size_t mid;
+	while (low < high)
+	{
+		//
+		// Середина диапазона поиска
+		//
+		mid = low + (high - low)/2;
+
+		//
+		// Если заданный размер меньше или равен размеру элементов кэшей
+		// слева, то корректируем правую границу диапазона поиска
+		//
+		if (_nsize <= _slabs[mid]->item_size)
+			high = mid;
+
+		//
+		// Иначе корректируем левую границу диапазона
+		//
+		else
+			low = mid + 1;
+	}
+
+	assert ((low > 0) && (low < _slabs_n));
+	return low;
+}
+
+/**
  * @brief Базовая функция изменения размера страницы
  */
 static void*
 twl_realloc (void* _old, size_t _nsize)
 {
-	static int                   twl_slabs_n = 0;
+	static size_t                twl_slabs_n = 0;
 	static struct salloc_cache** twl_slabs   = NULL;
 
 	//
@@ -87,24 +140,12 @@ twl_realloc (void* _old, size_t _nsize)
 	//        но здесь нам без разницы
 	//
 	struct salloc_cache* cache = NULL;
-	int i = 0;
-	for (; i < twl_slabs_n; ++i)
+	size_t i = twl_slabs_n;
+	if (twl_slabs)
 	{
-		//
-		// Нашли кэш для страниц ровно такого размера, как нам нужно
-		//
-		if (twl_slabs[i]->item_size == _nsize)
-		{
+		i = twl_lowerbound (twl_slabs, twl_slabs_n, _nsize);
+		if ((i < twl_slabs_n) && (twl_slabs[i]->item_size == _nsize))
 			cache = twl_slabs[i];
-			break;
-		}
-
-		//
-		// Если остались только кэши для страниц меньшего размера то дальше
-		// смотреть нет смысла
-		//
-		if (twl_slabs[i]->item_size < _nsize)
-			break;
 	}
 
 	//
@@ -159,7 +200,7 @@ twl_realloc (void* _old, size_t _nsize)
 static void*
 twl_compact_realloc (void* _old, size_t _nsize)
 {
-	static struct salloc_cache* twl_compact_slabs = NULL;
+	static struct salloc_cache** twl_compact_slabs = NULL;
 
 	//
 	// Если страница больше не нужна, то удаляем её
@@ -189,8 +230,9 @@ twl_compact_realloc (void* _old, size_t _nsize)
 			//
 			size_t size = twltree_page_header_size () + sizeof (tnt_ptr)*twltree_compact_conf.page_sizes[i];
 
-			salloc_cache_init (&twl_compact_slabs[i], size, SALLOC_ARENA_GROW, "twl_compact");
-			assert (twl_compact_slabs[i].item_size == SALLOC_ALIGN_UP (size, SALLOC_ALIGN));
+			twl_compact_slabs[i] = xcalloc (1, sizeof (struct salloc_cache));
+			salloc_cache_init (twl_compact_slabs[i], size, SALLOC_ARENA_GROW, "twl_compact");
+			assert (twl_compact_slabs[i]->item_size == SALLOC_ALIGN_UP (size, SALLOC_ALIGN));
 		}
 	}
 
@@ -198,24 +240,13 @@ twl_compact_realloc (void* _old, size_t _nsize)
 	// Пытаемся распределить память для страницы в кэшах для мелких страниц
 	//
 	void* new = NULL;
-	if (_nsize <= twl_compact_slabs[twltree_compact_conf.page_sizes_n - 1].item_size)
 	{
-		for (u32 i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
+		size_t i = twl_lowerbound (twl_compact_slabs, twltree_compact_conf.page_sizes_n, _nsize);
+		if (i < twltree_compact_conf.page_sizes_n)
 		{
-			//
-			// Здесь не пытаемся подобрать в точности кэш под заданный размер,
-			// а берём наиболее подходящий
-			//
-			// FIXME: может быть использовать что-то похожее на std::lower_bound,
-			//        а не простой перебор?
-			//
-			if (_nsize <= twl_compact_slabs[i].item_size)
-			{
-				new = salloc_cache_alloc (&twl_compact_slabs[i]);
-				if (!new)
-					panic ("Out of memory");
-				break;
-			}
+			new = salloc_cache_alloc (twl_compact_slabs[i]);
+			if (!new)
+				panic ("Out of memory");
 		}
 	}
 
