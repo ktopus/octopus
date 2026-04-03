@@ -17,6 +17,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <assert.h>
 
 #if HAVE_THIRD_PARTY_QUEUE_H
 # include <third_party/queue.h>
@@ -51,6 +52,7 @@
 	({                                     \
 		uintptr_t __0_v = (uintptr_t)(_v); \
 		uintptr_t __0_a = (uintptr_t)(_a); \
+		assert (__0_a > 0);                \
 		__0_v &= ~(__0_a - 1);             \
 		(__typeof__ (_v))__0_v;            \
 	})
@@ -64,6 +66,7 @@
 		uintptr_t __0_v = (uintptr_t)(_v); \
 		uintptr_t __0_a = (uintptr_t)(_a); \
 		uintptr_t __0_n = __0_v;           \
+		assert (__0_a > 0);                \
 		__0_n &= ~(__0_a - 1);             \
 		if (__0_n < __0_v)                 \
 			__0_n += __0_a;                \
@@ -257,24 +260,24 @@ void salloc_report (int _base, void* _data);
 #endif
 
 /**
- * @brief Поиск индекса кэша в заданном списке, для элементов не меньших
- *        чем заданный размер
+ * @brief Поиск в заданном списке индекса кэша, начиная с которого элементы
+ *        кэшей не меньше чем заданный размер
  */
 static inline size_t
-salloc_cache_lowerbound (struct salloc_cache** _slabs, size_t _slabs_n, size_t _nsize)
+salloc_cache_lowerbound (struct salloc_cache** _slabs, size_t _slabs_n, size_t _size)
 {
 	//
 	// Сразу проверяем крайние случаи
 	//
 	if (!_slabs)
 		return _slabs_n;
-	if (_nsize <= _slabs[0]->item_size)
+	if (_size <= _slabs[0]->item_size)
 		return 0;
-	if (_nsize  > _slabs[_slabs_n - 1]->item_size)
+	if (_size > _slabs[_slabs_n - 1]->item_size)
 		return _slabs_n;
 
 	//
-	// Индексы первого и последнего элементов массива
+	// Индексы первого и последнего элементов списка
 	//
 	size_t low  = 0;
 	size_t high = _slabs_n;
@@ -282,23 +285,25 @@ salloc_cache_lowerbound (struct salloc_cache** _slabs, size_t _slabs_n, size_t _
 	//
 	// Пока диапазон поиска не пуст
 	//
-	size_t mid;
 	while (low < high)
 	{
 		//
-		// Середина диапазона поиска
+		// Средний элемент диапазона
 		//
-		mid = low + (high - low)/2;
+		size_t mid = low + (high - low)/2;
 
 		//
-		// Если заданный размер меньше или равен размеру элементов кэшей
-		// слева, то корректируем правую границу диапазона поиска
+		// Если заданный размер меньше или равен размеру
+		// элементов кэшей слева, то корректируем правую
+		// границу диапазона
 		//
-		if (_nsize <= _slabs[mid]->item_size)
+		if (_size <= _slabs[mid]->item_size)
 			high = mid;
 
 		//
-		// Иначе корректируем левую границу диапазона
+		// Иначе корректируем левую границу диапазона на
+		// +1, так как точно известно, что mid меньше чем
+		// заданный _size
 		//
 		else
 			low = mid + 1;
