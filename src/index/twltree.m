@@ -54,8 +54,8 @@ static struct twltree_conf_t twltree_compact_conf = {
 static void*
 twl_realloc (void* _old, size_t _nsize)
 {
-	static size_t                twl_slabs_n = 0;
 	static struct salloc_cache** twl_slabs   = NULL;
+	static size_t                twl_slabs_n = 0;
 
 	//
 	// Если страница больше не нужна, то удаляем её
@@ -98,7 +98,7 @@ twl_realloc (void* _old, size_t _nsize)
 		// мы затем найдём для аналогично выровненного размера
 		//
 		cache = xcalloc (1, sizeof (struct salloc_cache));
-		salloc_cache_init (cache, _nsize, SALLOC_ARENA_GROW, "tree/twl/common");
+		salloc_cache_init (cache, _nsize, SALLOC_ARENA_GROW, "tree/twl");
 		assert (_nsize == cache->item_size);
 
 		//
@@ -137,9 +137,10 @@ twl_realloc (void* _old, size_t _nsize)
  * собственный кэш со страницей salloc в несколько мегабайт.
  */
 static void*
-twl_compact_realloc (void* _old, size_t _nsize)
+twl_realloc_small (void* _old, size_t _nsize)
 {
-	static struct salloc_cache** twl_compact_slabs = NULL;
+	static struct salloc_cache** twl_slabs_small   = NULL;
+	static size_t                twl_slabs_small_n = 0;
 
 	//
 	// Если страница больше не нужна, то удаляем её
@@ -153,26 +154,27 @@ twl_compact_realloc (void* _old, size_t _nsize)
 
 	//
 	// Для наиболее часто используемых размеров страниц заранее создаём набор
-	// таблиц по заданной конфигурации
+	// кэшей по заданной конфигурации
 	//
 	// Здесь важно, чтобы размеры были упорядочены. На этом построен алгоритм
 	// поиска подходящего кэша
 	//
-	if (!twl_compact_slabs)
+	// Размер фиксируем при первом создании и в дальнейшем не меняем
+	//
+	if (!twl_slabs_small && (twltree_compact_conf.page_sizes_n > 0))
 	{
-		assert (twltree_compact_conf.page_sizes_n != 0);
-
-		twl_compact_slabs = xcalloc (twltree_compact_conf.page_sizes_n, sizeof (*twl_compact_slabs));
-		for (u32 i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
+		twl_slabs_small_n = twltree_compact_conf.page_sizes_n;
+		twl_slabs_small   = xcalloc (twl_slabs_small_n, sizeof (*twl_slabs_small));
+		for (u32 i = 0; i < twl_slabs_small_n; ++i)
 		{
 			//
 			// Размер здесь равен: 2*4 + 2*8 + 6*twltree.c::default_sizes[i]
 			//
 			size_t size = twltree_page_header_size () + sizeof (tnt_ptr)*twltree_compact_conf.page_sizes[i];
 
-			twl_compact_slabs[i] = xcalloc (1, sizeof (struct salloc_cache));
-			salloc_cache_init (twl_compact_slabs[i], size, SALLOC_ARENA_GROW, "tree/twl/compact");
-			assert (twl_compact_slabs[i]->item_size == SALLOC_ALIGN_UP (size, SALLOC_ALIGN));
+			twl_slabs_small[i] = xcalloc (1, sizeof (struct salloc_cache));
+			salloc_cache_init (twl_slabs_small[i], size, SALLOC_ARENA_GROW, "tree/twl/small");
+			assert (twl_slabs_small[i]->item_size == SALLOC_ALIGN_UP (size, SALLOC_ALIGN));
 		}
 	}
 
@@ -186,22 +188,31 @@ twl_compact_realloc (void* _old, size_t _nsize)
 	// распределению памяти в зоне маленьких объектов, где размеры
 	// отличаются чуть больше чем на размер выравнивания SALLOC_ALIGN
 	//
-	// FIXME: по результатам экспериментов на больших данных выяснилось, что
-	//        увлекаться объдинением кэшей не стоит. При попытке объединить
-	//        чуть больше мелких кэшей (до 20Кбайт на страницу индекса) программа
-	//        начала подтормаживать. Слияние кэшей задавалось через увеличение
-	//        списка кэшей в twltree.c:default_sizes. Однако этот же параметр
-	//        используется для вычисления размера для следующей страницы в
-	//        twltree.c:next_size и вот тут, скорее всего, и начинались тормоза
-	//        из-за того, что размеры страниц получались неоптимальными
+	// По результатам экспериментов на больших данных выяснилось, что
+	// увлекаться объдинением кэшей не стоит. При попытке объединить
+	// чуть больше мелких кэшей (до 20Кбайт на страницу индекса) программа
+	// начала подтормаживать. Слияние кэшей задавалось через увеличение
+	// списка кэшей в twltree.c:default_sizes. Однако этот же параметр
+	// используется для вычисления размера для следующей страницы в
+	// twltree.c:next_size и вот тут, скорее всего, и начинались тормоза
+	// из-за того, что размеры страниц получались неоптимальными
+	//
+	// Однако и возвращаться к предыдущему варианту с использованием точного
+	// равенства для выделения страниц в кэше (как это реализовано в twl_realloc)
+	// тоже не нужно, так как мелких страниц, которые не соответствуют
+	// страндартным размерам, требуется очень немного и размер неиспользуемой
+	// памяти при выделении чуть больше памяти на страницу в стандартном кэше
+	// существенно меньше неиспользуемой памяти в странице salloc для мелкого
+	// кэша при нестандартного размере страниц (тем более что эти кэши не
+	// объединяются для индексов с разными размерами ключей)
 	//
 	void* new = NULL;
 	{
-		size_t i = salloc_cache_lowerbound (twl_compact_slabs, twltree_compact_conf.page_sizes_n, _nsize);
-		if (i < twltree_compact_conf.page_sizes_n)
+		size_t i = salloc_cache_lowerbound (twl_slabs_small, twl_slabs_small_n, _nsize);
+		if (i < twl_slabs_small_n)
 		{
-			assert (_nsize <= twl_compact_slabs[i]->item_size);
-			new = salloc_cache_alloc (twl_compact_slabs[i]);
+			assert (_nsize <= twl_slabs_small[i]->item_size);
+			new = salloc_cache_alloc (twl_slabs_small[i]);
 			if (!new)
 				panic ("Out of memory");
 		}
@@ -433,7 +444,7 @@ init:(struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc
 	[super init:_ic dtor:_dc];
 
 	tree.conf             = &twltree_compact_conf;
-	tree.tlrealloc        = twl_compact_realloc;
+	tree.tlrealloc        = twl_realloc_small;
 	tree.sizeof_index_key = node_size;
 	tree.sizeof_tuple_key = sizeof (tnt_ptr);
 	tree.arg              = self;

@@ -59,7 +59,6 @@ hash_key (void* _h, u64 _key)
 	PHash* h = _h;
 
 	struct index_node* n = (struct index_node*)(uintptr_t)_key;
-
 	return gen_hash_node (n, &h->conf);
 }
 

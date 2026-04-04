@@ -29,13 +29,13 @@
 #include <stddef.h>
 #include <inttypes.h>
 
-struct ptr_hash;
 struct ptr_hash_desc {
 	uint64_t (*hash)      (void *arg, void* ptr);
 	uint64_t (*hashKey)  (void *arg, uint64_t key);
 	int      (*equalToKey)(void *arg, void* ptr, uint64_t key);
 };
 
+struct ptr_bucket;
 struct ptr_hash {
 	struct ptr_hash_desc const *desc;
 	struct ptr_bucket *buckets;

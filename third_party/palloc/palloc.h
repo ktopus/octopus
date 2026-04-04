@@ -161,6 +161,11 @@ bool palloc_owner (struct palloc_pool* _pool, void* _ptr, size_t _size);
 void* pchunk_alloc (size_t _size);
 
 /**
+ * @brief Изменить размер чанка
+ */
+void* pchunk_realloc (void* _ptr, size_t _nsize);
+
+/**
  * @brief Максимальный размер блока памяти, который можно использовать в
  *        ранее распределённом чанке
  */
