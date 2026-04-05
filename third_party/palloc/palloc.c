@@ -1029,8 +1029,13 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	// нужного размера
 	//
 	{
+#if HAVE_MAP_FIXED_NOREPLACE
 		void* chunk_add = mmap ((void*)chunk + osize, nsize - osize, PROT_READ|PROT_WRITE,
 									MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE, -1, 0);
+#else
+		void* chunk_add = mmap ((void*)chunk + osize, nsize - osize, PROT_READ|PROT_WRITE,
+									MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+#endif
 		if (chunk_add != MAP_FAILED)
 		{
 			if (((void*)chunk + (nsize - osize)) == chunk_add)

@@ -97,6 +97,9 @@
 /* Define to 1 if MADV_HUGEPAGE provided */
 #undef HAVE_MADV_HUGEPAGE
 
+/* Define to 1 if MAP_FIXED_NOREPLACE provided */
+#undef HAVE_MAP_FIXED_NOREPLACE
+
 /* Define to 1 if you have the `poll' function. */
 #undef HAVE_POLL
 
