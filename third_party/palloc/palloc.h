@@ -155,32 +155,23 @@ bool palloc_exists (struct palloc_pool* _pool);
 bool palloc_owner (struct palloc_pool* _pool, void* _ptr, size_t _size);
 
 /**
- * @brief Распределить не связанный с пулами чанк минимального размера,
- *        который подходит для заданного размера блока памяти
- */
-void* pchunk_alloc (size_t _size);
-
-/**
  * @brief Изменить размер чанка
+ *
+ * @param[in] _ptr   указатель на ранее выделенный блок памяти
+ * @param[in] _osize размер данных начиная от @ _ptr, которые нужно перенести
+ *                   в новый блок памяти
+ * @param[in] _nsize размер нового блока памяти. Если памяти в новом блоке не
+ *                   хватает для переноса заданного размера @a _osize, то
+ *                   будет перенесено ровно столько данных, сколько задано
+ *                   в @a _nsize
  */
-void* pchunk_realloc (void* _ptr, size_t _nsize);
+void* pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize);
 
 /**
  * @brief Максимальный размер блока памяти, который можно использовать в
  *        ранее распределённом чанке
  */
 size_t pchunk_usable (void* _ptr);
-
-/**
- * @brief Для заданного размера нужен тот же самый класс чанка, что уже
- *        распределён для имеющегося блока памяти
- */
-bool pchunk_sameklass (void* _ptr, size_t _size);
-
-/**
- * @brief Освободить заданный чанк
- */
-void pchunk_free (void* _ptr);
 
 /**
  * @brief Сборка мусора в системе palloc

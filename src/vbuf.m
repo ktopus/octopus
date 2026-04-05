@@ -152,7 +152,7 @@ vbuf_enlarge_chunk (struct vbuf* _b, int _add)
 	if (_add < -1)
 	{
 		if (_b->mem)
-			pchunk_free (_b->mem);
+			pchunk_realloc (_b->mem, 0, 0);
 		_b->mem = _b->ptr = _b->end = NULL;
 		_b->free = 0;
 
@@ -180,28 +180,6 @@ vbuf_enlarge_chunk (struct vbuf* _b, int _add)
 		int len = _b->end - _b->ptr;
 
 		//
-		// Если в буфере до начала данных есть достаточно места
-		//
-		if (_add <= bfr)
-		{
-			//
-			// Если уменьшить размер чанка под буфер с выполнением условия
-			// по свободному месту не получается, то просто дефрагментируем
-			// буфер, свободного места в нём достаточно и распределять новый
-			// чанк нет необходимости
-			//
-			if (_b->mem && pchunk_sameklass (_b->mem, len + _b->free + _add))
-			{
-				memmove (_b->mem, _b->ptr, len);
-				_b->free += bfr;
-				_b->ptr   = _b->mem;
-				_b->end   = _b->ptr + len;
-
-				return _b->end - _b->mem + _b->free;;
-			}
-		}
-
-		//
 		// Проверяем ограничение на максимальный размер буфера
 		//
 		if ((len + _b->free + _add) > VBUF_SIZE_MAX)
@@ -209,45 +187,28 @@ vbuf_enlarge_chunk (struct vbuf* _b, int _add)
 					   len + _b->free + _add);
 
 		//
-		// Предыдущая память буфера
+		// Всегда сначала дефрагментируем буфер
 		//
-		void* mem = _b->mem;
-		void* ptr = _b->ptr;
+		memmove (_b->mem, _b->ptr, len);
+		_b->free += bfr;
+		_b->ptr   = _b->mem;
+		_b->end   = _b->ptr + len;
 
 		//
-		// Распределяем новый чанк под буфер с уменьшением или увеличением
-		// его размера. Здесь не используем pchunk_realloc поскольку в
-		// наиболее частом случае попадания в фиксированный класс перемещать
-		// будем только часть памяти и в начало буфера
+		// Перераспределяем память
 		//
-		void* nmem = pchunk_alloc (len + _b->free + _add);
+		void* nmem = pchunk_realloc (_b->mem, len, len + _b->free + _add);
 		if (!nmem)
 			raise_fmt ("chunk: can't allocate %d bytes", len + _b->free + _add);
 
 		//
-		// Устанавливаем новую память. Использовать будем всю свободную
-		// область чанка
+		// Коррекцию буфера надо делать всегда, так как даже оставшись
+		// на том же месте он мого изменить размер
 		//
+		_b->free = pchunk_usable (nmem) - len;
 		_b->mem  = nmem;
-		_b->free = pchunk_usable (_b->mem);
 		_b->ptr  = _b->mem;
-		_b->end  = _b->mem;
-
-		//
-		// Переносим данные
-		//
-		if (len > 0)
-		{
-			memmove (_b->ptr, ptr, len);
-			_b->end  += len;
-			_b->free -= len;
-		}
-
-		//
-		// Освобождаем старый чанк
-		//
-		if (mem)
-			pchunk_free (mem);
+		_b->end  = _b->ptr + len;
 	}
 
 	return _b->end - _b->mem + _b->free;;
