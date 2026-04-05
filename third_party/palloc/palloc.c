@@ -1018,7 +1018,7 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	bzero (&chunk->link, sizeof (chunk->link));
 	ASAN_UNPOISON_MEMORY_REGION (chunk, chunk->size);
 
-#if !HAVE_MREMAP
+#if HAVE_MREMAP
 	struct chunk* new_chunk = mremap (chunk, osize, nsize, MREMAP_MAYMOVE);
 	if (new_chunk == MAP_FAILED)
 		new_chunk = NULL;
