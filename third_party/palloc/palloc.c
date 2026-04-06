@@ -1041,8 +1041,7 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 
 	//
 	// Убираем старый чанк из списка, так как он может переехать
-	// по новому адресу и старый нам станет недоступен а ссылки
-	// на него повиснут
+	// по новому адресу и ссылки на него повиснут
 	//
 	g_allocated      -= chunk->size;
 	g_allocated_used -= chunk->size - sizeof (*chunk) - sizeof (g_red_zone);
