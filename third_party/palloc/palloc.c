@@ -1219,6 +1219,26 @@ pchunk_usable (void* _ptr)
 }
 
 void
+pchunk_dontneed (void* _ptr _unused_, size_t _off _unused_, size_t _size _unused_)
+{
+#if HAVE_MADVISE
+	assert (_ptr);
+
+	struct chunk* chunk = chunk_of (_ptr);
+	void* pb = ALIGN_UP (_ptr + _off, g_pagesize);
+	void* pe = ALIGN_LO (_ptr + _off + _size, g_pagesize);
+	if (pb <= (ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize) - g_pagesize))
+	{
+		if (pe > ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize))
+			pe = ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize);
+
+		if (pb < pe)
+			madvise (pb, pe - pb, MADV_DONTNEED);
+	}
+#endif
+}
+
+void
 palloc_gc (bool _force)
 {
 	//
