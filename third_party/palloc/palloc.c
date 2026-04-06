@@ -301,7 +301,8 @@ __palloc_init (void)
 }
 
 /**
- * @brief Минимально необходимый полный размер чанка
+ * @brief Минимально необходимый полный размер чанка не выровненый по
+ *        размеру страницы
  */
 static inline size_t
 chunk_need_size (size_t _size)
@@ -873,7 +874,7 @@ pchunk_alloc (size_t _size)
 /**
  * @brief Размер класса чанка, после которого мы считаем, что дешевле
  *        выполнить системный вызов на перераспределение адресного
- *        пространства нежели выполнить перемещение данных
+ *        пространства нежели перемещать данных
  */
 #define PCHUNK_MAX_KLASS (32*1024)
 
@@ -905,7 +906,7 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	}
 
 	//
-	// Ищем подходящий класс для распределения нового чанка
+	// Ищем подходящий класс для нового чанка
 	//
 	struct chunk_klass* new_klass = chunk_klass_for (_nsize);
 	assert (new_klass);
@@ -916,7 +917,7 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 		new_klass = &g_chunk_klasses[nelem (g_chunk_klasses) - 1];
 
 	//
-	// Распределение нового чанка
+	// Если задано создание нового чанка
 	//
 	if (!_ptr)
 	{
@@ -950,42 +951,72 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	if ((chunk->klass->size < ALMOST_UNLIMITED) || (new_klass->size < ALMOST_UNLIMITED))
 	{
 		//
-		// Если класс чанка не меняется, то ничего перераспределять не
+		// Если класс чанка не меняется, то ничего делать не
 		// надо
 		//
 		if (chunk->klass == new_klass)
 			return _ptr;
 
 		//
-		// Иначе создаём новый чанк и переносим туда заданные данные,
-		// а старый чанк удаляем
+		// Иначе создаём новый чанк и переносим туда заданные
+		// данные, а старый чанк удаляем
 		//
-		void* ptr = pchunk_realloc (NULL, 0, _nsize);
-		if (ptr)
+		struct chunk* new_chunk = chunk_for_klass (new_klass, chunk_need_size (_nsize));
+		if (new_chunk)
 		{
+			//
+			// Весь новый чанк отдаём пользователю
+			//
+			void* ptr = chunk_alloc (new_chunk, chunk_free (new_chunk) - sizeof (g_red_zone));
+			assert (ptr);
+
+			//
+			// Переносим туда данные
+			//
 			memmove (ptr, _ptr, MIN (_osize, _nsize));
-			pchunk_realloc (_ptr, 0, 0);
+
+			//
+			// Добавляем новый чанк в список
+			//
+			TAILQ_INSERT_TAIL (&g_chunks, new_chunk, link);
+
+			//
+			// Освобождаем старый чанк
+			//
+			TAILQ_REMOVE (&g_chunks, chunk, link);
+			bzero (&chunk->link, sizeof (chunk->link));
+			release_chunk (chunk);
+			palloc_gc (false);
+			return ptr;
 		}
 
-		return ptr;
+		return NULL;
 	}
 
 	//
-	// Если размер UNLIMITED чанка менять не нужно, то ничего не
-	// перераспределяем
+	// Размеры старого и нового UNLIMITED чанков
 	//
-	if (chunk->size == ALIGN_UP (chunk_need_size (_nsize), g_pagesize))
+	size_t osize = chunk->size;
+	size_t nsize = ALIGN_UP (chunk_need_size (_nsize), g_pagesize);
+
+	//
+	// Если размер UNLIMITED чанка не меняются, то ничего не
+	// делаем
+	//
+	if (osize == nsize)
 		return _ptr;
 
 	//
 	// Если это изменение размера в пределах ALMOST_UNLIMITED класса, то
 	// пытаемся хитрить для возможного уменьшения копирования памяти. Это
 	// крайне важно для больших чанков, когда копирование памяти туда-сюда
-	// может выходить очень дорогим
+	// может выходить очень дорогим (например для гигантских phash)
 	//
-	size_t osize = chunk->size;
-	size_t nsize = ALIGN_UP (chunk_need_size (_nsize), g_pagesize);
-	assert (osize != nsize);
+	// mremap же не копирует данные, а пересоздаёт таблицу страниц
+	// оставляя сами страницы не тронутыми. Если mremap не подерживается,
+	// то эмулируем его поведение с помощью mmap (полностью конечно не
+	// сможем так как к внутренним таблицам страниц доступа не имеем)
+	//
 
 	//
 	// Если размер чанка уменьшается, то отрезаем хвост чанка
@@ -995,8 +1026,8 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 		size_t dsize = osize - nsize;
 		assert ((dsize > 0) && ALIGN_LO (dsize, g_pagesize) == dsize);
 
-		chunk->size  = nsize;
-		chunk->brk   = (void*)chunk + nsize;
+		chunk->size = nsize;
+		chunk->brk  = (void*)chunk + nsize;
 		ASAN_UNPOISON_MEMORY_REGION (chunk->brk - sizeof (g_red_zone),
 									 dsize + sizeof (g_red_zone));
 		munmap (chunk->brk, dsize);
@@ -1010,7 +1041,8 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 
 	//
 	// Убираем старый чанк из списка, так как он может переехать
-	// по новому адресу и старый нам станет недоступен
+	// по новому адресу и старый нам станет недоступен а ссылки
+	// на него повиснут
 	//
 	g_allocated      -= chunk->size;
 	g_allocated_used -= chunk->size - sizeof (*chunk) - sizeof (g_red_zone);
@@ -1019,6 +1051,11 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	ASAN_UNPOISON_MEMORY_REGION (chunk, chunk->size);
 
 #if HAVE_MREMAP
+	//
+	// Наиболее оптимальный вариант, когда ядро за нас делает всю работу
+	// при этом только перераспределяя/дополняя/обрезая таблицу страниц
+	// памяти не копируя сами страницы с данными с места на место
+	//
 	struct chunk* new_chunk = mremap (chunk, osize, nsize, MREMAP_MAYMOVE);
 	if (new_chunk == MAP_FAILED)
 		new_chunk = NULL;
@@ -1030,9 +1067,24 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	//
 	{
 #if HAVE_MAP_FIXED_NOREPLACE
+		//
+		// Нормальный вариант с фейлом, если не удалось добавить память
+		// по заданному адресу без разрушения того, что уже есть по
+		// этому адресу. Недостаток только в необходимости вручную
+		// перенести данные из одного места в другое (правда это
+		// очень существенный недостаток с точки зрения того, ради
+		// чего всё затевалось)
+		//
 		void* chunk_add = mmap ((void*)chunk + osize, nsize - osize, PROT_READ|PROT_WRITE,
 									MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE, -1, 0);
 #else
+		//
+		// Самый плохой вариант, когда мы только надеемся, что память
+		// будет распределена так, как нужно. Ставить флаг MAX_FIXED
+		// нельзя, так как если память уже используется в заданной
+		// зоне то она будет разрушена. Это приведёт к проблемам,
+		// которые сложно обнаруживать. ASAN здесь не поможет
+		//
 		void* chunk_add = mmap ((void*)chunk + osize, nsize - osize, PROT_READ|PROT_WRITE,
 									MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
 #endif
@@ -1048,7 +1100,7 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	//
 	// Если по каким-то причинам добавить память не удалось, то
 	// распределяем под новый чанк новую память и переносим туда
-	// все данные из старого
+	// заданные данные из старого
 	//
 	if (!new_chunk)
 	{
@@ -1070,13 +1122,14 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 			memmove (ptr, _ptr, MIN (_osize, _nsize));
 
 			//
-			// Добавляем новый чанк в список
+			// Добавляем новый чанк в список. Здесь статистику корректировать
+			// не надо, она скорректирована в chunk_for_klass/chunk_alloc
 			//
 			TAILQ_INSERT_TAIL (&g_chunks, new_chunk, link);
 
 			//
-			// Освобождаем старый чанк предварительно восстановив
-			// статистику
+			// Освобождаем старый чанк предварительно восстановив его
+			// статистику для корректного отката в release_chunk
 			//
 			g_allocated      += chunk->size;
 			g_allocated_used += chunk->size - sizeof (*chunk) - sizeof (g_red_zone);
@@ -1101,14 +1154,14 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 		assert (!new_chunk->link.tqe_prev);
 
 		//
-		// Настраиваем чанк
+		// Настраиваем новый чанк
 		//
 		new_chunk->size = nsize;
 		new_chunk->brk  = (void*)new_chunk + nsize;
 		memcpy (new_chunk->brk - sizeof (g_red_zone), g_red_zone, sizeof (g_red_zone));
 
 		//
-		// Добавляем чанк обратно в список
+		// Добавляем новый чанк в список
 		//
 		g_allocated      += new_chunk->size;
 		g_allocated_used += new_chunk->size - sizeof (*new_chunk) - sizeof (g_red_zone);
@@ -1122,22 +1175,30 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 		ASAN_POISON_MEMORY_REGION (new_chunk->brk - sizeof (g_red_zone), sizeof (g_red_zone));
 
 		//
-		// Новый
+		// Новый указатель на данные. Если повезло, то он не изменился
 		//
 		return (void*)new_chunk + sizeof (*new_chunk) + sizeof (g_red_zone);
 	}
 	//
 	// FIXME: Надеюсь, что если *mmap сфейлился, то старую память
-	//        он не тронул
+	//        он не тронул. Надо восстановить старый чанк и вернуть
+	//        NULL
 	//
 	else
 	{
+		assert (ALIGN_LO (chunk, g_pagesize) == chunk);
+		assert (chunk->magic == PALLOC_CHUNK_MAGIC);
+		assert (chunk->size  == osize);
+		assert (chunk->brk   == ((void*)chunk + osize));
+		assert (!chunk->link.tqe_prev);
+
 		//
 		// Добавляем старый чанк обратно в список
 		//
 		g_allocated      += chunk->size;
 		g_allocated_used += chunk->size - sizeof (*chunk) - sizeof (g_red_zone);
 		TAILQ_INSERT_TAIL (&g_chunks, chunk, link);
+
 		//
 		// Настраиваем доступ
 		//
