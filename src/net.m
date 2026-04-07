@@ -539,6 +539,7 @@ postconnect (const struct sockaddr_in* _addr, int _fd)
 		return -1;
 	}
 
+#if 0
 	//
 	// Включаем таймаут на закрытие сокета для ожидания отправки накопленных
 	// в буфере данных. Данная задержка необходима, так как в ряде случаев
@@ -557,6 +558,7 @@ postconnect (const struct sockaddr_in* _addr, int _fd)
 		close (_fd);
 		return -1;
 	}
+#endif
 
 	return _fd;
 }
@@ -606,7 +608,7 @@ server_socket (int _type, const struct sockaddr *_saddr)
 	// Полностью отключаем задержку на сокете приёма входящих соединений
 	// при закрытии
 	//
-	struct linger ling = { 1, 0 };
+	struct linger ling = { 1, 0/*в секундах*/ };
 	if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &ling, sizeof (ling))  < 0)
 		return server_socket_close (fd, _saddr, "setsockopt SO_LINGER");
 
