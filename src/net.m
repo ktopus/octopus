@@ -540,8 +540,8 @@ postconnect (const struct sockaddr_in* _addr, int _fd)
 	}
 
 	//
-	// Выключаем ожидание отправки данных на сокете, пусть система сама
-	// завершает соединение с клиентом
+	// Выключаем ожидание отправки данных на сокете при закрытии, пусть
+	// система сама завершает соединение с клиентом
 	//
 	struct linger ling = { 0/*on/off*/, 0/*в секундах*/ };
 	if (setsockopt(_fd, SOL_SOCKET, SO_LINGER, &ling, sizeof (ling))  < 0)
@@ -596,8 +596,8 @@ server_socket (int _type, const struct sockaddr *_saddr)
 		return server_socket_close (fd, _saddr, "setsockopt SO_REUSEADDR");
 
 	//
-	// Выключаем ожидание отправки данных на сокете, пусть система сама
-	// завершает соединение с клиентом
+	// Выключаем ожидание отправки данных на сокете при закрытии, пусть
+	// система сама завершает соединение с клиентом
 	//
 	struct linger ling = { 0/*on/off*/, 0/*в секундах*/ };
 	if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &ling, sizeof (ling))  < 0)
