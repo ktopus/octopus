@@ -539,26 +539,17 @@ postconnect (const struct sockaddr_in* _addr, int _fd)
 		return -1;
 	}
 
-#if 0
 	//
-	// Включаем таймаут на закрытие сокета для ожидания отправки накопленных
-	// в буфере данных. Данная задержка необходима, так как в ряде случаев
-	// (например в интерфейсе администратора или memcached мы можем закрывать
-	// сокет по команде, но при этом ядру нужно дождаться отправки ответа на
-	// эту команду до реального закрытия сокета). При этом и ждать долго не
-	// стоит, так как это будет занимать сокет сервера
+	// Выключаем ожидание отправки данных на сокете, пусть система сама
+	// завершает соединение с клиентом
 	//
-	// Данная настройка не тормозит саму программу, так как действует
-	// настройка FIONBIO
-	//
-	struct linger ling = { 1, 1/*в секундах*/ };
+	struct linger ling = { 0/*on/off*/, 0/*в секундах*/ };
 	if (setsockopt(_fd, SOL_SOCKET, SO_LINGER, &ling, sizeof (ling))  < 0)
 	{
-		say_syserror ("%s:  SO_LINGER", __func__);
+		say_syserror ("%s: setsockopt SO_LINGER", __func__);
 		close (_fd);
 		return -1;
 	}
-#endif
 
 	return _fd;
 }
@@ -605,10 +596,10 @@ server_socket (int _type, const struct sockaddr *_saddr)
 		return server_socket_close (fd, _saddr, "setsockopt SO_REUSEADDR");
 
 	//
-	// Полностью отключаем задержку на сокете приёма входящих соединений
-	// при закрытии
+	// Выключаем ожидание отправки данных на сокете, пусть система сама
+	// завершает соединение с клиентом
 	//
-	struct linger ling = { 1, 0/*в секундах*/ };
+	struct linger ling = { 0/*on/off*/, 0/*в секундах*/ };
 	if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &ling, sizeof (ling))  < 0)
 		return server_socket_close (fd, _saddr, "setsockopt SO_LINGER");
 
