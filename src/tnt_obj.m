@@ -72,7 +72,7 @@ static size_t g_tnt_objects = 0;
  * @brief Статистика по использованию slab-памяти
  */
 static void
-tnt_slab_cb (int _base, void* _data _unused_)
+tnt_mem_cb (int _base, void* _data _unused_)
 {
 	stat_gauge_static (_base, OCT_OBJECTS        , g_oct_objects        );
 	stat_gauge_static (_base, OCT_OBJECT_REFS    , g_oct_object_refs    );
@@ -345,7 +345,7 @@ tnt_init ()
 	//
 	// Статистика по использованию slab-памяти данным модулем
 	//
-	stat_register_any ("slab", tnt_slab_cb, NULL, g_tnt_slab_stat, nelem (g_tnt_slab_stat));
+	stat_register_any ("mem", tnt_mem_cb, NULL, g_tnt_slab_stat, nelem (g_tnt_slab_stat));
 }
 
 static struct tnt_module g_tnt_module =

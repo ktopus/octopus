@@ -38,19 +38,19 @@
 /**
  * @brief Определение кодов имён для slab-статистики
  */
-#define RAFT_SLAB_STAT(_)     \
+#define RAFT_MEM_STAT(_)      \
 	_(RAFT_LOG_ENTRIES   , 0) \
 	_(RAFT_LOG_ENTRY_REFS, 1)
 
 /**
  * @brief Символические имена для кодов статистических переменных
  */
-enum raft_slab_stat ENUM_INITIALIZER(RAFT_SLAB_STAT);
+enum raft_slab_stat ENUM_INITIALIZER(RAFT_MEM_STAT);
 
 /**
  * @brief Имена для кодов статистических переменных
  */
-static const char* const g_raft_slab_stat[] = ENUM_STR_INITIALIZER(RAFT_SLAB_STAT);
+static const char* const g_raft_mem_stat[] = ENUM_STR_INITIALIZER(RAFT_MEM_STAT);
 
 /**
  * @brief Общее число распределённых данных для записей лога
@@ -66,7 +66,7 @@ static size_t g_raft_log_entry_refs = 0;
  * @brief Статистика по использованию slab-памяти
  */
 static void
-raft_slab_cb (int _base, void* _data _unused_)
+raft_mem_cb (int _base, void* _data _unused_)
 {
 	stat_gauge_static (_base, RAFT_LOG_ENTRIES   , g_raft_log_entries   );
 	stat_gauge_static (_base, RAFT_LOG_ENTRY_REFS, g_raft_log_entry_refs);
@@ -8197,7 +8197,7 @@ raft_config_check (struct octopus_cfg* _new)
 static void
 raft_module_init (void)
 {
-	stat_register_any ("slab", raft_slab_cb, NULL, g_raft_slab_stat, nelem (g_raft_slab_stat));
+	stat_register_any ("mem", raft_mem_cb, NULL, g_raft_mem_stat, nelem (g_raft_mem_stat));
 }
 
 static struct tnt_module g_raft_module =
