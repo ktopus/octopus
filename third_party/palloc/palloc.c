@@ -1404,7 +1404,7 @@ palloc_report (int _base, void* _data _unused_)
 {
 	assert (_base >= 0);
 
-	stat_gauge_named (_base, "palloc.arena", 12, (double)g_allocated);
+	stat_gauge_named (_base, "palloc.size", 12, (double)g_allocated);
 	if (g_allocated > 0)
 	{
 		stat_gauge_named (_base, "palloc.arena_used", 17, 100.0*(double)(g_allocated - g_allocated_unused)/g_allocated);
