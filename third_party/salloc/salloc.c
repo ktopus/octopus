@@ -1380,42 +1380,34 @@ salloc_info (struct vbuf* _out)
 
 	vbuf_printf (_out, "salloc:" CRLF);
 	//
-	// Суммарные данные
+	// Суммарные данные показываем только по fixed арене. Так хотят
+	// видеть тулзы мониторинга
 	//
 	// ВНИМАНИЕ!!! Осторожно с перименованиями! Выводимые здесь данные
 	//             используются самописными тулзами мониторинга админов!
 	//
+	if (g_fixed_arena->inited && (g_fixed_arena->size > 0))
 	{
-		size_t size       = 0;
-		size_t arena_used = 0;
-		size_t items_used = 0;
-		for (int i = 0; i < nelem (g_arena); ++i)
-		{
-			if (g_arena[i].inited)
-			{
-				size       += g_arena[i].size;
-				arena_used += g_arena[i].used - (size_t)g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE;
-				items_used += g_arena[i].items_used;
-			}
-		}
-		vbuf_printf (_out, "  size: %zu" CRLF, size);
-		if (size > 0)
-		{
-			vbuf_printf (_out, "  arena_used: %.2f"CRLF, 100.0*(double)arena_used/size);
-			vbuf_printf (_out, "  items_used: %.2f"CRLF, 100.0*(double)items_used/size);
-		}
-		else
-		{
-			vbuf_printf (_out, "  arena_used: %.2f"CRLF, 0.0);
-			vbuf_printf (_out, "  items_used: %.2f"CRLF, 0.0);
-		}
-		vbuf_printf (_out, "  slab_size: %zu"CRLF, SALLOC_PAGE_SIZE);
-		vbuf_printf (_out, "  smax_size: %zu"CRLF, MAX_SLAB_ITEM);
-		vbuf_printf (_out, "  page_size: %zu"CRLF, g_pagesize);
-		vbuf_printf (_out, "  head_size: %zu"CRLF, sizeof (struct salloc_slab));
-		vbuf_printf (_out, "  redz_size: %zu"CRLF, sizeof (g_red_zone));
-		vbuf_printf (_out, "  align: %d"     CRLF, SALLOC_ALIGN);
+		size_t size       = g_fixed_arena->size;
+		size_t arena_used = g_fixed_arena->used - (size_t)g_fixed_arena->free_slabs_cnt*SALLOC_PAGE_SIZE;
+		size_t items_used = g_fixed_arena->items_used;
+
+		vbuf_printf (_out, "  size: %zu"       CRLF, size);
+		vbuf_printf (_out, "  arena_used: %.2f"CRLF, 100.0*(double)arena_used/size);
+		vbuf_printf (_out, "  items_used: %.2f"CRLF, 100.0*(double)items_used/size);
 	}
+	else
+	{
+		vbuf_printf (_out, "  size: %zu"       CRLF, (size_t)0);
+		vbuf_printf (_out, "  arena_used: %.2f"CRLF, 0.0);
+		vbuf_printf (_out, "  items_used: %.2f"CRLF, 0.0);
+	}
+	vbuf_printf (_out, "  slab_size: %zu"CRLF, SALLOC_PAGE_SIZE);
+	vbuf_printf (_out, "  smax_size: %zu"CRLF, MAX_SLAB_ITEM);
+	vbuf_printf (_out, "  page_size: %zu"CRLF, g_pagesize);
+	vbuf_printf (_out, "  head_size: %zu"CRLF, sizeof (struct salloc_slab));
+	vbuf_printf (_out, "  redz_size: %zu"CRLF, sizeof (g_red_zone));
+	vbuf_printf (_out, "  align: %d"     CRLF, SALLOC_ALIGN);
 
 	//
 	// Выводим статистику по аренам
