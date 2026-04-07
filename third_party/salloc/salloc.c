@@ -145,6 +145,8 @@ struct salloc_slab
 
 	/**
 	 * @brief Кэш, к которому привязан данный slab-блок
+	 *
+	 * Для свободных блоков памяти, которые привязаны к арене всегда NULL.
 	 */
 	struct salloc_cache* cache;
 

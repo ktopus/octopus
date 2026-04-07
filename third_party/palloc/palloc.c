@@ -82,7 +82,7 @@ static uint8_t g_red_zone[0] = {};
  * @brief Выровнять заданное значение @a _v по заданной границе @a _a в
  *        меньшую сторону или не менять, если оно уже выровнено
  */
-#define ALIGN_LO(_v, _a)                   \
+#define PALLOC_ALIGN_LO(_v, _a)                   \
 	({                                     \
 		uintptr_t __0_v = (uintptr_t)(_v); \
 		uintptr_t __0_a = (uintptr_t)(_a); \
@@ -94,7 +94,7 @@ static uint8_t g_red_zone[0] = {};
  * @brief Выровнять заданное значение @a _v по заданной границе @a _a в
  *        большую сторону или не менять, если оно уже выровнено
  */
-#define ALIGN_UP(_v, _a)                   \
+#define PALLOC_ALIGN_UP(_v, _a)                   \
 	({                                     \
 		uintptr_t __0_v = (uintptr_t)(_v); \
 		uintptr_t __0_a = (uintptr_t)(_a); \
@@ -307,7 +307,7 @@ __palloc_init (void)
 static inline size_t
 chunk_need_size (size_t _size)
 {
-	return sizeof (struct chunk) + 2*sizeof (g_red_zone) + ALIGN_UP (_size, PALLOC_ALIGN);
+	return sizeof (struct chunk) + 2*sizeof (g_red_zone) + PALLOC_ALIGN_UP (_size, PALLOC_ALIGN);
 }
 
 /**
@@ -336,13 +336,13 @@ chunk_for_klass (struct chunk_klass* _klass, size_t _size)
 	//
 	else
 	{
-		size_t size = (_klass->size < ALMOST_UNLIMITED) ? _klass->size : ALIGN_UP (_size, g_pagesize);
+		size_t size = (_klass->size < ALMOST_UNLIMITED) ? _klass->size : PALLOC_ALIGN_UP (_size, g_pagesize);
 		chunk = mmap (PALLOC_MMAP_HINT_ADDR, size, PROT_READ|PROT_WRITE,
 					  MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
 		if (chunk == MAP_FAILED)
 			return NULL;
 
-		assert (ALIGN_LO (chunk, g_pagesize) == chunk);
+		assert (PALLOC_ALIGN_LO (chunk, g_pagesize) == chunk);
 		chunk->magic = PALLOC_CHUNK_MAGIC;
 		chunk->size  = size;
 		chunk->brk   = NULL;
@@ -363,7 +363,7 @@ chunk_for_klass (struct chunk_klass* _klass, size_t _size)
 	// Весь чанк свободен
 	//
 	chunk->brk = (void*)chunk + sizeof (*chunk) + sizeof (g_red_zone);
-	assert (ALIGN_LO (chunk->brk, PALLOC_ALIGN) == chunk->brk);
+	assert (PALLOC_ALIGN_LO (chunk->brk, PALLOC_ALIGN) == chunk->brk);
 
 	return chunk;
 }
@@ -425,7 +425,7 @@ chunk_for (struct palloc_pool* _pool, size_t _size)
 		}
 		else
 		{
-			if ((_pool->allocated + ALIGN_UP (need_size, g_pagesize)) > _pool->cfg.size)
+			if ((_pool->allocated + PALLOC_ALIGN_UP (need_size, g_pagesize)) > _pool->cfg.size)
 				return NULL;
 		}
 	}
@@ -464,17 +464,17 @@ static void*
 chunk_alloc (struct chunk* _chunk, size_t _size)
 {
 	assert (_chunk && _chunk->brk);
-	assert (ALIGN_LO (_chunk->brk, PALLOC_ALIGN) == _chunk->brk);
+	assert (PALLOC_ALIGN_LO (_chunk->brk, PALLOC_ALIGN) == _chunk->brk);
 	assert (_size > 0);
 
-	_size = ALIGN_UP (_size, PALLOC_ALIGN) + sizeof (g_red_zone);
+	_size = PALLOC_ALIGN_UP (_size, PALLOC_ALIGN) + sizeof (g_red_zone);
 	if (chunk_free (_chunk) < _size)
 		return NULL;
 
 	void* ptr = _chunk->brk;
 
 	_chunk->brk += _size;
-	assert (ALIGN_LO (_chunk->brk, PALLOC_ALIGN) == _chunk->brk);
+	assert (PALLOC_ALIGN_LO (_chunk->brk, PALLOC_ALIGN) == _chunk->brk);
 	g_allocated_used += _size;
 
 	ASAN_UNPOISON_MEMORY_REGION (ptr, _size);
@@ -632,7 +632,7 @@ palloca (struct palloc_pool* _pool, size_t _size, size_t _align)
 
 	void* ptr = palloc (_pool, _size + _align);
 	if (ptr)
-		ptr = ALIGN_UP (ptr, _align);
+		ptr = PALLOC_ALIGN_UP (ptr, _align);
 	return ptr;
 }
 
@@ -649,17 +649,17 @@ prealloc (struct palloc_pool* _pool, void* _ptr, size_t _osize, size_t _nsize)
 
 	struct chunk* chunk = TAILQ_FIRST (&_pool->chunks);
 	assert (chunk);
-	assert (ALIGN_LO (chunk->brk, PALLOC_ALIGN) == chunk->brk);
+	assert (PALLOC_ALIGN_LO (chunk->brk, PALLOC_ALIGN) == chunk->brk);
 
-	size_t osize = ALIGN_UP (_osize, PALLOC_ALIGN) + sizeof (g_red_zone);
-	size_t nsize = ALIGN_UP (_nsize, PALLOC_ALIGN) + sizeof (g_red_zone);
+	size_t osize = PALLOC_ALIGN_UP (_osize, PALLOC_ALIGN) + sizeof (g_red_zone);
+	size_t nsize = PALLOC_ALIGN_UP (_nsize, PALLOC_ALIGN) + sizeof (g_red_zone);
 
 	if (nsize <= osize)
 	{
 		if ((nsize < osize) && (_ptr + osize) == chunk->brk)
 		{
 			chunk->brk = _ptr + nsize;
-			assert (ALIGN_LO (chunk->brk, PALLOC_ALIGN) == chunk->brk);
+			assert (PALLOC_ALIGN_LO (chunk->brk, PALLOC_ALIGN) == chunk->brk);
 			g_allocated_used -= osize - nsize;
 
 			ASAN_UNPOISON_MEMORY_REGION (_ptr, osize);
@@ -673,7 +673,7 @@ prealloc (struct palloc_pool* _pool, void* _ptr, size_t _osize, size_t _nsize)
 	if (((nsize - osize) <= chunk_free (chunk)) && ((_ptr + osize) == chunk->brk))
 	{
 		chunk->brk = _ptr + nsize;
-		assert (ALIGN_LO (chunk->brk, PALLOC_ALIGN) == chunk->brk);
+		assert (PALLOC_ALIGN_LO (chunk->brk, PALLOC_ALIGN) == chunk->brk);
 		g_allocated_used += nsize - osize;
 
 		ASAN_UNPOISON_MEMORY_REGION (_ptr, nsize);
@@ -832,7 +832,7 @@ chunk_of (void* _ptr)
 	// при этом _ptr должен быть сразу за заголовком чанка + red-зоной и
 	// этот адрес должен быть в пределах страницы
 	//
-	struct chunk* chunk = ALIGN_LO (_ptr, g_pagesize);
+	struct chunk* chunk = PALLOC_ALIGN_LO (_ptr, g_pagesize);
 	assert (((void*)chunk + sizeof (*chunk) + sizeof (g_red_zone)) == _ptr);
 	ASAN_UNPOISON_MEMORY_REGION (&chunk->magic, sizeof (chunk->magic));
 	assert (chunk->magic == PALLOC_CHUNK_MAGIC);
@@ -997,7 +997,7 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	// Размеры старого и нового UNLIMITED чанков
 	//
 	size_t osize = chunk->size;
-	size_t nsize = ALIGN_UP (chunk_need_size (_nsize), g_pagesize);
+	size_t nsize = PALLOC_ALIGN_UP (chunk_need_size (_nsize), g_pagesize);
 
 	//
 	// Если размер UNLIMITED чанка не меняются, то ничего не
@@ -1024,7 +1024,7 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	if (nsize < osize)
 	{
 		size_t dsize = osize - nsize;
-		assert ((dsize > 0) && ALIGN_LO (dsize, g_pagesize) == dsize);
+		assert ((dsize > 0) && PALLOC_ALIGN_LO (dsize, g_pagesize) == dsize);
 
 		chunk->size = nsize;
 		chunk->brk  = (void*)chunk + nsize;
@@ -1146,7 +1146,7 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	//
 	if (new_chunk)
 	{
-		assert (ALIGN_LO (new_chunk, g_pagesize) == new_chunk);
+		assert (PALLOC_ALIGN_LO (new_chunk, g_pagesize) == new_chunk);
 		assert (new_chunk->magic == PALLOC_CHUNK_MAGIC);
 		assert (new_chunk->size  == osize);
 		assert (new_chunk->brk   == ((void*)chunk + osize));
@@ -1185,7 +1185,7 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	//
 	else
 	{
-		assert (ALIGN_LO (chunk, g_pagesize) == chunk);
+		assert (PALLOC_ALIGN_LO (chunk, g_pagesize) == chunk);
 		assert (chunk->magic == PALLOC_CHUNK_MAGIC);
 		assert (chunk->size  == osize);
 		assert (chunk->brk   == ((void*)chunk + osize));
@@ -1225,12 +1225,12 @@ pchunk_dontneed (void* _ptr _unused_, size_t _off _unused_, size_t _size _unused
 	assert (_ptr);
 
 	struct chunk* chunk = chunk_of (_ptr);
-	void* pb = ALIGN_UP (_ptr + _off, g_pagesize);
-	void* pe = ALIGN_LO (_ptr + _off + _size, g_pagesize);
-	if (pb <= (ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize) - g_pagesize))
+	void* pb = PALLOC_ALIGN_UP (_ptr + _off, g_pagesize);
+	void* pe = PALLOC_ALIGN_LO (_ptr + _off + _size, g_pagesize);
+	if (pb <= (PALLOC_ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize) - g_pagesize))
 	{
-		if (pe > ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize))
-			pe = ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize);
+		if (pe > PALLOC_ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize))
+			pe = PALLOC_ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize);
 
 		if (pb < pe)
 			madvise (pb, pe - pb, MADV_DONTNEED);
