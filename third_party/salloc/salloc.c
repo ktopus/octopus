@@ -1463,7 +1463,7 @@ salloc_report (int _base, void* _data _unused_)
 
 	size_t size       = 0;
 	size_t arena_used = 0;
-	size_t item_used  = 0;
+	size_t items_used = 0;
 	for (int i = 0; i < nelem (g_arena); ++i)
 	{
 		if (!g_arena[i].inited)
@@ -1471,7 +1471,7 @@ salloc_report (int _base, void* _data _unused_)
 
 		size       += g_arena[i].size;
 		arena_used += g_arena[i].used;
-		item_used  += g_arena[i].items_used;
+		items_used += g_arena[i].items_used;
 
 		int  nlen = 0;
 		char name[64];
@@ -1493,14 +1493,14 @@ salloc_report (int _base, void* _data _unused_)
 			slen = snprintf (name + nlen, sizeof (name) - nlen - 1, "%s", "arena_used");
 			stat_gauge_named (_base, name, nlen + slen, 100.0*(double)(g_arena[i].used - g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE)/g_arena[i].size);
 
-			slen = snprintf (name + nlen, sizeof (name) - nlen - 1, "%s", "items_used");
+			slen = snprintf (name + nlen, sizeof (name) - nlen - 1, "%s", "used");
 			stat_gauge_named (_base, name, nlen + slen, 100.0*(double)g_arena[i].items_used/g_arena[i].size);
 		}
 	}
 
 	stat_gauge_named (_base, "salloc.size"      , 11, size);
 	stat_gauge_named (_base, "salloc.arena_used", 17, 100.0*(double)arena_used/size);
-	stat_gauge_named (_base, "salloc.items_used", 16, 100.0*(double)item_used/size);
+	stat_gauge_named (_base, "salloc.used", 16, 100.0*(double)items_used/size);
 }
 
 register_source ()
