@@ -1609,11 +1609,6 @@ octopus(int argc, char **argv)
 	stat_register_callback ("mem", malloc_report, NULL);
 
 	//
-	// Для совместимости со старыми тулзами мониторинга памяти
-	//
-	stat_register_callback ("slab", salloc_report_v0, NULL);
-
-	//
 	// Инициализация всей подсистемы модулей
 	//
 	@try
