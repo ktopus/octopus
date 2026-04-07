@@ -24,7 +24,7 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
+#include <sys/mman.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -32,7 +32,7 @@
 #include <inttypes.h>
 #include <limits.h>
 #include <unistd.h>
-#include <sys/mman.h>
+
 #include "ptr_hash.h"
 #if !defined(USE_SSE) && __SSE2__ && HAVE_IMMINTRIN_H
 #define USE_SSE 1
@@ -65,6 +65,22 @@ typedef struct ptr_hash_desc desc_t;
 #ifndef _unused_
 #define _unused_ __attribute__((unused))
 #endif
+
+typedef struct ptr ptr_t;
+struct ptr {
+	intptr_t ptr: 48;
+} __attribute__((packed,aligned(2)));
+#define TO_PTR(p) ((void*)(intptr_t)(p).ptr)
+#define FROM_PTR(p) ((ptr_t){.ptr = (intptr_t)(p)})
+
+#define BUCKET_SIZE 8
+typedef uint16_t hshk;
+typedef struct ptr_bucket bucket_t;
+struct ptr_bucket {
+	hshk     hsh[BUCKET_SIZE];
+	ptr_t    ptr[BUCKET_SIZE];
+} __attribute__((packed,aligned(64)));
+static int ass[(sizeof(bucket_t)==(BUCKET_SIZE*8))-1] _unused_;
 
 static inline size_t
 PH_PAGE_SIZE() {
@@ -188,22 +204,6 @@ default_realloc_page(void *h _unused_, void *ptr, size_t old_size, size_t size)
 	}
 	return newptr;
 }
-
-typedef struct ptr ptr_t;
-struct ptr {
-	intptr_t ptr: 48;
-} __attribute__((packed,aligned(2)));
-#define TO_PTR(p) ((void*)(intptr_t)(p).ptr)
-#define FROM_PTR(p) ((ptr_t){.ptr = (intptr_t)(p)})
-
-#define BUCKET_SIZE 8
-typedef uint16_t hshk;
-typedef struct ptr_bucket bucket_t;
-struct ptr_bucket {
-	hshk     hsh[BUCKET_SIZE];
-	ptr_t    ptr[BUCKET_SIZE];
-} __attribute__((packed,aligned(64)));
-static int ass[(sizeof(bucket_t)==(BUCKET_SIZE*8))-1] __attribute__((unused));
 
 static void
 ph_realloc_nodes(hash_t *h, size_t want_capa, void *arg)
