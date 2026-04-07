@@ -258,6 +258,12 @@ void salloc_info (struct vbuf* _out);
  * @brief Функция вывода статистики
  */
 void salloc_report (int _base, void* _data);
+
+/**
+ * @brief Функция вывода статистики для совместимости со старыми тулзами
+ *        мониторинга
+ */
+void salloc_report_v0 (int _base, void* _data);
 #endif
 
 /**
