@@ -35,6 +35,10 @@ luaO_fiber_trampoline (va_list _ap)
 		say_error ("%s: [%s] %s", __func__, name, [e reason]);
 		[e release];
 	}
+	@catch (...)
+	{
+		say_error ("%s: [%s] unknown exception", __func__, name);
+	}
 
 	free (name);
 }
