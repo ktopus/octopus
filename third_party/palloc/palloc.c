@@ -936,7 +936,7 @@ pchunk_realloc (void* _ptr, size_t _osize _unused_, size_t _nsize)
 	if (osize == nsize)
 		return _ptr;
 
-#if 0
+#if PCHUNK_SIMPLE
 	//
 	// Простейший вариант: создаём новый чанк и переносим туда заданные данные,
 	// а старый чанк удаляем
