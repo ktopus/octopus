@@ -145,7 +145,7 @@ saddrtoa (const struct sockaddr* _addr, char* _buf)
 	switch (_addr->sa_family)
 	{
 		case AF_INET:
-			return sintoa ((const struct sockaddr_in *)_addr, _buf);
+			return sintoa ((const struct sockaddr_in*)_addr, _buf);
 
 		case AF_UNIX:
 			return ((struct sockaddr_un*)_addr)->sun_path;
@@ -233,7 +233,7 @@ net_sin_name (const struct sockaddr_in* _addr)
 const char*
 net_fd_name (int _fd)
 {
-	struct sockaddr_in peer;
+	struct sockaddr_storage peer;
 	socklen_t plen = sizeof (peer);
 	bzero (&peer, plen);
 
@@ -250,16 +250,23 @@ net_fd_name (int _fd)
 		return "[getpeername failed]";
 
 	//
-	// Проверяем, что он не ноль
+	// Для UNIX-сокета
+	//
+	if (peer.ss_family == AF_UNIX)
+		return strncpy (p0alloc (fiber->pool, plen), saddrtoa ((struct sockaddr*)&peer, NULL),
+						plen - 1);
+
+	//
+	// Для инет-фдреса проверяем, что он не ноль
 	//
 	uint32_t zero = 0;
-	if (memcmp (&peer.sin_addr, &zero, sizeof (zero)) == 0)
+	if (memcmp (&(((struct sockaddr_in*)&peer)->sin_addr), &zero, sizeof (zero)) == 0)
 		return "[zero addr]";
 
 	//
 	// Возвращаем имя, ассоциированное с адресом
 	//
-	return net_sin_name (&peer);
+	return net_sin_name ((struct sockaddr_in*)&peer);
 }
 
 bool
