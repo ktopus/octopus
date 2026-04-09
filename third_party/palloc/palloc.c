@@ -232,7 +232,7 @@ static struct palloc_pool_list g_pools = TAILQ_HEAD_INITIALIZER (g_pools);
 /**
  * @brief Список классов чанков
  */
-static struct chunk_klass g_chunk_klasses[12];
+static struct chunk_klass g_chunk_klasses[9];
 
 /**
  * @brief Список чанков, распределённых через pchunk_alloc
@@ -291,7 +291,7 @@ __palloc_init (void)
 	for (size_t i = 0 ; i < (nelem (g_chunk_klasses) - 1); ++i)
 	{
 		struct chunk_klass* klass = &g_chunk_klasses[i];
-		klass->size = (i == 0) ? g_pagesize : 2*g_chunk_klasses[i - 1].size;
+		klass->size = (i == 0) ? 8*g_pagesize : 2*g_chunk_klasses[i - 1].size;
 		TAILQ_INIT (&klass->chunks);
 	}
 
@@ -340,7 +340,12 @@ chunk_for_klass (struct chunk_klass* _klass, size_t _size)
 		chunk = mmap (PALLOC_MMAP_HINT_ADDR, size, PROT_READ|PROT_WRITE,
 					  MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
 		if (chunk == MAP_FAILED)
+		{
+#if OCTOPUS
+			say_syserror ("%s: mmap failed for size:%zu", __func__, size);
+#endif
 			return NULL;
+		}
 
 		assert (PALLOC_ALIGN_LO (chunk, g_pagesize) == chunk);
 		chunk->magic = PALLOC_CHUNK_MAGIC;
@@ -384,9 +389,9 @@ chunk_for (struct palloc_pool* _pool, size_t _size)
 	size_t need_size = chunk_need_size (_size);
 
 	//
-	// Сначала смотрим класс, который использовался для предыдущего чанка пула,
-	// предполагая, что характер использования памяти в пределах пула резко
-	// не меняется
+	// Сначала смотрим класс, который использовался для предыдущего чанка
+	// пула, предполагая, что характер использования памяти в пределах пула
+	// резко не меняется
 	//
 	struct chunk*       chunk = TAILQ_FIRST (&_pool->chunks);
 	struct chunk_klass* klass = chunk ? chunk->klass : NULL;
@@ -431,15 +436,14 @@ chunk_for (struct palloc_pool* _pool, size_t _size)
 	}
 
 	//
-	// Получить чанк для выбранного класса
+	// Получить чанк для выбранного класса и привязать его к пулу
 	//
-	chunk = chunk_for_klass (klass, need_size);
+	if ((chunk = chunk_for_klass (klass, need_size)))
+	{
+		TAILQ_INSERT_HEAD (&_pool->chunks, chunk, link);
+		_pool->allocated += chunk->size;
+	}
 
-	//
-	// Привязываем чанк к пулу
-	//
-	TAILQ_INSERT_HEAD (&_pool->chunks, chunk, link);
-	_pool->allocated += chunk->size;
 	return chunk;
 }
 
@@ -553,14 +557,12 @@ static void*
 palloc_slow (struct palloc_pool* _pool, size_t _size)
 {
 	struct chunk* chunk = chunk_for (_pool, _size);
-	if (!chunk)
-	{
-		if (_pool->cfg.nomem_cb)
-			_pool->cfg.nomem_cb (_pool, (void*)_pool->cfg.ctx);
-		return NULL;
-	}
+	if (chunk)
+		return chunk_alloc (chunk, _size);
 
-	return chunk_alloc (chunk, _size);
+	if (_pool->cfg.nomem_cb)
+		_pool->cfg.nomem_cb (_pool, (void*)_pool->cfg.ctx);
+	return NULL;
 }
 
 /**
@@ -966,8 +968,7 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	size_t nsize = PALLOC_ALIGN_UP (chunk_need_size (_nsize), g_pagesize);
 
 	//
-	// Если размер UNLIMITED чанка не меняются, то ничего не
-	// делаем
+	// Если размер UNLIMITED чанка не меняется, то ничего не делаем
 	//
 	if (osize == nsize)
 		return _ptr;
