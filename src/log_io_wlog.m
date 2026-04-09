@@ -381,19 +381,17 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 		ssize_t r = writev (_fd, iov, _count);
 
 		//
+		// Требуется повтор последней попытки записи. Никаких EAGAIN
+		// и прочего не будет, поскольку запись синхронная
+		//
+		if (errno == EINTR)
+			continue;
+
+		//
 		// Ошибка записи
 		//
 		if (r <= 0)
-		{
-			//
-			// Требуется повтор последней попытки записи. Никаких EAGAIN
-			// и прочего не будет, поскольку запись синхронная
-			//
-			if (errno == EINTR)
-				continue;
-
 			return r;
-		}
 
 		//
 		// Подсчитываем объём переданных данных
@@ -773,8 +771,9 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 			// Здесь повисаем в блокирующем режиме, пока не придут данные, так
 			// как всё равно _wlog_run работает в отдельном процессе
 			//
+			errno = 0;
 			ssize_t r = vbuf_recv (_parent_fd, &rbuf);
-			if ((r < 0) && (errno == EINTR))
+			if (errno == EINTR)
 				continue;
 
 			//
@@ -782,11 +781,10 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 			//
 			if (r < 0)
 			{
-				say_syserror ("%s: can't recv data from parent process, exiting", __func__);
-				result = EX_OSERR;
+				say_sysinfo ("%s: parent process gone, exiting", __func__);
+				result = EX_OK;
 				goto exit;
 			}
-
 			//
 			// Всё нормально, родительский процесс завершился и мы тоже можем
 			// выходить
@@ -1027,11 +1025,10 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 			ssize_t r = _wlog_send (_parent_fd, packs, pack_count);
 			if (r < 0)
 			{
-				say_syserror ("%s: can't send data to parent process, exiting", __func__);
-				result = EX_OSERR;
+				say_sysinfo ("%s: parent process gone, exiting", __func__);
+				result = EX_OK;
 				goto exit;
 			}
-
 			if (r == 0)
 			{
 				say_info ("%s: parent process gone, exiting", __func__);
