@@ -893,17 +893,15 @@ feeder_recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
 	//
 	// Пытаемся получить данные от родительского процесса
 	//
+	errno = 0;
 	ssize_t r;
 	while ((r = recvmsg (_sock, &msg, 0)) <= 0)
 	{
-		if (r < 0)
+		if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 		{
-			if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
-			{
-				if (fiber_io_ready (_sock, EV_READ, 0) <= 0)
-					return -1;
-				continue;
-			}
+			if (fiber_io_ready (_sock, EV_READ, 0) <= 0)
+				return -1;
+			continue;
 		}
 
 		return -1;
