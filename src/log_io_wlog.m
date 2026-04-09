@@ -342,17 +342,16 @@ struct _Pack
 #define BATCH_SIZE 1024
 
 /**
- * @brief Максимальное количество записей для обработки за один раз
- */
-#define ROWS_BATCH_SIZE (BATCH_SIZE*WLOG_PACK_MAX)
-
-/**
  * @brief Отправить результаты обработки пакетов обратно процессу, который
  *        передал записи для сохранения
  */
 static ssize_t
 _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 {
+	assert (_fd >= 0);
+	assert (_packs);
+	assert (_count > 0);
+
 	//
 	// Буфер для формирования блоков данных
 	//
@@ -386,7 +385,8 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 		if (r <= 0)
 		{
 			//
-			// Требуется повтор последней попытки записи
+			// Требуется повтор последней попытки записи. Никаких EAGAIN
+			// и прочего не будет, поскольку запись синхронная
 			//
 			if ((r < 0) && (errno == EINTR))
 				continue;
@@ -394,6 +394,9 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 			return r;
 		}
 
+		//
+		// Подсчитываем объём переданных данных
+		//
 		done += r;
 
 		//
@@ -1023,7 +1026,7 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 			ssize_t r = _wlog_send (_parent_fd, packs, pack_count);
 			if (r < 0)
 			{
-				say_syserror ("%s: can; send data to parent process, exiting", __func__);
+				say_syserror ("%s: can't send data to parent process, exiting", __func__);
 				result = EX_OSERR;
 				goto exit;
 			}
