@@ -950,54 +950,15 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	//
 	// Если один или оба класса относятся к чанкам фиксированного размера
 	//
-#if 0
 	if ((chunk->klass->size < ALMOST_UNLIMITED) || (new_klass->size < ALMOST_UNLIMITED))
-#endif
 	{
 		//
-		// Если класс чанка не меняется, то ничего делать не
-		// надо
+		// Если при этом класс чанка не меняется, то ничего делать не надо
 		//
 		if (chunk->klass == new_klass)
 			return _ptr;
-
-		//
-		// Иначе создаём новый чанк и переносим туда заданные
-		// данные, а старый чанк удаляем
-		//
-		struct chunk* new_chunk = chunk_for_klass (new_klass, chunk_need_size (_nsize));
-		if (new_chunk)
-		{
-			//
-			// Весь новый чанк отдаём пользователю
-			//
-			void* ptr = chunk_alloc (new_chunk, chunk_free (new_chunk) - sizeof (g_red_zone));
-			assert (ptr);
-
-			//
-			// Переносим туда данные
-			//
-			memmove (ptr, _ptr, MIN (_osize, _nsize));
-
-			//
-			// Добавляем новый чанк в список
-			//
-			TAILQ_INSERT_TAIL (&g_chunks, new_chunk, link);
-
-			//
-			// Освобождаем старый чанк
-			//
-			TAILQ_REMOVE (&g_chunks, chunk, link);
-			bzero (&chunk->link, sizeof (chunk->link));
-			release_chunk (chunk);
-			palloc_gc (false);
-			return ptr;
-		}
-
-		return NULL;
 	}
 
-#if 0
 	//
 	// Размеры старого и нового UNLIMITED чанков
 	//
@@ -1011,6 +972,42 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	if (osize == nsize)
 		return _ptr;
 
+	//
+	// Иначе создаём новый чанк и переносим туда заданные
+	// данные, а старый чанк удаляем
+	//
+	struct chunk* new_chunk = chunk_for_klass (new_klass, chunk_need_size (_nsize));
+	if (new_chunk)
+	{
+		//
+		// Весь новый чанк отдаём пользователю
+		//
+		void* ptr = chunk_alloc (new_chunk, chunk_free (new_chunk) - sizeof (g_red_zone));
+		assert (ptr);
+
+		//
+		// Переносим туда данные
+		//
+		memmove (ptr, _ptr, MIN (_osize, _nsize));
+
+		//
+		// Добавляем новый чанк в список
+		//
+		TAILQ_INSERT_TAIL (&g_chunks, new_chunk, link);
+
+		//
+		// Освобождаем старый чанк
+		//
+		TAILQ_REMOVE (&g_chunks, chunk, link);
+		bzero (&chunk->link, sizeof (chunk->link));
+		release_chunk (chunk);
+		palloc_gc (false);
+		return ptr;
+	}
+
+	return NULL;
+
+#if 0
 	//
 	// Если это изменение размера в пределах ALMOST_UNLIMITED класса, то
 	// пытаемся хитрить для возможного уменьшения копирования памяти. Это
