@@ -910,11 +910,13 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	//
 	struct chunk_klass* new_klass = chunk_klass_for (_nsize);
 	assert (new_klass);
+#if 0
 	//
 	// Ограничиваем использование фиксированных классов по размеру
 	//
 	if ((new_klass->size < ALMOST_UNLIMITED) && (new_klass->size > PCHUNK_MAX_KLASS))
 		new_klass = &g_chunk_klasses[nelem (g_chunk_klasses) - 1];
+#endif
 
 	//
 	// Если задано создание нового чанка
@@ -948,7 +950,9 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	//
 	// Если один или оба класса относятся к чанкам фиксированного размера
 	//
+#if 0
 	if ((chunk->klass->size < ALMOST_UNLIMITED) || (new_klass->size < ALMOST_UNLIMITED))
+#endif
 	{
 		//
 		// Если класс чанка не меняется, то ничего делать не
@@ -993,6 +997,7 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 		return NULL;
 	}
 
+#if 0
 	//
 	// Размеры старого и нового UNLIMITED чанков
 	//
@@ -1207,6 +1212,7 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	}
 
 	return NULL;
+#endif
 }
 
 size_t
@@ -1221,6 +1227,7 @@ pchunk_usable (void* _ptr)
 void
 pchunk_dontneed (void* _ptr _unused_, size_t _off _unused_, size_t _size _unused_)
 {
+#if 0
 #if HAVE_MADVISE
 	assert (_ptr);
 
@@ -1235,6 +1242,7 @@ pchunk_dontneed (void* _ptr _unused_, size_t _off _unused_, size_t _size _unused
 		if (pb < pe)
 			madvise (pb, pe - pb, MADV_DONTNEED);
 	}
+#endif
 #endif
 }
 

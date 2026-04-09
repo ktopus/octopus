@@ -1288,25 +1288,24 @@ fiber_recv (int _fd, struct vbuf* _rbuf, double _timeout)
 		// Пытаемся загрузить то, что есть в ядре. Заблокирует нас здесь или
 		// нет зависит от режима, в котором открыт сокет
 		//
+		errno = 0;
 		ssize_t r = vbuf_recv (_fd, _rbuf);
 		if (r <= 0)
 		{
-			if (r < 0)
+			//
+			// Если данных нет, то необходимо подождать дав поработать
+			// другим нитям
+			//
+			if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 			{
-				//
-				// Если данных нет, то необходимо подождать дав поработать
-				// другим нитям
-				//
-				if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
-				{
-					r = fiber_io_ready (_fd, EV_READ, _timeout);
-					if (r <= 0)
-						return r;
-					continue;
-				}
-
-				say_syswarn ("%s", __func__);
+				r = fiber_io_ready (_fd, EV_READ, _timeout);
+				if (r <= 0)
+					return r;
+				continue;
 			}
+
+			if (r < 0)
+				say_syswarn ("%s", __func__);
 
 			//
 			// Смещаем код ошибки recv на -1
@@ -1342,22 +1341,20 @@ fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout)
 	ssize_t done = 0;
 	for (;;)
 	{
+		errno = 0;
 		ssize_t r = read (_fd, _buf + done, _size - done);
 		if (r <= 0)
 		{
-			if (r < 0)
+			if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 			{
-				if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
-				{
-					r = fiber_io_ready (_fd, EV_READ, _timeout);
-					if (r <= 0)
-						return r;
-					continue;
-				}
-
-				say_syserror ("%s", __func__);
+				r = fiber_io_ready (_fd, EV_READ, _timeout);
+				if (r <= 0)
+					return r;
+				continue;
 			}
 
+			if (r < 0)
+				say_syserror ("%s", __func__);
 			return r - 1;
 		}
 
@@ -1384,39 +1381,36 @@ fiber_write (int _fd, const void* _buf, ssize_t _size, double _timeout)
 	ssize_t done = 0;
 	while (_buf && (_size > 0) && (done < _size))
 	{
+		errno = 0;
 		ssize_t r = write (_fd, _buf + done, _size - done);
 		if (r <= 0)
 		{
-			if (r < 0)
+			if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 			{
-				if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
+				//
+				// Вычисляем оставшееся время для отправки данных. Если времени не
+				// осталось, то выходим по таймауту
+				//
+				ev_tstamp timeout = 0.0;
+				if (_timeout > 0.0)
 				{
-					//
-					// Вычисляем оставшееся время для отправки данных. Если времени не
-					// осталось, то выходим по таймауту
-					//
-					ev_tstamp timeout = 0.0;
-					if (_timeout > 0.0)
-					{
-						timeout = deadline - ev_now ();
-						if (timeout < BACKEND_MINTIME)
-							return 0;
-					}
-
-					r = fiber_io_ready (_fd, EV_WRITE, timeout);
-					if (r <= 0)
-						return r;
-					continue;
+					timeout = deadline - ev_now ();
+					if (timeout < BACKEND_MINTIME)
+						return 0;
 				}
 
-				//
-				// Поставлен уровень warning, так как сокет может быть
-				// закрыт другой стороной и это не ошибка
-				//
-				say_syswarn ("%s", __func__);
+				r = fiber_io_ready (_fd, EV_WRITE, timeout);
+				if (r <= 0)
+					return r;
+				continue;
 			}
 
-			assert (r < 0);
+			//
+			// Поставлен уровень warning, так как сокет может быть
+			// закрыт другой стороной и это не ошибка
+			//
+			if (r < 0)
+				say_syswarn ("%s", __func__);
 			return r - 1;
 		}
 
@@ -1467,38 +1461,36 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 		//
 		// Отправляем очередной кусок ещё не отправленной части данных
 		//
+		errno = 0;
 		ssize_t r = writev (_fd, iovp, iovee - iovp);
 		if (r <= 0)
 		{
-			if (r < 0)
+			if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 			{
-				if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
+				//
+				// Вычисляем оставшееся время для отправки данных. Если времени не
+				// осталось, то выходим по таймауту
+				//
+				ev_tstamp timeout = 0.0;
+				if (_timeout > 0.0)
 				{
-					//
-					// Вычисляем оставшееся время для отправки данных. Если времени не
-					// осталось, то выходим по таймауту
-					//
-					ev_tstamp timeout = 0.0;
-					if (_timeout > 0.0)
-					{
-						timeout = deadline - ev_now ();
-						if (timeout < BACKEND_MINTIME)
-							return 0;
-					}
-
-					r = fiber_io_ready (_fd, EV_WRITE, timeout);
-					if (r <= 0)
-						return r;
-					continue;
+					timeout = deadline - ev_now ();
+					if (timeout < BACKEND_MINTIME)
+						return 0;
 				}
 
-				//
-				// Поставлен уровень warning, так как сокет может быть
-				// закрыт другой стороной и это не ошибка
-				//
-				say_syswarn ("%s", __func__);
+				r = fiber_io_ready (_fd, EV_WRITE, timeout);
+				if (r <= 0)
+					return r;
+				continue;
 			}
 
+			//
+			// Поставлен уровень warning, так как сокет может быть
+			// закрыт другой стороной и это не ошибка
+			//
+			if (r < 0)
+				say_syswarn ("%s", __func__);
 			return r - 1;
 		}
 

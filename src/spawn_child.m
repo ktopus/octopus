@@ -197,8 +197,9 @@ sendfd (int _sock, int _fd, struct iovec* _iov, int _iovlen)
 	//
 	// Отправляем сформированное сообщение
 	//
+	errno = 0;
 	ssize_t r;
-	while ((r = sendmsg (_sock, &msg, 0)) < 0)
+	while ((r = sendmsg (_sock, &msg, 0)) <= 0)
 	{
 		say_syserror ("%s: failed", __func__);
 
@@ -231,6 +232,7 @@ recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
 	//
 	// Ожидаем сообщение и распаковываем его
 	//
+	errno = 0;
 	ssize_t r;
 	while ((r = recvmsg (_sock, &msg, 0)) <= 0)
 	{

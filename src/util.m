@@ -199,6 +199,7 @@ keepalive_read()
 	char buf[16];
 	ssize_t r;
 next:
+	errno = 0;
 	r = read(keepalive_pipe[0], buf, sizeof(buf));
 	if (r > 0) {
 		for (int i = 0; i < r; i++)
@@ -207,7 +208,7 @@ next:
 			goto next;
 		return;
 	}
-	if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+	if (r <= 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
 		return;
 
 	panic("read from keepalive_pipe failed");

@@ -812,11 +812,6 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 	assert (_fd >= 0);
 	assert (_wbuf);
 
-	//
-	// Сбрасываем код ошибки
-	//
-	errno = 0;
-
 	ssize_t done = 0;
 	if (_wbuf->bytes > 0)
 	{
@@ -854,6 +849,7 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 			// составлять целое число векторов. Вектор может быть отправлен
 			// частично
 			//
+			errno = 0;
 			ssize_t r = writev (_fd, iovb, iove - iovb);
 
 			//
@@ -973,9 +969,13 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 			m->iov[0] = iovb[0];
 	}
 
-	if ((done == 0) && ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK)))
-		return -1;
-	return done;
+	//
+	// На неблокирующемся сокете может вернуться 0 как результат записи
+	// данных в сокет и установиться признак errno. Преобразуем такую
+	// ситуацию в ошибку, так как реально количество записываемых данных
+	// мы отслеживаем по bytes
+	//
+	return (errno == 0) ? done : -1;
 }
 
 void*

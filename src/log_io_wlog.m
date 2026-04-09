@@ -377,6 +377,7 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 		//
 		// Начинаем отправку с последнего неотправленного вектора
 		//
+		errno = 0;
 		ssize_t r = writev (_fd, iov, _count);
 
 		//
@@ -388,7 +389,7 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 			// Требуется повтор последней попытки записи. Никаких EAGAIN
 			// и прочего не будет, поскольку запись синхронная
 			//
-			if ((r < 0) && (errno == EINTR))
+			if (errno == EINTR)
 				continue;
 
 			return r;
