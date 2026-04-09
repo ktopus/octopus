@@ -187,7 +187,7 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 	//
 	// Общая статистика об ответах на iproto-запросы
 	//
-	stat_aggregate_static (g_statbase, IPROTO_EGRESS_OP_TIME, dtime);
+	stat_aggregate_static (g_statbase, IPROTO_EGRESS_OP_TIME, 1000.0*dtime);
 
 	//
 	// Предупреждения о превышении времени ожидания ответа на запрос
@@ -211,7 +211,7 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 			//
 			// Статистика по ответам на внутренние запросы
 			//
-			stat_aggregate_static (g_statbase, IPROTO_EGRESS_OP_MBOX_TIME, dtime);
+			stat_aggregate_static (g_statbase, IPROTO_EGRESS_OP_MBOX_TIME, 1000.0*dtime);
 
 			//
 			// Удаляем запрос из списка ожидания коллектора сообщений
@@ -241,7 +241,7 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 			//
 			// Статистика по ответам на проксированые запросы
 			//
-			stat_aggregate_static (g_statbase, IPROTO_EGRESS_OP_PROXY_TIME, dtime);
+			stat_aggregate_static (g_statbase, IPROTO_EGRESS_OP_PROXY_TIME, 1000.0*dtime);
 
 			//
 			// Удаляем запрос из списка ожидания входящего соединения
@@ -312,7 +312,7 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 			//
 			// Статистика по ответам на запросы, которые никто не ждёт
 			//
-			stat_aggregate_static (g_statbase, IPROTO_EGRESS_OP_ORPHAN_TIME, dtime);
+			stat_aggregate_static (g_statbase, IPROTO_EGRESS_OP_ORPHAN_TIME, 1000.0*dtime);
 
 			//
 			// Предупреждаем об ответе, который пришёл когда его уже не ждут

@@ -231,6 +231,21 @@ static struct palloc_pool_list g_pools = TAILQ_HEAD_INITIALIZER (g_pools);
 
 /**
  * @brief Список классов чанков
+ *
+ * Не пытаемся сильно мельчить с памятью, так как у нас существует ограничение
+ * на количество участков, выделяемых с помощью mmap. Соответственно выгоднее
+ * использовать несколько крупных диапазонов а не множество мелких. Да, у нас
+ * будет некоторый перерасход памяти на чанки для буферов (pchunk), однако при
+ * массовой закачке данных с другого инстанса не будем упираться в нехватку
+ * памяти. А буферов у нас немного.
+ *
+ * Тем более что чанки под буфера мы можем в принципе всегда распределять в
+ * классе ALMOST_UNLIMITED с нужным размером. Ну и перераспределение памяти
+ * в таких чанках можно делать с помощью mremap.
+ *
+ * Количество диапазонов, которые могут быть выделены процессу в Linux
+ * регулируется параметром vm.max_map_count и он на наших системах находится
+ * в районе 65530.
  */
 static struct chunk_klass g_chunk_klasses[9];
 
@@ -843,45 +858,13 @@ chunk_of (void* _ptr)
 	return chunk;
 }
 
-void*
-pchunk_alloc (size_t _size)
-{
-	assert (_size > 0);
-
-	//
-	// Ищем подходящий класс для распределения чанка
-	//
-	struct chunk_klass* klass = chunk_klass_for (_size);
-	assert (klass);
-
-	//
-	// Получаем память и настраиваем чанк для пользователя
-	//
-	struct chunk* chunk = chunk_for_klass (klass, _size);
-	if (chunk)
-	{
-		//
-		// Весь чанк отдаём пользователю
-		//
-		void* p = chunk_alloc (chunk, chunk_free (chunk) - sizeof (g_red_zone));
-		assert (p);
-
-		TAILQ_INSERT_TAIL (&g_chunks, chunk, link);
-		return p;
-	}
-
-	return NULL;
-}
-
 /**
- * @brief Размер класса чанка, после которого мы считаем, что дешевле
- *        выполнить системный вызов на перераспределение адресного
- *        пространства нежели перемещать данных
+ * @brief Максимальный шаг уменьшения размера чанка
  */
-#define PCHUNK_MAX_KLASS (32*1024)
+#define PCHUNK_MAX_DSIZE (4*g_pagesize)
 
 void*
-pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
+pchunk_realloc (void* _ptr, size_t _osize _unused_, size_t _nsize)
 {
 	//
 	// Если ничего не надо ни удалять ни создавать ни изменять то
@@ -908,20 +891,12 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	}
 
 	//
-	// Ищем подходящий класс для нового чанка
+	// Чанки всегда распределяются в классе ALMOST_UNLIMITED
 	//
-	struct chunk_klass* new_klass = chunk_klass_for (_nsize);
-	assert (new_klass);
-#if 0
-	//
-	// Ограничиваем использование фиксированных классов по размеру
-	//
-	if ((new_klass->size < ALMOST_UNLIMITED) && (new_klass->size > PCHUNK_MAX_KLASS))
-		new_klass = &g_chunk_klasses[nelem (g_chunk_klasses) - 1];
-#endif
+	struct chunk_klass* new_klass = &g_chunk_klasses[nelem (g_chunk_klasses) - 1];
 
 	//
-	// Если задано создание нового чанка
+	// Если нужно создание нового чанка
 	//
 	if (!_ptr)
 	{
@@ -950,32 +925,27 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	struct chunk* chunk = chunk_of (_ptr);
 
 	//
-	// Если один или оба класса относятся к чанкам фиксированного размера
-	//
-	if ((chunk->klass->size < ALMOST_UNLIMITED) || (new_klass->size < ALMOST_UNLIMITED))
-	{
-		//
-		// Если при этом класс чанка не меняется, то ничего делать не надо
-		//
-		if (chunk->klass == new_klass)
-			return _ptr;
-	}
-
-	//
-	// Размеры старого и нового UNLIMITED чанков
+	// Размеры старого и нового чанков
 	//
 	size_t osize = chunk->size;
 	size_t nsize = PALLOC_ALIGN_UP (chunk_need_size (_nsize), g_pagesize);
 
 	//
-	// Если размер UNLIMITED чанка не меняется, то ничего не делаем
+	// Если размер чанка не меняется, то ничего не делаем
 	//
 	if (osize == nsize)
 		return _ptr;
 
+
+#if 0
 	//
-	// Иначе создаём новый чанк и переносим туда заданные
-	// данные, а старый чанк удаляем
+	// Простейший вариант: создаём новый чанк и переносим туда заданные данные,
+	// а старый чанк удаляем
+	//
+	// Данный вариант работает для небольших или почти пустых чанков. Как только
+	// размер чанка и его заполненность данными становятся велики, то этот код
+	// начинает сильно тормозить из-за необходимости перемещать большие куски
+	// памяти
 	//
 	struct chunk* new_chunk = chunk_for_klass (new_klass, chunk_need_size (_nsize));
 	if (new_chunk)
@@ -1008,17 +978,17 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 
 	return NULL;
 
-#if 0
+#else
 	//
-	// Если это изменение размера в пределах ALMOST_UNLIMITED класса, то
-	// пытаемся хитрить для возможного уменьшения копирования памяти. Это
-	// крайне важно для больших чанков, когда копирование памяти туда-сюда
-	// может выходить очень дорогим (например для гигантских phash)
+	// Для больших чанков лучше использовать вариант с ремаппингом памяти
+	// Вместо копирования. Это гораздо быстрее -- пересоздать табличку
+	// страниц, а не копировать данные страниц туда-сюда
 	//
-	// mremap же не копирует данные, а пересоздаёт таблицу страниц
-	// оставляя сами страницы не тронутыми. Если mremap не подерживается,
-	// то эмулируем его поведение с помощью mmap (полностью конечно не
-	// сможем так как к внутренним таблицам страниц доступа не имеем)
+	// mremap не копирует данные, а пересоздаёт таблицу страниц оставляя сами
+	// страницы не тронутыми. Если mremap не подерживается, то эмулируем его
+	// поведение с помощью mmap (полностью конечно не сможем так как к внутренним
+	// таблицам страниц доступа не имеем) но некоторую оптимизацию сможем
+	// реализовать
 	//
 
 	//
@@ -1026,19 +996,28 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	//
 	if (nsize < osize)
 	{
-		size_t dsize = osize - nsize;
-		assert ((dsize > 0) && PALLOC_ALIGN_LO (dsize, g_pagesize) == dsize);
+		//
+		// Сглаживаем скорость уменьшения размера чанка
+		//
+		if ((osize - nsize) > PCHUNK_MAX_DSIZE)
+		{
+			nsize = osize - PCHUNK_MAX_DSIZE;
 
-		chunk->size = nsize;
-		chunk->brk  = (void*)chunk + nsize;
-		ASAN_UNPOISON_MEMORY_REGION (chunk->brk - sizeof (g_red_zone),
-									 dsize + sizeof (g_red_zone));
-		munmap (chunk->brk, dsize);
-		memcpy (chunk->brk - sizeof (g_red_zone), g_red_zone, sizeof (g_red_zone));
-		ASAN_POISON_MEMORY_REGION (chunk->brk - sizeof (g_red_zone), sizeof (g_red_zone));
+			size_t dsize = osize - nsize;
+			assert ((dsize > 0) && PALLOC_ALIGN_LO (dsize, g_pagesize) == dsize);
 
-		g_allocated      -= dsize;
-		g_allocated_used -= dsize;
+			chunk->size = nsize;
+			chunk->brk  = (void*)chunk + nsize;
+			ASAN_UNPOISON_MEMORY_REGION (chunk->brk - sizeof (g_red_zone),
+										 dsize + sizeof (g_red_zone));
+			munmap (chunk->brk, dsize);
+			memcpy (chunk->brk - sizeof (g_red_zone), g_red_zone, sizeof (g_red_zone));
+			ASAN_POISON_MEMORY_REGION (chunk->brk - sizeof (g_red_zone), sizeof (g_red_zone));
+
+			g_allocated      -= dsize;
+			g_allocated_used -= dsize;
+		}
+
 		return _ptr;
 	}
 
@@ -1060,7 +1039,13 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 	//
 	struct chunk* new_chunk = mremap (chunk, osize, nsize, MREMAP_MAYMOVE);
 	if (new_chunk == MAP_FAILED)
+	{
+#if OCTOPUS
+		say_syserror ("%s: mremap failed for osize:%zu and nsize:%zu", __func__,
+					  osize, nsize);
+#endif
 		new_chunk = NULL;
+	}
 #else
 	struct chunk* new_chunk = NULL;
 	//
@@ -1143,9 +1128,9 @@ pchunk_realloc (void* _ptr, size_t _osize, size_t _nsize)
 #endif
 
 	//
-	// Если новый чанк создан то это полная копия старого чанка
-	// но её надо донастроить и добавить в список. Данные копировать
-	// не надо, за это и боролись. При этом старого чанка уже нет!
+	// Если новый чанк создан то это полная копия старого чанка но её надо
+	// донастроить и добавить в список. Данные переносить не надо, за это
+	// и боролись. При этом старого чанка уже нет!
 	//
 	if (new_chunk)
 	{
@@ -1225,14 +1210,13 @@ pchunk_usable (void* _ptr)
 void
 pchunk_dontneed (void* _ptr _unused_, size_t _off _unused_, size_t _size _unused_)
 {
-#if 0
 #if HAVE_MADVISE
 	assert (_ptr);
 
 	struct chunk* chunk = chunk_of (_ptr);
 	void* pb = PALLOC_ALIGN_UP (_ptr + _off, g_pagesize);
 	void* pe = PALLOC_ALIGN_LO (_ptr + _off + _size, g_pagesize);
-	if (pb <= (PALLOC_ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize) - g_pagesize))
+	if (pb < PALLOC_ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize))
 	{
 		if (pe > PALLOC_ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize))
 			pe = PALLOC_ALIGN_LO (chunk->brk - sizeof (g_red_zone), g_pagesize);
@@ -1240,7 +1224,6 @@ pchunk_dontneed (void* _ptr _unused_, size_t _off _unused_, size_t _size _unused
 		if (pb < pe)
 			madvise (pb, pe - pb, MADV_DONTNEED);
 	}
-#endif
 #endif
 }
 
