@@ -909,6 +909,7 @@ udp_acceptor (va_list _ap)
 				break;
 			}
 
+			errno = 0;
 			ssize_t sz = 0;
 #if HAVE_RECVMMSG
 			while ((sz = recvmmsg (fd, msgvec, RECVMMSG_VEC, MSG_DONTWAIT, NULL)) > 0)
