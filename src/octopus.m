@@ -1135,11 +1135,12 @@ malloc_report (int _base, void* _data _unused_)
 	struct mallinfo m = mallinfo ();
 #endif
 
-	stat_gauge_named (_base, "malloc.size", 12, m.arena);
-	if (m.arena > 0)
+	size_t arena = m.arena + m.hblkhd;
+	stat_gauge_named (_base, "malloc.size", 12, arena);
+	if (arena > 0)
 	{
-		stat_gauge_named (_base, "malloc.arena_used", 17, 100.0*m.uordblks/m.arena);
-		stat_gauge_named (_base, "malloc.used"      , 11, 100.0*(double)(m.uordblks - m.fordblks)/m.arena);
+		stat_gauge_named (_base, "malloc.arena_used", 17, 100.0*(double)m.uordblks/arena);
+		stat_gauge_named (_base, "malloc.used"      , 11, 100.0*(double)(m.uordblks - m.fordblks)/arena);
 	}
 	else
 	{

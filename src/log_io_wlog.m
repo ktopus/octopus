@@ -350,7 +350,7 @@ struct _Pack
  * @brief Отправить результаты обработки пакетов обратно процессу, который
  *        передал записи для сохранения
  */
-static int
+static ssize_t
 _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 {
 	//
@@ -372,6 +372,7 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 	// Цикл передачи собранного вектора пока не будут отправлены все
 	// блоки данных
 	//
+	ssize_t done = 0;
 	do
 	{
 		//
@@ -382,16 +383,18 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 		//
 		// Ошибка записи
 		//
-		if (r < 0)
+		if (r <= 0)
 		{
 			//
 			// Требуется повтор последней попытки записи
 			//
-			if (errno == EINTR)
+			if ((r < 0) && (errno == EINTR))
 				continue;
 
 			return r;
 		}
+
+		done += r;
 
 		//
 		// Распределяем переданные данные по блокам для отправки
@@ -441,7 +444,7 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 	}
 	while (_count > 0);
 
-	return 0;
+	return done;
 }
 
 /**
@@ -725,6 +728,16 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 	for (;;)
 	{
 		//
+		// Если задано время увеличения лимита размера коры до максимального
+		// значения и оно превышено, то задираем лимит в максимум
+		//
+		if ((cfg.coredump > 0.0) && ((ev_time () - start_time) >= cfg.coredump))
+		{
+			maximize_core_rlimit ();
+			cfg.coredump = 0;
+		}
+
+		//
 		// Если в буфере нет данных для обработки, то ждём получения дополнительных
 		// данных от родительского процесса
 		//
@@ -765,7 +778,7 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 			//
 			if (r < 0)
 			{
-				say_syserror ("%s: recv", __func__);
+				say_syserror ("%s: can't recv data from parent process, exiting", __func__);
 				result = EX_OSERR;
 				goto exit;
 			}
@@ -780,16 +793,6 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 				result = EX_OK;
 				goto exit;
 			}
-		}
-
-		//
-		// Если задано время увеличения лимита размера коры до максимального
-		// значения и оно превышено, то задираем лимит в максимум
-		//
-		if ((cfg.coredump > 0.0) && ((ev_time () - start_time) >= cfg.coredump))
-		{
-			maximize_core_rlimit ();
-			cfg.coredump = 0;
 		}
 
 		//
@@ -1016,10 +1019,21 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 		// Отправляем ответы о сохранении записей родительскому процессу. Если
 		// родительский процесс завершился, то тоже молча завершаемся
 		//
-		if (_wlog_send (_parent_fd, packs, pack_count) < 0)
 		{
-			result = EX_OK;
-			goto exit;
+			ssize_t r = _wlog_send (_parent_fd, packs, pack_count);
+			if (r < 0)
+			{
+				say_syserror ("%s: can; send data to parent process, exiting", __func__);
+				result = EX_OSERR;
+				goto exit;
+			}
+
+			if (r == 0)
+			{
+				say_info ("%s: parent process gone, exiting", __func__);
+				result = EX_OK;
+				goto exit;
+			}
 		}
 
 		//

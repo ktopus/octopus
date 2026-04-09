@@ -1277,6 +1277,7 @@ rcvr_info_brief (struct vbuf* _out)
 #else
 	struct mallinfo m = mallinfo ();
 #endif
+	size_t marena = m.arena + m.hblkhd;
 
 	vbuf_printf (_out, "info:"CRLF);
 	vbuf_printf (_out, "%sversion: '%s'"         CRLF, ind, octopus_version ());
@@ -1293,7 +1294,7 @@ rcvr_info_brief (struct vbuf* _out)
 	vbuf_printf (_out, "%spalloc_arena: %zu"     CRLF, ind, palloc_arena);
 	vbuf_printf (_out, "%spalloc_allocated: %zu" CRLF, ind, palloc_allocated);
 	vbuf_printf (_out, "%spalloc_used: %zu"      CRLF, ind, palloc_used);
-	vbuf_printf (_out, "%smalloc_arena: %zu"     CRLF, ind, (size_t)m.arena);
+	vbuf_printf (_out, "%smalloc_arena: %zu"     CRLF, ind, (size_t)marena);
 	vbuf_printf (_out, "%smalloc_allocated: %zu" CRLF, ind, (size_t)m.uordblks);
 	vbuf_printf (_out, "%smalloc_used: %zu"      CRLF, ind, (size_t)m.uordblks - m.fordblks);
 	vbuf_printf (_out, "%swlog_writer: %"PRIi32  CRLF, ind, rcvr_wlog () ? [rcvr_wlog () pid] : -1);

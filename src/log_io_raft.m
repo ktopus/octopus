@@ -7124,6 +7124,10 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		//        здесь можно будет чётко отличить загрузился ли шард полностью
 		//        или нет. Проблема только с совместимостью
 		//
+		// FIXME: может проверять были ли прочитаны какие-то данные из снапшота
+		//        и если да и не было shard_final, то уходить в невалидное
+		//        состояние?
+		//
 		if ((_row->tag == (wlog_cut|TAG_TYPE_SYS)))
 		{
 			if (raft_is_inited (self))
