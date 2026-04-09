@@ -253,11 +253,10 @@ net_fd_name (int _fd)
 	// Для UNIX-сокета
 	//
 	if (peer.ss_family == AF_UNIX)
-		return strncpy (p0alloc (fiber->pool, plen), saddrtoa ((struct sockaddr*)&peer, NULL),
-						plen - 1);
+		return "[unix socket]";
 
 	//
-	// Для инет-фдреса проверяем, что он не ноль
+	// Для инет-адреса проверяем, что он не ноль
 	//
 	uint32_t zero = 0;
 	if (memcmp (&(((struct sockaddr_in*)&peer)->sin_addr), &zero, sizeof (zero)) == 0)
