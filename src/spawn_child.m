@@ -202,7 +202,7 @@ sendfd (int _sock, int _fd, struct iovec* _iov, int _iovlen)
 	{
 		say_syserror ("%s: failed", __func__);
 
-		if ((errno != EAGAIN) || errno != EWOULDBLOCK || errno != EINTR)
+		if ((errno != EAGAIN) ||( errno != EWOULDBLOCK) || (errno != EINTR))
 			break;
 	}
 

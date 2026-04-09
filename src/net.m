@@ -920,7 +920,7 @@ udp_acceptor (va_list _ap)
 			while ((sz = recv (fd, buf, MAXUDPPACKETLEN, MSG_DONTWAIT)) > 0)
 				h (buf, sz, data);
 #endif
-			if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 				continue;
 
 			say_syserror ("%s: recvfrom", __func__);

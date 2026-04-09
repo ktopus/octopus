@@ -1294,17 +1294,10 @@ fiber_recv (int _fd, struct vbuf* _rbuf, double _timeout)
 			if (r < 0)
 			{
 				//
-				// Если системный вызов был прерван, то просто повторяем
-				// попытку
-				//
-				if (errno == EINTR)
-					continue;
-
-				//
 				// Если данных нет, то необходимо подождать дав поработать
 				// другим нитям
 				//
-				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
+				if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
 					r = fiber_io_ready (_fd, EV_READ, _timeout);
 					if (r <= 0)
@@ -1354,10 +1347,7 @@ fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout)
 		{
 			if (r < 0)
 			{
-				if (errno == EINTR)
-					continue;
-
-				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
+				if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
 					r = fiber_io_ready (_fd, EV_READ, _timeout);
 					if (r <= 0)
@@ -1399,10 +1389,7 @@ fiber_write (int _fd, const void* _buf, ssize_t _size, double _timeout)
 		{
 			if (r < 0)
 			{
-				if (errno == EINTR)
-					continue;
-
-				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
+				if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
 					//
 					// Вычисляем оставшееся время для отправки данных. Если времени не
@@ -1485,10 +1472,7 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 		{
 			if (r < 0)
 			{
-				if (errno == EINTR)
-					continue;
-
-				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
+				if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
 					//
 					// Вычисляем оставшееся время для отправки данных. Если времени не

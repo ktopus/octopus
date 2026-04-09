@@ -861,18 +861,11 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 				if (r < 0)
 				{
 					//
-					// Если запись данных была прервана системой, то сразу же
-					// пробуем ещё раз
-					//
-					if (errno == EINTR)
-						continue;
-
-					//
 					// В случае возникновения неустранимой ошибки сокета плюём
 					// на отправленные данные и возвращаем ошибку, чтобы внешний
 					// код мог на неё отреагировать
 					//
-					if ((errno != EAGAIN) && (errno != EWOULDBLOCK))
+					if ((errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
 						return r;
 				}
 
