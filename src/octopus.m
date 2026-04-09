@@ -1099,10 +1099,21 @@ keepalive_pipe_init()
 static void
 octopus_ev_backgroud_tasks ()
 {
+	//
+	// Если задано увеличение лимита размера коры до максимального значения,
+	// то настраиваем таймер. Делаем задержку от начала запуска до момента
+	// увеличения в одну минуту плюс заданное время в секундах
+	//
+	// FIXME: смысл введения такой задержки пока мне не понятен. Осталось
+	//        от Юры. Я только сделал возможность устанавливать задержку
+	//        в секундах, чтобы можно было ловить сегфолты максимально
+	//        быстро. А то иногда сегфолтится раньше чем увеличивается
+	//        лимит, кора не сбрасывается и ничего не понятно
+	//
 	if (cfg.coredump > 0)
 	{
 		static ev_timer g_coredump_timer = { .coro = 0 };
-		ev_timer_init  (&g_coredump_timer, maximize_core_rlimit, cfg.coredump*60, 0);
+		ev_timer_init  (&g_coredump_timer, maximize_core_rlimit, 60.0 + cfg.coredump, 0);
 		ev_timer_start (&g_coredump_timer);
 	}
 

@@ -725,16 +725,6 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 	for (;;)
 	{
 		//
-		// FIXME: не совсем понятная мне настройка сброса корки, осталась от
-		//        Юры
-		//
-		if ((cfg.coredump > 0.0) && ((ev_time () - start_time) > cfg.coredump*60.0))
-		{
-			maximize_core_rlimit ();
-			cfg.coredump = 0;
-		}
-
-		//
 		// Если в буфере нет данных для обработки, то ждём получения дополнительных
 		// данных от родительского процесса
 		//
@@ -790,6 +780,16 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 				result = EX_OK;
 				goto exit;
 			}
+		}
+
+		//
+		// Если задано время увеличения лимита размера коры до максимального
+		// значения и оно превышено, то задираем лимит в максимум
+		//
+		if ((cfg.coredump > 0.0) && ((ev_time () - start_time) >= cfg.coredump))
+		{
+			maximize_core_rlimit ();
+			cfg.coredump = 0;
 		}
 
 		//

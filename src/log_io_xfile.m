@@ -41,11 +41,17 @@
 
 		/**
 		 * @brief Позиция в файле, с которой начинается буфер
+		 *
+		 * То есть это смещение от начала файла до тех данных, которые
+		 * находятся в памяти начиная с m_buf[0].
 		 */
 		off_t m_buf_beg;
 
 		/**
 		 * @brief Позиция в файле, до которой данные прочитаны/записаны
+		 *
+		 * Это смещение от начала файла до данных, которые находятся в
+		 * памяти начиная с m_buf[m_buf_end - m_buf_beg].
 		 */
 		off_t m_buf_end;
 
@@ -286,7 +292,9 @@ xf_flush (XFile* _xf, bool _sync)
 		if (r <= 0)
 		{
 			//
-			// Пока такие ошибки вряд ли появятся, но на всякий случай
+			// Пока такие ошибки вряд ли появятся (так как запись в файл
+			// всегда синхронная вне зависимости от параметра FIONBIO),
+			// но на всякий случай
 			//
 			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 				continue;
@@ -307,9 +315,9 @@ xf_flush (XFile* _xf, bool _sync)
 			if ((p >= _xf->m_buf_end) && (p <= _xf->m_buf_pos))
 			{
 				//
-				// Корректируем позицию конца буфера и записи
+				// Корректируем позицию конца записи
 				//
-				_xf->m_buf_end = _xf->m_buf_pos = p;
+				_xf->m_buf_end = p;
 				//
 				// Идём на попытку синхронизации записанных данных с диском
 				//
@@ -349,7 +357,7 @@ xf_flush (XFile* _xf, bool _sync)
 		//
 		// Говорим ядру, что данные в кэше больше не нужны
 		//
-		xf_fadvise (_xf, xf_tell (_xf));
+		xf_fadvise (_xf, _xf->m_buf_end);
 	}
 
 	return 0;
@@ -493,11 +501,18 @@ xf_fadvise (XFile* _xf _unused_, off_t _pos _unused_)
 	assert (_xf->m_fd >= 0);
 	assert ((_xf->m_mode&XLOG_OPEN_MASK) == XLOG_OPEN_WRITE);
 	assert (!xf_fatal (_xf));
-	assert ((_pos >= 0) && (_pos <= _xf->m_buf_end));
+	assert ((_pos >= 0) && (_pos >= _xf->m_buf_beg) && (_pos <= _xf->m_buf_end));
 
 #if HAVE_POSIX_FADVISE
 	if (posix_fadvise (_xf->m_fd, 0, _pos, POSIX_FADV_DONTNEED) == 0)
-		_xf->m_buf_beg = _xf->m_buf_end;
+	{
+		memmove (_xf->m_buf, _xf->m_buf + (_pos - _xf->m_buf_beg), _xf->m_buf_pos - _pos);
+		_xf->m_buf_beg = _pos;
+	}
+	else
+	{
+		xf_add (_xf, XLOG_STATE_FAIL);
+	}
 #endif
 }
 
