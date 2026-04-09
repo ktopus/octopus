@@ -898,10 +898,7 @@ feeder_recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
 	{
 		if (r < 0)
 		{
-			if (errno == EINTR)
-				continue;
-
-			if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
+			if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 			{
 				if (fiber_io_ready (_sock, EV_READ, 0) <= 0)
 					return -1;
