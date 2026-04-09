@@ -812,6 +812,11 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 	assert (_fd >= 0);
 	assert (_wbuf);
 
+	//
+	// Сбрасываем код ошибки
+	//
+	errno = 0;
+
 	ssize_t done = 0;
 	if (_wbuf->bytes > 0)
 	{
@@ -968,6 +973,8 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 			m->iov[0] = iovb[0];
 	}
 
+	if ((done == 0) && ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK)))
+		return -1;
 	return done;
 }
 
