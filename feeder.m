@@ -893,7 +893,6 @@ feeder_recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
 	//
 	// Пытаемся получить данные от родительского процесса
 	//
-	errno = 0;
 	ssize_t r;
 	while ((r = recvmsg (_sock, &msg, 0)) <= 0)
 	{
