@@ -2743,7 +2743,6 @@ xdir_scan (XDir* _xdir, u64** _lsns)
 	// Сканируем каталог выбирая из него все файлы и преобразуя
 	// их имена в значения @a lsn
 	//
-	errno = 0;
 	struct dirent* dent = NULL;
 	while ((dent = readdir (dh)))
 	{

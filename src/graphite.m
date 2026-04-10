@@ -203,7 +203,6 @@ block_send_fb (va_list _ap _unused_)
 			//
 			// Отправляем содержимое блока без блокировки
 			//
-			errno = 0;
 			ssize_t r = sendto (g_sock, block + 1, *block, MSG_DONTWAIT,
 								(struct sockaddr*)&g_addr, sizeof (g_addr));
 

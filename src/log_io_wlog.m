@@ -377,7 +377,6 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 		//
 		// Начинаем отправку с последнего неотправленного вектора
 		//
-		errno = 0;
 		ssize_t r = writev (_fd, iov, _count);
 
 		//
@@ -771,7 +770,6 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 			// Здесь повисаем в блокирующем режиме, пока не придут данные, так
 			// как всё равно _wlog_run работает в отдельном процессе
 			//
-			errno = 0;
 			ssize_t r = vbuf_recv (_parent_fd, &rbuf);
 			if (errno == EINTR)
 				continue;

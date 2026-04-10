@@ -909,7 +909,6 @@ udp_acceptor (va_list _ap)
 				break;
 			}
 
-			errno = 0;
 			ssize_t sz = 0;
 #if HAVE_RECVMMSG
 			while ((sz = recvmmsg (fd, msgvec, RECVMMSG_VEC, MSG_DONTWAIT, NULL)) > 0)
@@ -921,7 +920,7 @@ udp_acceptor (va_list _ap)
 			while ((sz = recv (fd, buf, MAXUDPPACKETLEN, MSG_DONTWAIT)) > 0)
 				h (buf, sz, data);
 #endif
-			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+			if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 				continue;
 
 			say_syserror ("%s: recvfrom", __func__);

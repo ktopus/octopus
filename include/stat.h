@@ -13,15 +13,14 @@
 #ifndef STAT_H
 #define STAT_H
 
-#include <cfg/defs.h>
-#include <palloc.h>
-#include <vbuf.h>
 #include <octopus_ev.h>
+#include <vbuf.h>
 #include <util.h>
 
 //
-// Предобъявление типа
+// Предобъявление типов
 //
+struct palloc_pool;
 struct stat_name;
 
 /**

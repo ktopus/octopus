@@ -11,9 +11,8 @@
 #include <time.h>
 #include <math.h>
 
-#include <util.h>
+#include <palloc.h>
 #include <fiber.h>
-#include <octopus_ev.h>
 #include <say.h>
 
 #if CFG_lua_path
@@ -356,7 +355,7 @@ stat_accum_init (struct stat_accum* _sa, void* (*_realloc) (void*, size_t))
 {
 	assert (_sa && !_sa->values.realloc);
 
-	_sa->values.realloc = _realloc ?: realloc;
+	_sa->values.realloc = _realloc ?: xrealloc;
 	mh_accum_initialize (&_sa->values);
 }
 
@@ -478,6 +477,10 @@ struct stat_base
 	 * утрачивается сам смысл статистических переменных), то никакого
 	 * оверхэда по использованию памяти не будет даже если блок будет
 	 * существовать всё время работы программы.
+	 *
+	 * Использовать здесь можно только пул памяти, так как он гарантирует
+	 * валидность всех указателей пока не будет выполнен prelease или пул
+	 * не будет полностью удалён.
 	 */
 	struct palloc_pool* pool;
 

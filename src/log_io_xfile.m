@@ -288,7 +288,6 @@ xf_flush (XFile* _xf, bool _sync)
 		//
 		// Пишем ещё не записанную часть буфера в файл
 		//
-		errno = 0;
 		ssize_t r = write (_xf->m_fd, _xf->m_buf + done, rest);
 		if (r <= 0)
 		{
@@ -297,7 +296,7 @@ xf_flush (XFile* _xf, bool _sync)
 			// всегда синхронная вне зависимости от параметра FIONBIO),
 			// но на всякий случай
 			//
-			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+			if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 				continue;
 
 			//
@@ -699,14 +698,13 @@ xf_read (XFile* _xf, void* _buf, ssize_t _size, ev_tstamp _timeout)
 				//
 				// Пытаемся загрузить данные в свободную часть буфера
 				//
-				errno = 0;
 				r = read (_xf->m_fd, _xf->m_buf + used, sizeof (_xf->m_buf) - used);
 				if (r <= 0)
 				{
 					//
 					// Пока такие ошибки вряд ли появятся, но на всякий случай
 					//
-					if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+					if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
 						continue;
 
 					//

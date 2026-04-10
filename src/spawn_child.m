@@ -197,14 +197,14 @@ sendfd (int _sock, int _fd, struct iovec* _iov, int _iovlen)
 	//
 	// Отправляем сформированное сообщение
 	//
-	errno = 0;
 	ssize_t r;
 	while ((r = sendmsg (_sock, &msg, 0)) <= 0)
 	{
-		say_syserror ("%s: failed", __func__);
-
-		if ((errno != EAGAIN) ||( errno != EWOULDBLOCK) || (errno != EINTR))
+		if ((errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
+		{
+			say_syserror ("%s: failed", __func__);
 			break;
+		}
 	}
 
 	return r;
@@ -232,14 +232,11 @@ recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
 	//
 	// Ожидаем сообщение и распаковываем его
 	//
-	errno = 0;
 	ssize_t r;
 	while ((r = recvmsg (_sock, &msg, 0)) <= 0)
 	{
-		if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
-			continue;
-
-		return -1;
+		if ((errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
+			return -1;
 	}
 
 	//

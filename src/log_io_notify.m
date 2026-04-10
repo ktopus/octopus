@@ -544,7 +544,6 @@ block_send_fb (va_list _ap _unused_)
 					// Отправляем содержимое блока очередному инстансу без
 					// блокировки
 					//
-					errno = 0;
 					ssize_t r = sendto (g_sock, block + 1, *block, MSG_DONTWAIT,
 										(struct sockaddr*)&g_peer_addrs[i],
 										sizeof (g_peer_addrs[i]));
