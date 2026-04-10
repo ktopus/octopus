@@ -198,11 +198,13 @@ vbuf_enlarge_chunk (struct vbuf* _b, int _add)
 
 		//
 		// Перераспределяем память. pchunk_realloc сам отследит нужно ли
-		// её в принципе перераспределять и как это лучше сделать
+		// её в принципе перераспределять и как это лучше сделать. Если
+		// памяти не хватает то паникуем. Это общая реакция octopus на
+		// нахватку оперативки
 		//
 		void* nmem = pchunk_realloc (_b->mem, len, len + _b->free + _add);
 		if (!nmem)
-			raise_fmt ("chunk: can't allocate %d bytes", len + _b->free + _add);
+			panic ("%s: can't allocate %d bytes", __func__, len + _b->free + _add);
 
 		//
 		// Коррекцию свободного места в буфере надо делать всегда,

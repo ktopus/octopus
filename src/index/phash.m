@@ -16,8 +16,6 @@
 #include <index.h>
 
 #include <third_party/ptr_hash.h>
-
-#define PH_SMALL_PAGE (1 << 15)
 #include <third_party/ptr_hash.c>
 
 #define KNUTH_MULT 0x5851f42d4c957f2dULL
@@ -98,22 +96,14 @@ static const struct ptr_hash_desc num32 =
 	{
 		.hash       = hash_object32,
 		.hashKey    = hash_key32,
-		.equalToKey = equal_key32,
-
-		.realloc    = pchunk_realloc,
-		.usable     = pchunk_usable,
-		.dontneed   = pchunk_dontneed
+		.equalToKey = equal_key32
 	};
 
 static const struct ptr_hash_desc generic =
 	{
 		.hash       = hash_object,
 		.hashKey    = hash_key,
-		.equalToKey = equal_key,
-
-		.realloc    = pchunk_realloc,
-		.usable     = pchunk_usable,
-		.dontneed   = pchunk_dontneed
+		.equalToKey = equal_key
 	};
 
 @implementation PHash

@@ -32,12 +32,8 @@
 struct ptr_hash_desc
 {
 	uint64_t (*hash)      (void *arg, void* ptr);
-	uint64_t (*hashKey)  (void *arg, uint64_t key);
+	uint64_t (*hashKey)   (void *arg, uint64_t key);
 	int      (*equalToKey)(void *arg, void* ptr, uint64_t key);
-
-	void* (*realloc) (void* _ptr, size_t _osize, size_t _nsize);
-	size_t (*usable) (void* _ptr);
-	void (*dontneed) (void* _ptr, size_t _off, size_t _size);
 };
 
 struct ptr_bucket;

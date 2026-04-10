@@ -185,9 +185,15 @@ default_realloc_page(void *h _unused_, void *ptr, size_t old_size, size_t size)
 		newptr = mremap(ptr, old_size, size, MREMAP_MAYMOVE);
 		assert(newptr != MAP_FAILED);
 #else
+#if HAVE_MAP_FIXED_NOREPLACE
 		newptr = mmap(ptr + old_size, size - old_size,
 				PROT_READ | PROT_WRITE,
-				MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+				MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+#else
+		newptr = mmap(ptr + old_size, size - old_size,
+				PROT_READ | PROT_WRITE,
+				MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#endif
 		if (newptr != MAP_FAILED) {
 			if (newptr == ptr + old_size) {
 				return ptr;
@@ -198,7 +204,7 @@ default_realloc_page(void *h _unused_, void *ptr, size_t old_size, size_t size)
 				PROT_READ | PROT_WRITE,
 				MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 		assert(newptr != MAP_FAILED);
-		memcpy(newptr, ptr, old_size);
+		memmove(newptr, ptr, old_size);
 		munmap(ptr, old_size);
 #endif
 	}
