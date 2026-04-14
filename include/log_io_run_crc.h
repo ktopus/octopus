@@ -6,8 +6,8 @@
  *
  * @copyright Mail.RU
  */
-#ifndef LOG_IO_RUN_CRC_H
-#define LOG_IO_RUN_CRC_H
+#ifndef __LOG_IO_RUN_CRC_H
+#define __LOG_IO_RUN_CRC_H
 
 #include <config.h>
 

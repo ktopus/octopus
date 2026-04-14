@@ -367,7 +367,7 @@ struct raft_msg_reply
 /**
  * @brief Ожидание завершения сохранения записи в локальном журнале
  */
-#define LOG_ENRTY_FLAG_WAIT_SUBMIT (1 << 2)
+#define LOG_ENTRY_FLAG_WAIT_SUBMIT (1 << 2)
 /**
  * @brief Запись сохранена в журнале
  */
@@ -428,9 +428,10 @@ typedef struct log_entry_waiter
 	/**
 	 * @brief Флаги, показывающие чего именно ждёт данная нить
 	 *
-	 * На текущий момент это только флаг LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT
-	 * или его отсутствие для нитей, которые ожидают другой операции над
-	 * записью, а не сохранения на диск.
+	 * На текущий момент это флаги:
+	 *     * LOG_ENTRY_FLAG_WAIT_SUBMIT;
+	 *     * LOG_ENTRY_FLAG_WAIT_COMMIT;
+	 *     * LOG_ENTRY_FLAG_WAIT_QUORUM.
 	 */
 	u32 flags;
 
@@ -452,7 +453,7 @@ typedef struct log_entry_waiter
 	 * @brief Нить, ожидающая завершения операции над записью
 	 */
 	struct Fiber* waiter;
-} fiber_cosumer;
+} fiber_consumer;
 
 
 /**
@@ -1079,7 +1080,7 @@ raft_msg_reply_get (struct iproto* _msg)
  *                         в точке вызова
  *
  * @return общее число положительно проголосовавших за запрос (включая
- *         начальне значение @a _votes)
+ *         начальное значение @a _votes)
  */
 static int
 raft_wait4replies (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum, u64* _max_term)
@@ -1804,7 +1805,7 @@ raft_wlog_queue_worker (va_list _ap)
 			//
 			// Если сохранение записи кто-то ждёт, то "возвращаем" результат
 			//
-			log_entry_resume (le, LOG_ENRTY_FLAG_WAIT_SUBMIT, (void*)true, false);
+			log_entry_resume (le, LOG_ENTRY_FLAG_WAIT_SUBMIT, (void*)true, false);
 
 			//
 			// Освобождаем переданную нам ссылку на запись
@@ -1922,7 +1923,7 @@ raft_wlog_entry_submit (Raft* _self, struct log_entry* _le)
 	// Сохраняем запись в журнале с ожиданием
 	//
 	struct log_entry_waiter waiter;
-	log_entry_wait_init (&waiter, _le, LOG_ENRTY_FLAG_WAIT_SUBMIT, __func__, __LINE__);
+	log_entry_wait_init (&waiter, _le, LOG_ENTRY_FLAG_WAIT_SUBMIT, __func__, __LINE__);
 	int r = raft_wlog_row (&row, iov, nelem (iov));
 	log_entry_wait_done (&waiter, _le);
 
@@ -1999,7 +2000,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 		//
 		// Иначе настраиваемся на ожидание
 		//
-		log_entry_wait_init (&waiter, _le, LOG_ENRTY_FLAG_WAIT_SUBMIT,
+		log_entry_wait_init (&waiter, _le, LOG_ENTRY_FLAG_WAIT_SUBMIT,
 							 __func__, __LINE__);
 	}
 	//
@@ -2018,7 +2019,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 			// Настраиваемся на ожидание сохранения записи
 			//
 			if (_wait)
-				log_entry_wait_init (&waiter, _le, LOG_ENRTY_FLAG_WAIT_SUBMIT,
+				log_entry_wait_init (&waiter, _le, LOG_ENTRY_FLAG_WAIT_SUBMIT,
 									 __func__, __LINE__);
 
 			//
@@ -7246,10 +7247,10 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		u64 term      = vbuf_read_u64 (&data);
 
 		//
-		// Здесь мы вызываем raft_append с флагом LOG_ENRTY_FLAG_PERSIST если
+		// Здесь мы вызываем raft_append с флагом LOG_ENTRY_FLAG_PERSIST если
 		// запись получена из локального источника. В других случаях нам нужно
 		// сохранить запись в локальный журнал вне зависимости от режима. Так же
-		// для записей журнала нужен флаг LOG_ENTRY_AUTO_APPLY, чтобы запись
+		// для записей журнала нужен флаг LOG_ENTRY_FLAG_AUTO_APPLY, чтобы запись
 		// была автоматически применена к состоянию шарда при приходе следующей
 		// записи с большим _row->scn (при этом источник записи абсолютно не
 		// важен)

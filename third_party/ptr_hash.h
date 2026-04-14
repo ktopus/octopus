@@ -1,5 +1,3 @@
-#ifndef PTR_HASH_H
-#define PTR_HASH_H
 /*
  * Copyright (C) 2011-2014 Mail.RU
  * Copyright (C) 2014 Sokolov Yuriy
@@ -26,6 +24,9 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+#ifndef __PTR_HASH_H
+#define __PTR_HASH_H
+
 #include <stddef.h>
 #include <inttypes.h>
 

@@ -5,8 +5,8 @@
  *
  * @copyright Mail.RU
  */
-#ifndef LOG_IO_SLOCKER_H
-#define LOG_IO_SLOCKER_H
+#ifndef __LOG_IO_SLOCKER_H
+#define __LOG_IO_SLOCKER_H
 
 #include <config.h>
 

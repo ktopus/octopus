@@ -33,8 +33,8 @@
  *
  * @copyright Mail.RU
  */
-#ifndef LOG_IO_XFILE_H
-#define LOG_IO_XFILE_H
+#ifndef __LOG_IO_XFILE_H
+#define __LOG_IO_XFILE_H
 
 #include <config.h>
 

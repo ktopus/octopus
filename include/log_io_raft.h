@@ -5,8 +5,8 @@
  *
  * @copyright Mail.RU
  */
-#ifndef LOG_IO_RAFT_H
-#define LOG_IO_RAFT_H
+#ifndef __LOG_IO_RAFT_H
+#define __LOG_IO_RAFT_H
 
 #include <config.h>
 

@@ -69,8 +69,8 @@
  *
  * @copyright Mail.RU
  */
-#ifndef OCTOPUS_EV_H
-#define OCTOPUS_EV_H
+#ifndef __OCTOPUS_EV_H
+#define __OCTOPUS_EV_H
 
 //
 // По возможности использовать реальное время

@@ -23,9 +23,8 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
-#ifndef SAY_H
-#define SAY_H
+#ifndef __SAY_H
+#define __SAY_H
 
 #include <util.h>
 #include <octopus.h>

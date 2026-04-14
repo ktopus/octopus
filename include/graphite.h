@@ -10,8 +10,8 @@
  *
  * @copyright Mail.RU
  */
-#ifndef GRAPHITE_H
-#define GRAPHITE_H
+#ifndef __GRAPHITE_H
+#define __GRAPHITE_H
 
 /**
  * @brief Будут ли оправляться данные в Графит

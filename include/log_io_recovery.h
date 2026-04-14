@@ -5,8 +5,8 @@
  *
  * @copyright Mail.RU
  */
-#ifndef LOG_IO_RECOVERY_H
-#define LOG_IO_RECOVERY_H
+#ifndef __LOG_IO_RECOVERY_H
+#define __LOG_IO_RECOVERY_H
 
 #include <config.h>
 

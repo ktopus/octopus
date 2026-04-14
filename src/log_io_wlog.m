@@ -17,7 +17,7 @@
 #include <spawn_child.h>
 
 #include <log_io.h>
-#include <log_io_nofify.h>
+#include <log_io_notify.h>
 #include <log_io_recovery.h>
 #include "log_io_wlog.h"
 

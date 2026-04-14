@@ -10,8 +10,8 @@
  *
  * @copyright Mail.RU
  */
-#ifndef STAT_H
-#define STAT_H
+#ifndef __STAT_H
+#define __STAT_H
 
 #include <octopus_ev.h>
 #include <vbuf.h>

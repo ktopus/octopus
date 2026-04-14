@@ -24,8 +24,8 @@
  * SUCH DAMAGE.
  */
 
-#ifndef ASSOC_H
-#define ASSOC_H
+#ifndef __ASSOC_H
+#define __ASSOC_H
 
 #include <third_party/murmur_hash2.h>
 

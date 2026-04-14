@@ -37,7 +37,7 @@
 #include <log_io_reader.h>
 #include <log_io_slocker.h>
 #include <log_io_raft.h>
-#include <log_io_nofify.h>
+#include <log_io_notify.h>
 #include <log_io_rpool.h>
 
 #include "log_io_recovery.h"

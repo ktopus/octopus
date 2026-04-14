@@ -10,8 +10,8 @@
  *
  * @copyright Mail.RU
  */
-#ifndef LOG_IO_NOTIFY_H
-#define LOG_IO_NOTIFY_H
+#ifndef __LOG_IO_NOTIFY_H
+#define __LOG_IO_NOTIFY_H
 
 #include <iproto.h>
 

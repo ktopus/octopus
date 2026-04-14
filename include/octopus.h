@@ -23,8 +23,8 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-#ifndef OCTOPUS_H
-#define OCTOPUS_H
+#ifndef __OCTOPUS_H
+#define __OCTOPUS_H
 
 #include <util.h>
 #include <vbuf.h>

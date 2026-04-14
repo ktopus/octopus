@@ -20,8 +20,8 @@
  *
  * @copyright Mail.RU
  */
-#ifndef LOG_IO_RPOOL_H
-#define LOG_IO_RPOOL_H
+#ifndef __LOG_IO_RPOOL_H
+#define __LOG_IO_RPOOL_H
 
 #include <fiber.h>
 #include <log_io.h>
