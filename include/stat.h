@@ -20,19 +20,16 @@
 //
 // Предобъявление типов
 //
-struct palloc_pool;
 struct stat_name;
 
 /**
- * @brief Создать имя в заданном пуле памяти
+ * @brief Создать имя в свободной памяти
  *
- * Если пул памяти не задан, то имя создаётся в свободной памяти и требует
- * последующего удаления с помощью free.
- *
+ * Созданное таким образом имя требует последующего удаления с помощью free.
  * Параметр @a _hsh следует задавать равным 0, тогда хэш будет рассчитан
  * при создании переменной.
  */
-const struct stat_name* stat_name_alloc (u64 _hsh, const char* _name, int _len, struct palloc_pool* _pool);
+struct stat_name* stat_name_alloc (u64 _hsh, const char* _name, int _len);
 
 /**
  * @brief Получить указатель на заданное имя в привязке к заданному блоку
@@ -47,7 +44,7 @@ const struct stat_name* stat_name_alloc (u64 _hsh, const char* _name, int _len, 
  * если задан, то он и будет использоваться. Следует иметь в виду, что
  * соответствие имени параметру @a _hsh при его задании не проверяется.
  */
-const struct stat_name* stat_name_get (int _base, u64 _hsh, const char* _name, int _len);
+struct stat_name* stat_name_get (int _base, u64 _hsh, const char* _name, int _len);
 
 /**
  * @brief Пользовательская функция занесения статистических данных в заданный

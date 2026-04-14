@@ -673,7 +673,7 @@ net_service_iproto_register_full (net_service_iproto* _self, int _msg_code, cons
 								  net_service_iproto_cb _cb, void* _data, u16 _flags)
 {
 	struct net_service_iproto_d d;
-	d.name     = _name ? stat_name_alloc (0, _name, strlen (_name), NULL) : NULL;
+	d.name     = _name ? stat_name_alloc (0, _name, strlen (_name)) : NULL;
 	d.msg_code = _msg_code;
 	d.cb       = _cb;
 	d.data     = _data;

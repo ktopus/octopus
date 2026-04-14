@@ -782,7 +782,7 @@ void fiber_setv (Fiber* _f, void* _value, u32 _flags);
  * Данную функцию можно вызвать только для нити с установленным флагом
  * FIBER_FLAGS_VALUE.
  */
-void* fiber_peek ();
+void* fiber_peekv (Fiber* _f);
 
 /**
  * @brief Получить переданное значение

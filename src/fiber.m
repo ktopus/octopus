@@ -856,6 +856,12 @@ fiber_zombificate (struct Fiber* _f)
 	assert (_f->pool);
 
 	//
+	// Убираем переданное значение переменной, если есть
+	//
+	if (fiber_flags (fiber)&FIBER_FLAGS_VALUE)
+		(void)fiber_getv ();
+
+	//
 	// Убираем нить из списка ожидания асинхронной передачи упавления
 	//
 	// Убрать себя из списка ожидания разблокировки не получится, так как
@@ -1550,12 +1556,12 @@ fiber_setv (Fiber* _f, void* _value, u32 _flags)
 }
 
 void*
-fiber_peek ()
+fiber_peekv (Fiber* _f)
 {
-	assert (fiber && !fiber_is_cancelled (fiber));
-	assert (fiber->flags&FIBER_FLAGS_VALUE);
+	assert (_f && !fiber_is_cancelled (_f) && !fiber_is_zombie (_f));
+	assert (_f->flags&FIBER_FLAGS_VALUE);
 
-	return fiber->value;
+	return _f->value;
 }
 
 void*

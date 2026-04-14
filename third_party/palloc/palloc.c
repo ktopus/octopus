@@ -1278,10 +1278,10 @@ palloc_info (struct vbuf* _out)
 
 				struct chunk_klass* klass = &g_chunk_klasses[i];
 				if (klass->size < ALMOST_UNLIMITED)
-					vbuf_printf (_out, "    - { size: %zu, chunks: %zu }" CRLF,
+					vbuf_printf (_out, "        - { size: %zu, chunks: %zu }" CRLF,
 								 klass->size, chunks[i]);
 				else
-					vbuf_printf (_out, "    - { size: unlimited, chunks: %zu }" CRLF,
+					vbuf_printf (_out, "        - { size: unlimited, chunks: %zu }" CRLF,
 								 chunks[i]);
 			}
 		}
@@ -1312,10 +1312,10 @@ palloc_info (struct vbuf* _out)
 
 				struct chunk_klass* klass = &g_chunk_klasses[i];
 				if (klass->size < ALMOST_UNLIMITED)
-					vbuf_printf (_out, "    - { size: %zu, chunks: %zu }" CRLF,
+					vbuf_printf (_out, "        - { size: %zu, chunks: %zu }" CRLF,
 								 klass->size, chunks[i]);
 				else
-					vbuf_printf (_out, "    - { size: unlimited, chunks: %zu }" CRLF,
+					vbuf_printf (_out, "        - { size: unlimited, chunks: %zu }" CRLF,
 								 chunks[i]);
 			}
 		}

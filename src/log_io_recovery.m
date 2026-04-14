@@ -2213,9 +2213,7 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 				// запущенных перевыборов. Хотя и вряд ли, но мало ли
 				//
 				if (([route->shard mode] == SHARD_MODE_RAFT) && ([route->shard role] == SHARD_ROLE_FOLLOWER))
-				{
 					[route->shard force_leader:0];
-				}
 			}
 		}
 	}
