@@ -7476,7 +7476,7 @@ availability
 	// выводит info
 	//
 	if (!raft_is_inited (self))
-		return SHARD_AVAILABILITY_UDEFINED;
+		return SHARD_AVAILABILITY_UNDEFINED;
 
 	//
 	// Последняя запись в логе

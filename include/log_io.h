@@ -9,8 +9,8 @@
  *
  * @copyright Mail.RU
  */
-#ifndef LOG_IO_H
-#define LOG_IO_H
+#ifndef __LOG_IO_H
+#define __LOG_IO_H
 
 #include <config.h>
 
@@ -404,7 +404,7 @@ struct ShardOp
  * @brief Не определено, согласовано ли состояние лидера со всеми фолловерами
  *        или нет
  */
-#define SHARD_AVAILABILITY_UDEFINED (-1)
+#define SHARD_AVAILABILITY_UNDEFINED (-1)
 /**
  * @brief Состояние шарда не согласовано
  *
