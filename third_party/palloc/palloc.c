@@ -599,6 +599,8 @@ palloc_pool_create (struct palloc_config _cfg)
 {
 	struct palloc_pool* pool = malloc (sizeof (struct palloc_pool));
 	assert (pool);
+	if (!pool)
+		return NULL;
 
 	pool->cfg = _cfg;
 	pool->allocated = 0;
@@ -1197,16 +1199,14 @@ palloc_gc (bool _force)
 	}
 }
 
-void
-palloc_total (size_t* _arena, size_t* _allocated, size_t* _used)
+size_t
+palloc_total (size_t* _allocated, size_t* _used)
 {
-	assert (_arena);
-	assert (_allocated);
-	assert (_used);
-
-	*_arena     = g_allocated;
-	*_allocated = g_allocated - g_allocated_unused;
-	*_used      = g_allocated_used;
+	if (_allocated)
+		*_allocated = g_allocated - g_allocated_unused;
+	if (_used)
+		*_used = g_allocated_used;
+	return g_allocated;
 }
 
 #ifdef OCTOPUS

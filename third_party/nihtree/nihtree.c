@@ -236,7 +236,7 @@ nihtree_conf_init(nihtree_conf_t* conf) {
 	if (conf->leaf_max == 0)
 		conf->leaf_max = 50;
 	if (conf->inner_max == 0)
-		conf->leaf_max = 500;
+		conf->inner_max = 500;
 	if (conf->nhrealloc == NULL)
 		conf->nhrealloc = nih_default_realloc;
 
@@ -332,7 +332,7 @@ nihnode_willmodify(nihtree_conf_t* conf, nihnode_t* node) {
 		return NULL;
 	size_t elem_sz = conf->sizeof_key + sizeof(nihpage_t*) +
 		(no_counts?0:sizeof(uint32_t));
-	memcpy(copy, node, sizeof(node) + node->capa * elem_sz);
+	memcpy(copy, node, sizeof(*node) + node->capa * elem_sz);
 	copy->rc = 0;
 	for (int i=0; i<copy->cnt; i++) {
 		copy->children[i]->common.rc++;
@@ -353,7 +353,7 @@ nihnode_realloc(nihtree_conf_t* conf, nihnode_t* node, uint32_t capa) {
 	if (!no_counts) {
 		uint32_t* ncnt = nihnode_counts(node);
 		uint32_t* tcnt = nihnode_counts(t);
-		memcpy(tcnt, ncnt, sizeof(uint32_t*)*node->cnt);
+		memcpy(tcnt, ncnt, sizeof(uint32_t)*node->cnt);
 	}
 	void* nkeys = nihnode_keys(node);
 	void* tkeys = nihnode_keys(t);
@@ -906,7 +906,7 @@ nihnode_compact_first_level_spread(nihtree_conf_t* conf, nihnode_t* node, struct
 		if (nchlds[j] == NULL) {
 			int i;
 			for (i = 0; i < j; i++) {
-				nih_free(conf, nchlds[j]);
+				nih_free(conf, nchlds[i]);
 			}
 			return NIH_NOMEMORY;
 		}
@@ -1071,7 +1071,7 @@ nihnode_compact_high_level_spread(nihtree_conf_t* conf, nihnode_t* node, struct 
 		if (nchlds[j] == NULL) {
 			int i;
 			for (i = 0; i < j; i++) {
-				nih_free(conf, nchlds[j]);
+				nih_free(conf, nchlds[i]);
 			}
 			return NIH_NOMEMORY;
 		}

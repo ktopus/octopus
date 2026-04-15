@@ -896,7 +896,9 @@ twltree_delete(twltree_t *tt, void *tuple_key) {
 			u_int32_t nxt = next_size(tt, s.page->n_tuple_keys, 1);
 			assert(nxt <= s.page->page_n);
 			if (nxt != s.page->page_n) {
-				twltree_realloc_page(tt, s.key, nxt);
+				r = twltree_realloc_page(tt, s.key, nxt);
+				if (r != TWL_OK)
+					return r;
 			}
 
 			return TWL_OK;

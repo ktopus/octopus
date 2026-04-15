@@ -68,7 +68,6 @@
 # include <sys/prctl.h>
 #endif
 #include <sys/utsname.h>
-#include <malloc.h>
 
 #include <sched.h>
 
@@ -1129,24 +1128,13 @@ malloc_report (int _base, void* _data _unused_)
 {
 	assert (_base >= 0);
 
-#if HAVE_MALLINFO2
-	struct mallinfo2 m = mallinfo2 ();
-#else
-	struct mallinfo m = mallinfo ();
-#endif
+	double used       = 0.0;
+	double arena_used = 0.0;
+	size_t size       = malloc_usage (&used, &arena_used);
 
-	size_t arena = m.arena + m.hblkhd;
-	stat_gauge_named (_base, "malloc.size", 12, arena);
-	if (arena > 0)
-	{
-		stat_gauge_named (_base, "malloc.arena_used", 17, 100.0*(double)m.uordblks/arena);
-		stat_gauge_named (_base, "malloc.used"      , 11, 100.0*(double)(m.uordblks - m.fordblks)/arena);
-	}
-	else
-	{
-		stat_gauge_named (_base, "malloc.arena_used", 17, 0.0);
-		stat_gauge_named (_base, "malloc.used"      , 11, 0.0);
-	}
+	stat_gauge_named (_base, "malloc.size"      , 12, size);
+	stat_gauge_named (_base, "malloc.arena_used", 17, arena_used);
+	stat_gauge_named (_base, "malloc.used"      , 11, used);
 }
 
 char **octopus_argv;

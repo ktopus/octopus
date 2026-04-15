@@ -246,7 +246,7 @@ void salloc_cache_total (struct salloc_cache* _cache, size_t* _bytes_used, size_
 /**
  * @brief Общая статистика по подсистеме управления памятью
  */
-void salloc_total (size_t* _arena, size_t* _bytes_used, size_t* _items);
+size_t salloc_total (size_t* _allocated, size_t* _used);
 
 #ifdef OCTOPUS
 /**

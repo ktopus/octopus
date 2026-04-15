@@ -21,6 +21,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <malloc.h>
 
 #include <objc.h>
 #include <fiber.h>
@@ -1048,6 +1049,37 @@ ev_tstamp
 leader_timeout ()
 {
 	return cfg.nop_hb_treshold + 1.5*cfg.nop_hb_delay;
+}
+
+size_t
+malloc_usage (double* _used, double* _arena_used)
+{
+#if HAVE_MALLINFO2
+	struct mallinfo2 m = mallinfo2 ();
+#else
+	struct mallinfo m = mallinfo ();
+#endif
+
+	//
+	// Ключевые метрики
+	// ┌──────────┬───────────────────────┬───────────────────────────────────────┐
+	// │ Метрика  │    Что показывает     │         Как интерпретировать          │
+	// ├──────────┼───────────────────────┼───────────────────────────────────────┤
+	// │ arena    │ Вся память от ОС      │ Базовый показатель общего потребления │
+	// ├──────────┼───────────────────────┼───────────────────────────────────────┤
+	// │ uordblks │ Реально используется  │ Главный показатель использования      │
+	// ├──────────┼───────────────────────┼───────────────────────────────────────┤
+	// │ fordblks │ Свободно внутри arena │ Фрагментация = fordblks/arena         │
+	// ├──────────┼───────────────────────┼───────────────────────────────────────┤
+	// │ hblkhd   │ mmap-память           │ Большие выделения (>128KB)            │
+	// └──────────┴───────────────────────┴───────────────────────────────────────┘
+	//
+	size_t size = (size_t)m.arena + (size_t)m.hblkhd;
+	if (_used && (size > 0))
+		*_used = 100.0*(double)((size_t)m.uordblks + (size_t)m.hblkhd)/size;
+	if (_arena_used && (m.arena > 0))
+		*_arena_used = 100.0*(double)(m.arena - m.fordblks)/m.arena;
+	return size;
 }
 
 register_source ()

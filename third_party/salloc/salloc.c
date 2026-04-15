@@ -221,14 +221,14 @@ struct salloc_arena
 	size_t size;
 
 	/**
-	 * @brief Общий реально используемый размер арены
+	 * @brief Общий распределённый в блоки размер арены
 	 */
-	size_t used;
+	size_t allocated;
 
 	/**
 	 * @brief Общий размер использованных элеметов арены
 	 */
-	size_t items_used;
+	size_t used;
 
 	/**
 	 * @brief Счётчик свободных slab-блоков арены
@@ -605,7 +605,7 @@ salloc_arena_alloc (struct salloc_arena* _arena)
 	//
 	// Если в заданной арене больше нет свободной памяти
 	//
-	if ((_arena->size - _arena->used) < SALLOC_PAGE_SIZE)
+	if ((_arena->size - _arena->allocated) < SALLOC_PAGE_SIZE)
 	{
 		//
 		// Если это арена фиксированного размера то ничего больше сделать
@@ -638,7 +638,7 @@ salloc_arena_alloc (struct salloc_arena* _arena)
 	//
 	// Корректируем размер занятой области арены
 	//
-	_arena->used += SALLOC_PAGE_SIZE;
+	_arena->allocated += SALLOC_PAGE_SIZE;
 
 	//
 	// Возвращаем указатель на новый slab-блок
@@ -1051,7 +1051,7 @@ salloc_slab_for (struct salloc_cache* _cache)
 	if ((slab = salloc_arena_alloc (_cache->arena)))
 	{
 		SLIST_INSERT_HEAD (&_cache->arena->slabs, slab, link);
-		_cache->arena->items_used += sizeof (struct salloc_slab);
+		_cache->arena->used += sizeof (struct salloc_slab);
 
 		salloc_slab_format (_cache, slab);
 		return slab;
@@ -1145,7 +1145,7 @@ salloc_cache_alloc (struct salloc_cache* _cache)
 #endif
 	}
 
-	_cache->arena->items_used += _cache->item_size + sizeof (g_red_zone);
+	_cache->arena->used += _cache->item_size + sizeof (g_red_zone);
 	slab->used += _cache->item_size + sizeof (g_red_zone);
 	slab->items += 1;
 
@@ -1205,7 +1205,7 @@ sfree (void* _ptr)
 	item->next = slab->free;
 	ASAN_POISON_MEMORY_REGION (item, slab->cache->item_size);
 
-	cache->arena->items_used -= cache->item_size + sizeof (g_red_zone);
+	cache->arena->used -= cache->item_size + sizeof (g_red_zone);
 	slab->used -= cache->item_size + sizeof (g_red_zone);
 	slab->items -= 1;
 	slab->free = item;
@@ -1291,28 +1291,28 @@ salloc_cache_total (struct salloc_cache* _cache, size_t* _bytes_used, size_t* _i
 	}
 }
 
-void
-salloc_total (size_t *_arena, size_t* _bytes_used, size_t* _items)
+size_t
+salloc_total (size_t* _allocated, size_t* _used)
 {
-	assert (_arena);
-	assert (_bytes_used);
-	assert (_items);
+	size_t size      = 0;
+	size_t allocated = 0;
+	size_t used      = 0;
 
-	*_arena = *_bytes_used = *_items = 0;
-	for (uint32_t i = 0; i < nelem (g_arena); ++i)
+	for (int i = 0; i < nelem (g_arena); ++i)
 	{
 		if (g_arena[i].inited)
 		{
-			*_arena += g_arena[i].size;
-
-			struct salloc_slab* slab;
-			SLIST_FOREACH (slab, &g_arena[i].slabs, link)
-			{
-				*_bytes_used += slab->used;
-				*_items      += slab->items;
-			}
+			size      += g_arena[i].size;
+			allocated += g_arena[i].allocated - (size_t)g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE;
+			used      += g_arena[i].used;
 		}
 	}
+
+	if (_allocated)
+		*_allocated = allocated;
+	if (_used)
+		*_used = used;
+	return size;
 }
 
 #ifdef OCTOPUS
@@ -1350,9 +1350,9 @@ salloc_cache_info (struct salloc_cache* _cache, struct vbuf* _out)
 
 		//
 		// Общий размер распределённой памяти в кэше равен сумме распределённой
-		// памяти во всех slab-блоках с учётом их заголовков
+		// памяти во всех slab-блоках (уже с учётом red-зоны)
 		//
-		used += sizeof (*slab) + sizeof (g_red_zone) + slab->used;
+		used += slab->used;
 
 		//
 		// Общее число slab-блоков в кэше
@@ -1389,16 +1389,19 @@ salloc_info (struct vbuf* _out)
 	if (g_fixed_arena->inited && (g_fixed_arena->size > 0))
 	{
 		size_t size       = g_fixed_arena->size;
-		size_t arena_used = g_fixed_arena->used - (size_t)g_fixed_arena->free_slabs_cnt*SALLOC_PAGE_SIZE;
-		size_t items_used = g_fixed_arena->items_used;
+		size_t allocated  = g_fixed_arena->allocated;
+		size_t arena_used = g_fixed_arena->allocated - (size_t)g_fixed_arena->free_slabs_cnt*SALLOC_PAGE_SIZE;
+		size_t used       = g_fixed_arena->used;
 
 		vbuf_printf (_out, "  size: %zu"       CRLF, size);
+		vbuf_printf (_out, "  sys_used: %.2f"  CRLF, 100.0*(double)allocated/size);
 		vbuf_printf (_out, "  arena_used: %.2f"CRLF, 100.0*(double)arena_used/size);
-		vbuf_printf (_out, "  items_used: %.2f"CRLF, 100.0*(double)items_used/size);
+		vbuf_printf (_out, "  items_used: %.2f"CRLF, 100.0*(double)used/size);
 	}
 	else
 	{
 		vbuf_printf (_out, "  size: %zu"       CRLF, (size_t)0);
+		vbuf_printf (_out, "  sys_used: %.2f"  CRLF, 0.0);
 		vbuf_printf (_out, "  arena_used: %.2f"CRLF, 0.0);
 		vbuf_printf (_out, "  items_used: %.2f"CRLF, 0.0);
 	}
@@ -1417,16 +1420,18 @@ salloc_info (struct vbuf* _out)
 	{
 		if (g_arena[i].inited)
 		{
+			double sys_used   = 0.0;
 			double arena_used = 0.0;
-			double items_used = 0.0;
+			double used       = 0.0;
 			if (g_arena[i].size > 0)
 			{
-				arena_used = 100.0*((double)(g_arena[i].used - (size_t)g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE))/g_arena[i].size;
-				items_used = 100.0*((double)g_arena[i].items_used)/g_arena[i].size;
+				sys_used   = 100.0*((double)g_arena[i].allocated)/g_arena[i].size;
+				arena_used = 100.0*((double)(g_arena[i].allocated - (size_t)g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE))/g_arena[i].size;
+				used       = 100.0*((double)g_arena[i].used)/g_arena[i].size;
 			}
 
-			vbuf_printf (_out, "    - { type: %s, size: %zu, free_slabs: %i, arena_used: %.2f, items_used: %.2f }" CRLF,
-				salloc_arena_type (&g_arena[i]), g_arena[i].size, g_arena[i].free_slabs_cnt, arena_used, items_used);
+			vbuf_printf (_out, "    - { type: %s, size: %zu, free_slabs: %i, sys_used:%.2f, arena_used: %.2f, items_used: %.2f }" CRLF,
+				salloc_arena_type (&g_arena[i]), g_arena[i].size, g_arena[i].free_slabs_cnt, sys_used, arena_used, used);
 		}
 	}
 
@@ -1456,19 +1461,19 @@ salloc_report (int _base, void* _data _unused_)
 {
 	assert (_base >= 0);
 
-	size_t size       = 0;
-	size_t arena_used = 0;
-	size_t items_used = 0;
-	size_t free_slabs = 0;
+	size_t size      = 0;
+	size_t allocated = 0;
+	size_t used      = 0;
+	size_t afree     = 0;
 	for (int i = 0; i < nelem (g_arena); ++i)
 	{
 		if (!g_arena[i].inited)
 			continue;
 
-		size       += g_arena[i].size;
-		arena_used += g_arena[i].used;
-		items_used += g_arena[i].items_used;
-		free_slabs += g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE;
+		size      += g_arena[i].size;
+		allocated += g_arena[i].allocated;
+		used      += g_arena[i].used;
+		afree     += (size_t)g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE;
 
 		int  nlen = 0;
 		char name[64];
@@ -1485,20 +1490,20 @@ salloc_report (int _base, void* _data _unused_)
 		if (g_arena[i].size > 0)
 		{
 			slen = snprintf (name + nlen, sizeof (name) - nlen - 1, "%s", "sys_used");
-			stat_gauge_named (_base, name, nlen + slen, 100.0*(double)g_arena[i].used/g_arena[i].size);
+			stat_gauge_named (_base, name, nlen + slen, 100.0*(double)g_arena[i].allocated/g_arena[i].size);
 
 			slen = snprintf (name + nlen, sizeof (name) - nlen - 1, "%s", "arena_used");
-			stat_gauge_named (_base, name, nlen + slen, 100.0*(double)(g_arena[i].used - g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE)/g_arena[i].size);
+			stat_gauge_named (_base, name, nlen + slen, 100.0*(double)(g_arena[i].allocated - (size_t)g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE)/g_arena[i].size);
 
 			slen = snprintf (name + nlen, sizeof (name) - nlen - 1, "%s", "used");
-			stat_gauge_named (_base, name, nlen + slen, 100.0*(double)g_arena[i].items_used/g_arena[i].size);
+			stat_gauge_named (_base, name, nlen + slen, 100.0*(double)g_arena[i].used/g_arena[i].size);
 		}
 	}
 
 	stat_gauge_named (_base, "salloc.size"      , 11, size);
-	stat_gauge_named (_base, "salloc.sys_used"  , 15, 100.0*(double)(arena_used - free_slabs)/size);
-	stat_gauge_named (_base, "salloc.arena_used", 17, 100.0*(double)arena_used/size);
-	stat_gauge_named (_base, "salloc.used"      , 11, 100.0*(double)items_used/size);
+	stat_gauge_named (_base, "salloc.sys_used"  , 15, 100.0*(double)allocated/size);
+	stat_gauge_named (_base, "salloc.arena_used", 17, 100.0*(double)(allocated - afree)/size);
+	stat_gauge_named (_base, "salloc.used"      , 11, 100.0*(double)used/size);
 }
 
 register_source ()

@@ -176,7 +176,8 @@ default_realloc_page(void *h _unused_, void *ptr, size_t old_size, size_t size)
 	} else if (old_size >= size) {
 		size = round_up(size);
 		old_size = round_up(old_size);
-		munmap(ptr + size, old_size - size);
+		if (old_size > size)
+			munmap(ptr + size, old_size - size);
 		newptr = ptr;
 	} else {
 		size = round_up(size);

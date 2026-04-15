@@ -231,7 +231,7 @@ typedef typeof(mh_slot_val((mh_slot_t *)0)) _mh(val_t);
 #endif
 
 #ifndef mh_slot_copy
-# define mh_slot_copy(h, a, b) memcpy(a, b, mh_slot_size(h));
+# define mh_slot_copy(h, a, b) memcpy(a, b, mh_slot_size(h))
 #endif
 
 #ifndef mh_byte_map
@@ -898,7 +898,7 @@ _mh(sremove_by_key)(struct mhash_t *h, mh_key_t key, mh_slot_t *prev_slot)
 	int exist = x != mh_end(h);
 	if (exist) {
 		if (prev_slot)
-			mh_slot_copy(d, prev_slot, mh_slot(h, x));
+			mh_slot_copy(h, prev_slot, mh_slot(h, x));
 
 		_mh(del)(h, x);
 	}

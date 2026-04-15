@@ -229,11 +229,12 @@ void palloc_gc (bool _force);
 /**
  * @brief Общая статистика по подсистеме управления памятью
  *
- * @param[out] _arena     общее количество памяти, распределённой в подсистеме
  * @param[out] _allocated количество памяти, распределённой по пулам
  * @param[out] _used      количество реально использованной памяти
+ * @return общее количество памяти, распределённой в подсистеме
+
  */
-void palloc_total (size_t* _arena, size_t* _allocated, size_t* _used);
+size_t palloc_total (size_t* _allocated, size_t* _used);
 
 #ifdef OCTOPUS
 struct vbuf;

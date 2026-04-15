@@ -291,7 +291,7 @@ net_fixup_addr (char** _addr, int _port)
 	// Если задан только порт, то полагаем, что задан пустой адрес
 	//
 	if ((*_addr == NULL) && (_port > 0))
-		*_addr = "";
+		*_addr = xstrdup ("");
 
 	//
 	// Если задан порт, то он доопределяет порт адреса или переопределяет
@@ -306,6 +306,7 @@ net_fixup_addr (char** _addr, int _port)
 		{
 			char* tmp = xmalloc (16);
 			sprintf (tmp, "%i", _port);
+			free (*_addr);
 			*_addr = tmp;
 			return 1;
 		}
@@ -349,9 +350,10 @@ net_fixup_addr (char** _addr, int _port)
 				return 0;
 
 			//
-			// Отрезаем порт от адреса
+			// Удаляем порт из адреса (по сути очищаем адрес полностью,
+			// будем записывать туда новый порт)
 			//
-			*_addr = '\0';
+			**_addr = '\0';
 			ret = -1;
 		}
 
@@ -362,6 +364,7 @@ net_fixup_addr (char** _addr, int _port)
 		//
 		char* tmp = xmalloc (strlen (*_addr) + 7);
 		sprintf (tmp, "%s:%i", *_addr, _port);
+		free (*_addr);
 		*_addr = tmp;
 		return ret;
 	}
@@ -372,6 +375,7 @@ net_fixup_addr (char** _addr, int _port)
 	//
 	if ((_port == 0) && (strlen (*_addr) == 0))
 	{
+		free (*_addr);
 		*_addr = NULL;
 		return 1;
 	}
@@ -945,9 +949,11 @@ udp_acceptor (va_list _ap)
 		say_info ("udp_server is stopped");
 		if (fd >= 0)
 			close (fd);
-		free (buf);
+#if HAVE_RECVMMSG
 		free (iovec);
 		free (msgvec);
+#endif
+		free (buf);
 	}
 }
 
