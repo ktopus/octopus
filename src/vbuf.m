@@ -272,12 +272,13 @@ vbuf_enlarge_chunk (struct vbuf* _b, int _add)
 			if (len > 0)
 				memmove (_b->mem, _b->ptr, len);
 			_b->free += bfr;
-			_b->ptr   = _b->mem;
-			_b->end   = _b->ptr + len;
+			_b->ptr = _b->mem;
+			_b->end = _b->ptr + len;
 
 			//
 			// Уменьшаем потребность в расширении на размер добавленного
-			// места из начала буфера
+			// места из начала буфера. Здесь допустимо что _add станет
+			// меньше нуля
 			//
 			_add -= bfr;
 
@@ -319,9 +320,9 @@ vbuf_enlarge_chunk (struct vbuf* _b, int _add)
 			// переехала. Но поскольку операция копеечная, то тоже
 			// делаем эту коррекцию всегда
 			//
-			_b->mem  = nmem;
-			_b->ptr  = _b->mem + bfr;
-			_b->end  = _b->ptr + len;
+			_b->mem = nmem;
+			_b->ptr = _b->mem + bfr;
+			_b->end = _b->ptr + len;
 		}
 	}
 
