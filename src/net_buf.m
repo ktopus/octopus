@@ -112,6 +112,8 @@ net_buf_wbuf_pool_get ()
 		if (g_pool)
 			palloc_pool_ref_release (g_pool);
 		g_pool = palloc_pool_ref_create (pool_cfg);
+		if (!g_pool)
+			panic ("%s: can't create palloc pool, no memory", __func__);
 	}
 
 	return g_pool;
