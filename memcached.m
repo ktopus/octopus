@@ -2142,6 +2142,10 @@ memcached_addOrReplaceOne_do (Memcached* _self, struct MC_Object* _m)
  * Используется только при загрузке из журнала старых версий команды удаления.
  * В новых журналах используется только команда add_or_replace с использованием
  * флагов объекта.
+ *
+ * В данном случае если объекта не нашлось, то всё равно создаём его новую
+ * версию с флагом удаления полностью аналогично действию при удалении
+ * объекта с помощью функции memcached_addOrReplaceOne_do.
  */
 static void
 memcached_eraseOne_do (Memcached* _self, const char* _key)
@@ -2154,7 +2158,7 @@ memcached_eraseOne_do (Memcached* _self, const char* _key)
 	//
 	struct tnt_object* oo = [_self->m_index find:_key];
 	if (oo && (oo->flags&(LOCKED|YIELD)))
-		panic ("%s: can't find object with key %s or it is locked", __func__, _key);
+		panic ("%s: object with key %s is locked", __func__, _key);
 
 	//
 	// Найденный объект
@@ -2168,8 +2172,8 @@ memcached_eraseOne_do (Memcached* _self, const char* _key)
 	//
 	// Новая версия объекта
 	//
-	struct tnt_object* no = mc_o_new (mc_o_key (m), uflags, mflags,
-									  exptime, version + 1, 0, NULL);
+	struct tnt_object* no = mc_o_new (_key, uflags, mflags, exptime, version + 1,
+									  0, NULL);
 
 	//
 	// Заменяем объект в индексе на новую версию с указанием, что объект
