@@ -59,7 +59,7 @@ ffi.cdef[[
 	void* vbuf_append (struct vbuf* _b, const void* _data, int _len);
 
 	void* vbuf_read_bytes (struct vbuf* _b, u32 _n);
-	u32 vbuf_read_varint32 (struct tbuf* _b);
+	u32 vbuf_read_varint32 (struct vbuf* _b);
 
 	u8  vbuf_read_u8  (struct vbuf* _b);
 	u16 vbuf_read_u16 (struct vbuf* _b);

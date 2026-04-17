@@ -282,7 +282,7 @@ notify_acceptor (const void* _buf, ssize_t _len, void* _data _unused_)
 			notify_cb cb = notify_handler_find (msg->msg_code);
 			if (!cb)
 			{
-				say_debug ("%s: discard UPD notify:%"PRIu16, __func__, msg->msg_code);
+				say_debug ("%s: discard UDP notify:%"PRIu16, __func__, msg->msg_code);
 				continue;
 			}
 
