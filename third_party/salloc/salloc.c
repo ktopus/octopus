@@ -978,12 +978,12 @@ salloc_validate (void)
 		//
 		// Проверяем счётчики свободных slab-блоков
 		//
-		if (free_slabs_cnt2 != g_arena[i].free_slabs_cnt)
+		if (free_slabs_cnt != g_arena[i].free_slabs_cnt)
 			panic ("%s: free slabs of arena:%d mismatch with free slabs:%d",
 				   __func__, g_arena[i].free_slabs_cnt, free_slabs_cnt);
 		if (free_slabs_cnt2 != g_arena[i].free_slabs_cnt)
 			panic ("%s: free slabs of arena:%d mismatch with free slabs in list:%d",
-				   __func__, g_arena[i].free_slabs_cnt, free_slabs_cnt);
+				   __func__, g_arena[i].free_slabs_cnt, free_slabs_cnt2);
 	}
 }
 
@@ -1236,7 +1236,7 @@ sfree (void* _ptr)
 		slab->cache = NULL;
 		slab->used  = 0;
 		slab->items = 0;
-		slab->free  = 0;
+		slab->free  = NULL;
 		slab->brk   = NULL;
 
 #if HAVE_MADVISE

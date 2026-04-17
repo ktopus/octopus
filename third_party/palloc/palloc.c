@@ -1064,8 +1064,8 @@ pchunk_realloc (void* _ptr, size_t _osize _unused_, size_t _nsize)
 		return (void*)new_chunk + sizeof (*new_chunk) + sizeof (g_red_zone);
 	}
 	//
-	// FIXME: Надеюсь, что если mremap сфейлился, то старую память он не
-	//        тронул. Надо восстановить старый чанк и вернуть NULL
+	// Интернет говорит, что если mremap сфейлился, то старую память он не
+	// трогает. Восстанавливаем старый чанк и возвращаем NULL
 	//
 	else
 	{
