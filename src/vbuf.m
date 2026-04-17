@@ -398,7 +398,7 @@ vbuf_enlarge_fixed (struct vbuf* _b, int _add)
 	// Максимальный размер буфера равен текущему размеру и не может
 	// быть изменён
 	//
-	return _b->end - _b->mem + _b->free;;
+	return _b->end - _b->mem + _b->free;
 }
 
 void
