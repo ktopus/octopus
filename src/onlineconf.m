@@ -361,8 +361,28 @@ onlineconf_unregister (onlineconf_cb_f _cb)
 	{
 		if (g_onlineconf_callbacks[i] == _cb)
 		{
+			//
+			// Если найденный callback не в конце списка, то переставляем
+			// callback из конца списка вместо найденного (порядок следования
+			// callback не важен)
+			//
 			if (i < (g_onlineconf_callbacks_n - 1))
+			{
 				g_onlineconf_callbacks[i] = g_onlineconf_callbacks[g_onlineconf_callbacks_n - 1];
+
+				//
+				// Делаем хитрый финт, чтобы повторно проверить переставленный
+				// callback. Поскольку i -- это int, то корректно работает даже
+				// если i == 0
+				//
+				--i;
+			}
+			//
+			// Уменьшаем количество callback. Поскольку найденный callback
+			// в результате предыдущего условия замещён последним в списке,
+			// то, это автоматически удалит найденный callback где бы в
+			// списке до этого он не находился, в начале или в конце
+			//
 			--g_onlineconf_callbacks_n;
 		}
 	}
