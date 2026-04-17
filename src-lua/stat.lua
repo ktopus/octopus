@@ -176,7 +176,7 @@ local __stat_op = {
 		--
 		-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
 		--
-		local sb = assert (__M_stat.stat.collectors[_self.name], "no collector registered")
+		local sb = assert (__M_stat.collectors[_self.name], "no collector registered")
 
 		_name = tostring (_name)
 		ffi.C.stat_report_gauge (sb.base, _name, #_name, _v)
@@ -189,7 +189,7 @@ local __stat_op = {
 		--
 		-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
 		--
-		local sb = assert (__M_stat.stat.collectors[_self.name], "no collector registered")
+		local sb = assert (__M_stat.collectors[_self.name], "no collector registered")
 
 		_name = tostring (_name)
 		ffi.C.stat_report_aggregate (sb.base, _name, #_name, _cnt, _sum, _sum2, _min, _max)

@@ -259,7 +259,7 @@ local __socket_op = {
 -- Метатаблица сокета
 --
 local __socket_mt = {
-	__index = luaO_socket_op,
+	__index = __socket_op,
 	__gc = ffi.C.luaO_socket_close
 }
 
@@ -553,7 +553,7 @@ local __tcp_acceptor_mt = {
 --
 -- Тип TCP-акцептора
 --
-__M.tcp_acceptor_t = ffi.metatype (ffi.typeof ('struct luaO_tcp_acceptor'), __tcp_acceptor_mt)
+__M.tcp_acceptor_t = ffi.metatype (ffi.typeof ("struct luaO_tcp_acceptor"), __tcp_acceptor_mt)
 
 --
 -- Функция запуска TCP-акцептора
