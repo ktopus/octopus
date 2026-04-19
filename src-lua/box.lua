@@ -122,7 +122,7 @@ local function add_stat_exec_lua (_name, _wrap, _rcode, _dtime)
 	if _rcode == 0 then
 		box_stat:avg (_wrap .. "." .. _name .. ".ok", _dtime)
 	else
-		box_stat:avg (_wrap .. "." .. _name .. ".ok", _dtime)
+		box_stat:avg (_wrap .. "." .. _name .. "." .. _rcode, _dtime)
 	end
 end
 
