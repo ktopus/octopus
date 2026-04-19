@@ -286,6 +286,15 @@ static size_t g_allocated_used = 0;
 static uint64_t g_release_cnt = 0;
 
 /**
+ * @brief Количество операций mmap/munmap/mremap
+ */
+static uint32_t g_mmap_cnt = 0;
+/**
+ * @brief Объём операций mmap/munmap/mremap (в количестве памяти)
+ */
+static uint64_t g_mmap_sum = 0;
+
+/**
  * @brief Инициализация модуля
  */
 __attribute__((constructor)) static void
@@ -372,6 +381,8 @@ chunk_for_klass (struct chunk_klass* _klass, size_t _size)
 		chunk->klass = _klass;
 		++_klass->chunks_cnt;
 
+		++g_mmap_cnt;
+		g_mmap_sum  += chunk->size;
 		g_allocated += chunk->size;
 	}
 
@@ -528,6 +539,8 @@ release_chunk (struct chunk* _chunk)
 		assert (_chunk->klass->chunks_cnt > 0);
 		--_chunk->klass->chunks_cnt;
 
+		++g_mmap_cnt;
+		g_mmap_sum  += _chunk->size;
 		g_allocated -= _chunk->size;
 		ASAN_UNPOISON_MEMORY_REGION (_chunk, _chunk->size);
 		munmap (_chunk, _chunk->size);
@@ -990,6 +1003,8 @@ pchunk_realloc (void* _ptr, size_t _osize _unused_, size_t _nsize)
 			memcpy (chunk->brk - sizeof (g_red_zone), g_red_zone, sizeof (g_red_zone));
 			ASAN_POISON_MEMORY_REGION (chunk->brk - sizeof (g_red_zone), sizeof (g_red_zone));
 
+			++g_mmap_cnt;
+			g_mmap_sum       += dsize;
 			g_allocated      -= dsize;
 			g_allocated_used -= dsize;
 		}
@@ -1046,6 +1061,8 @@ pchunk_realloc (void* _ptr, size_t _osize _unused_, size_t _nsize)
 		//
 		// Добавляем новый чанк в список
 		//
+		++g_mmap_cnt;
+		g_mmap_sum       += nsize - osize;
 		g_allocated      += new_chunk->size;
 		g_allocated_used += new_chunk->size - sizeof (*new_chunk) - sizeof (g_red_zone);
 		TAILQ_INSERT_TAIL (&g_chunks, new_chunk, link);
@@ -1192,6 +1209,8 @@ palloc_gc (bool _force)
 			assert (klass->chunks_cnt > 0);
 			--klass->chunks_cnt;
 
+			++g_mmap_cnt;
+			g_mmap_sum         += chunk->size;
 			g_allocated_unused -= chunk->size;
 			g_allocated -= chunk->size;
 			ASAN_UNPOISON_MEMORY_REGION (chunk, chunk->size);
@@ -1327,6 +1346,10 @@ void
 palloc_report (int _base, void* _data _unused_)
 {
 	assert (_base >= 0);
+
+	stat_report_sum (_base, "palloc.mmap", 12, g_mmap_cnt, g_mmap_sum);
+	g_mmap_cnt = 0;
+	g_mmap_sum = 0;
 
 	stat_gauge_named (_base, "palloc.size", 12, (double)g_allocated);
 	if (g_allocated > 0)
