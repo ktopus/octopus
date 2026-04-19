@@ -18,7 +18,8 @@
 	_(IPROTO_DISCONNECTED   , 4) \
 	_(IPROTO_WRITTEN        , 5) \
 	_(IPROTO_READ           , 6) \
-	_(IPROTO_CLIENTS        , 7)
+	_(IPROTO_CLIENTS        , 7) \
+	_(IPROTO_MSGSIZE        , 8)
 
 enum net_service_iproto_stat ENUM_INITIALIZER(STAT);
 static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
@@ -375,6 +376,10 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 			// Извлекаем сообщение из буфера
 			//
 			msg = iproto_get (rbuf);
+			//
+			// Статистика по размеру запросов
+			//
+			stat_aggregate_static (g_statbase, IPROTO_MSGSIZE, iproto_size (msg));
 
 			//
 			// Запускаем обработку сообщения с маркировкой и обрезкой при
@@ -474,6 +479,10 @@ net_service_iproto_postprocess (net_service* _s, net_io* _io)
 	//
 	struct iproto* msg = iproto_copy (iproto_get (net_io_rbuf (_io)), NULL);
 	assert (msg);
+	//
+	// Статистика по размеру запросов
+	//
+	stat_aggregate_static (g_statbase, IPROTO_MSGSIZE, iproto_size (msg));
 
 	//
 	// Ищем обработчик для сообщения. Здесь он обязательно должен быть, так

@@ -1930,7 +1930,7 @@ do_requests (const struct sockaddr_in& _saddr, int _cnum, int _rnum, u32 _cmd,
 		if (!recv_reply (fd, b))
 		{
 			std::cerr << "can't receive reply: " << strerror (errno) << std::endl;
-			return false;
+			return StatValue<> ();
 		}
 
 		//

@@ -17,7 +17,8 @@
 #define STAT(_)                        \
 	_(IPROTO_SHARDS_STREAM_OP_TIME, 0) \
 	_(IPROTO_SHARDS_BLOCK_OP_TIME , 1) \
-	_(IPROTO_SHARDS_TRANSLATE     , 2)
+	_(IPROTO_SHARDS_TRANSLATE     , 2) \
+	_(IPROTO_SHARDS_MSGSIZE       , 3)
 
 enum net_service_iproto_stat ENUM_INITIALIZER(STAT);
 static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
@@ -419,6 +420,10 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 			// Забираем запрос из буфера
 			//
 			msg = iproto_get (rbuf);
+			//
+			// Статистика по размеру запросов
+			//
+			stat_aggregate_static (g_statbase, IPROTO_SHARDS_MSGSIZE, iproto_size (msg));
 
 			//
 			// Запускаем обработку сообщения с маркировкой и обрезкой при
@@ -605,6 +610,14 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 	if (cfg.warn_cb_time > BACKEND_MINTIME)
 		a = ev_time ();
 #endif
+
+	//
+	// Статистика по размеру запросов. Статистику данного вида регистрирует
+	// тот, кто обрабатывает запрос. Эта статистика нам нужна для того, чтобы
+	// максимально точно настроить буферизацию, поэтому нам не важно был
+	// ли в итоге запрос обработан или нет
+	//
+	stat_aggregate_static (g_statbase, IPROTO_SHARDS_MSGSIZE, iproto_size (msg));
 
 	//
 	// Запускаем обработку сообщения с выводом результата во временный
