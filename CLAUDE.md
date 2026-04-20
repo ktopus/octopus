@@ -61,8 +61,8 @@ cd mod/box/test && ruby 00_test_basic.rb
 
 **Replication (src/log_io_*.m, include/log_io*.h):**
 - Two modes: POR (asynchronous, manual leader selection) and RAFT (synchronous, automatic leader election)
-- WAL (Write-Ahead Log) for durability
-- Snapshots for recovery: reduce WAL size needed for data loading and speed up recovery
+- WAL (Write-Ahead Log) for durability. Real disk writes are executed in a separate process (`_WLog`) via UNIX pipe to avoid blocking the main event loop.
+- **Snapshots**: always full, created via `fork()` for simplicity. Reduces WAL size needed for data loading and speeds up recovery. Child process writes snapshot to disk while parent continues. COW (copy-on-write) efficiently captures consistent state. HUGEPAGE for salloc arenas speeds up `fork()` — fewer TLB misses.
 
 **Indexes (src/index/, include/index.h):**
 - Multiple index types: HASH, TREE (B-tree), PHASH (pointer hash with linear hashing and mremap-based growth for large datasets)
