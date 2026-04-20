@@ -26,7 +26,6 @@ local __M = {}
 -- Подключаем дополнительные модули
 --
 local ffi = require ("ffi")
-local bit = require ("bit")
 
 --
 -- Объявление необходимых структур и функций
@@ -48,7 +47,11 @@ ffi.cdef[[
 
 	bool net_addr_is_valid (const char* _addr);
 
+	uintptr_t netmsg_bitset (uintptr_t _p, int _bit);
+	int netmsg_bitget (uintptr_t _p, int _bit);
+	uintptr_t netmsg_bitclear (uintptr_t _p, int _bit);
 	uintptr_t netmsg_get_ref (struct netmsg* _m, int _i);
+
 	void net_wbuf_init (struct net_wbuf* _wbuf);
 	void net_wbuf_reset (struct net_wbuf* _wbuf);
 	void net_wbuf_destroy (struct net_wbuf* _wbuf);
@@ -123,12 +126,10 @@ local function ref (_obj)
 	__M_net.ref_registry[rf] = _obj
 
 	--
-	-- Сдвигаем позицию LUA-объекта в ref_registry на один бит вправо и
-	-- устанавливаем младший бит в 1, чтобы отличать такие ссылки от
-	-- C-объектов (C-объекты всегда выравниваются в памяти по чётным
-	-- адресам поэтому для них младший бит адреса всегда 0)
+	-- Устанавливаем самый старший бит "указателя" для индикации, что для
+	-- освобождения нужно вызывать __netmsg_unref__
 	--
-	return bit.bor (bit.lshift (rf, 1), 1)
+	return ffi.C.netmsg_bitset (rf, 63)
 end
 
 --
@@ -149,14 +150,13 @@ function __M_net.__netmsg_unref__ (_m, _from, _count)
 		local rf = tonumber (ffi.C.netmsg_get_ref (_m, i))
 
 		--
-		-- Если это переменная LUA (установлен младший бит)
+		-- Если это переменная LUA (установлен старший бит указателя)
 		--
-		if bit.band (rf, 1) == 1 then
+		if ffi.C.netmsg_bitget (rf, 63) ~= 0 then
 			--
-			-- Сдвигаем "указатель" вправо на один бит преобазуя его в индекс
-			-- переменной в глобальном массиве
+			-- Очищаем старший бит указателя
 			--
-			rf = bit.rshift (rf, 1)
+			rf = ffi.C.netmsg_bitclear (rf, 63)
 			--
 			-- Освобождаем ссылку на переменную в глобальном массиве объектов
 			-- LUA запоминая в ней вместо объекта позицию предыдущего свободного
@@ -172,7 +172,7 @@ function __M_net.__netmsg_unref__ (_m, _from, _count)
 
 			--
 			-- Здесь уже нет ссылок на переменную LUA в глобальном массиве и
-			-- Garbage Collector может освободить занимаемую ею память, если
+			-- Garbage Collector может освободить занимаемую ей память, если
 			-- ссылок больше не осталось
 			--
 		end

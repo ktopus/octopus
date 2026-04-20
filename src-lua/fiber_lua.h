@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Интеграция функций управления нитями в LUA
+ * @brief Интеграция функций управления fibres в LUA
  * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * @copyright Mail.RU
@@ -11,22 +11,22 @@
 #include "octopus_lua.h"
 
 /**
- * @brief Идентификатор текущей выполняемой нити
+ * @brief Идентификатор текущего выполняемого fiber
  */
 u32 luaO_fiber ();
 
 /**
- * @brief Проверить флаг прерывания для заданной нити
+ * @brief Проверить флаг прерывания для заданного fiber
  */
 int luaO_fiber_is_cancelled (u32 _fid);
 
 /**
- * @brief Асинхронно пнуть заданную нить, чтобы она продолжила выполнение
+ * @brief Асинхронно пнуть заданный fiber, чтобы она продолжила выполнение
  */
 void luaO_fiber_wake (u32 _fid, void* _arg);
 
 /**
- * @brief Отменить доставку сигнала для нити
+ * @brief Отменить доставку сигнала для fiber
  */
 void luaO_fiber_wake_cancel (u32 _fid);
 

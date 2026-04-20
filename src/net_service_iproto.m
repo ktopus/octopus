@@ -446,7 +446,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 		}
 
 		//
-		// Иначе передаём обработку исполнителю
+		// Иначе передаём обработку в worker
 		//
 		u16 f = NET_SERVICE_POSTPROCESS;
 		if (vbuf_len (rbuf) >= (iproto_size (msg) + (int)sizeof (struct iproto)))
@@ -455,7 +455,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 	}
 
 	//
-	// Если обработчик отсутствует, то сообщаем об ошибке и удаляем сообщение
+	// Если worker отсутствует, то сообщаем об ошибке и удаляем сообщение
 	// из буфера
 	//
 	net_service_iproto_unknown (net_io_wbuf (_io), iproto_get (rbuf));

@@ -53,6 +53,20 @@
 static struct salloc_cache g_netmsg_cache;
 
 /**
+ * @brief Признак ссылки для освобождения из LUA-кода или из C-кода
+ *
+ * Используем старший бит адреса, так как на архитектуре x86-64 биты старше
+ * 48 не используются, так как и так памяти хватает. Это ровно такой же трюк
+ * как и сжатие указателей для index.h:tnt_ptr и ptr_hash.c:ptr.
+ *
+ * На случай добавления других вариантов указателей на объекты, управляемых
+ * ссылками, со своими специфическими функциями освобождения у нас есть ещё
+ * 15 бит для флагов. Используем трюк с указателем вместо структуры так как
+ * так проще взаимодействовать с LUA.
+ */
+#define NET_WBUF_LUA_REF (((uintptr_t)1) << 63)
+
+/**
  * @brief Блок векторов
  */
 struct netmsg
@@ -120,6 +134,30 @@ net_buf_wbuf_pool_get ()
 }
 
 uintptr_t
+netmsg_bitset (uintptr_t _p, int _bit)
+{
+	assert (_bit > 47);
+
+	return _p | (((uintptr_t)1) << _bit);
+}
+
+int
+netmsg_bitget (uintptr_t _p, int _bit)
+{
+	assert (_bit > 47);
+
+	return (int)((_p & (((uintptr_t)1) << _bit)) != 0);
+}
+
+uintptr_t
+netmsg_bitclear (uintptr_t _p, int _bit)
+{
+	assert (_bit > 47);
+
+	return _p & ~(((uintptr_t)1) << _bit);
+}
+
+uintptr_t
 netmsg_get_ref (struct netmsg* _m, int _i)
 {
 	assert (_m);
@@ -156,7 +194,7 @@ netmsg_release (struct netmsg* _m, int _from, int _count)
 		// Ссылки на объекты LUA пропускаем, их почистим отдельно с помощью
 		// LUA-функции
 		//
-		if (_m->ref[i]&1)
+		if (_m->ref[i]&NET_WBUF_LUA_REF)
 		{
 #if CFG_lua_path
 			++lua_refs;
@@ -185,7 +223,7 @@ netmsg_release (struct netmsg* _m, int _from, int _count)
 	// контексте
 	//
 	// Данная LUA функция может вызываться и из корневого LUA контекста и из
-	// контекста LUA потока, поэтому используем getL
+	// контекста LUA thread, поэтому используем getL
 	//
 	if (lua_refs > 0)
 	{
