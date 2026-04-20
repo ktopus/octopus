@@ -61,7 +61,7 @@ cd mod/box/test && ruby 00_test_basic.rb
 
 **Replication (src/log_io_*.m, include/log_io*.h):**
 - Two modes: POR (asynchronous, manual leader selection) and RAFT (synchronous, automatic leader election)
-- WAL (Write-Ahead Log) for durability. Real disk writes are executed in a separate process (`_WLog`) via UNIX pipe to avoid blocking the main event loop.
+- WAL (Write-Ahead Log) for durability. Real disk writes are executed in a separate process (`_WLog`) via UNIX pipe to avoid blocking the main event loop. LSN is a sequential counter across the entire WAL for ordering and binding snapshots to a specific WAL position. On recovery, integrity is checked via checksum and LSN continuity. A file with partially corrupted data is considered broken from the first unreadable record, but recovery continues if subsequent files continue the LSN sequence — this allows recovery to proceed after octopus crash and resume writing to a new file without blocking subsequent loads.
 - **Snapshots**: always full, created via `fork()` for simplicity. Reduces WAL size needed for data loading and speeds up recovery. Child process writes snapshot to disk while parent continues. COW (copy-on-write) efficiently captures consistent state. HUGEPAGE for salloc arenas speeds up `fork()` — fewer TLB misses.
 
 **Indexes (src/index/, include/index.h):**
