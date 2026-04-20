@@ -71,7 +71,9 @@ cd mod/box/test && ruby 00_test_basic.rb
 
 **Protocol (src/iproto*.m, include/iproto*.h):**
 - Binary iproto protocol for client communication
-- Sharding support with internal request forwarding
+- Sharding is a core concept in octopus, but actual data distribution across shards is the app's responsibility. memcached module is an example of an app with built-in sharding via config. box implements client-side sharding (legacy). stranslate module redirects legacy clients addressing a specific port to a configured shard.
+- **Internal request forwarding**: redirects request to an octopus instance that can serve the shard. `NET_SERVICE_IPROTO_SHARDED_ONLEADER` flag determines if request must go to leader or any replica.
+- Sharding topology is configured via `shard_op:peers` — list of instances per shard, first is always leader. Instances not in list receive info from leaders via UDP and forward to leader.
 - Admin interface on separate port
 
 ### Object System
