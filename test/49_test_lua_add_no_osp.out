@@ -20,7 +20,6 @@
 # box.lua("user_proc.add", "0", "foo2", "bar2")
 Failed with: {code: 0x2702, message: 'no such object_space: 0
 stack traceback:
-	[C]: in function 'error'
 	mod/box/src-lua/box.lua:292: in function 'object_space'
 	box_init.lua:4: in function 'proc'
 	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
@@ -49,5 +48,5 @@ List of pids
 Errors in octopus.log
 =====================
 ---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x2702 reason:no such object_space: 0
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x202 reason:object_space 0 is not exists at:mod/box/box.m[241]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x202 reason:object_space 0 is not exists at:mod/box/box.m[245]
 

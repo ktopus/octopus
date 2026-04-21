@@ -216,6 +216,11 @@ slave.env_eval do
 end
 
 #
+# Повторяем тоже самое но с ожиданием завершения запроса в самом запросе
+#
+log_if_raise { cslave.lua "user_proc.drop_first_tuple", "0", "5", "X" }
+
+#
 # Закрываем соединение с копией
 #
 cslave = nil

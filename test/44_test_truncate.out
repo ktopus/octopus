@@ -176,8 +176,7 @@ error: box._truncate: object space 1 in shard 0 is not exists
 # box.lua("user_proc.test12", "0")
 Failed with: {code: 0x2702, message: 'error: box._truncate: can't truncate object space inside transaction, use admin interface or TRUNCATE iproto command
 stack traceback:
-	[C]: in function 'error'
-	mod/box/src-lua/box/example_proc.lua:617: in function 'proc'
+	mod/box/src-lua/box/example_proc.lua:660: in function 'proc'
 	mod/box/src-lua/box.lua:954: in function <mod/box/src-lua/box.lua:904>'}
 # box.select(1, 2, 3)
 [["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]

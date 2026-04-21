@@ -203,6 +203,10 @@ box_tuple_visible (struct tnt_object* _obj, const Index* _idx _unused_)
 			break;
 	}
 
+	//
+	// Устанавливаем блокировку на переключение fiber
+	//
+	txn->txn.flags |= FIBER_TXN_FLAG_NOYIELD;
 	return _obj;
 }
 

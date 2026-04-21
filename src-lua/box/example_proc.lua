@@ -40,8 +40,18 @@ user_proc.get_all_pkeys  = dmp.get_all_pkeys
 
 --
 -- Пример реализации фоновой обработки данных и использования fiber.sleep
+-- в вариантах с ожиданием и без ожидания результата
 --
-user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs)
+user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs, _wait)
+	--
+	-- Счётчик удалённых записей
+	--
+	local drop_count = 0
+	--
+	-- Признак возникновения ошибки
+	--
+	local exc = nil
+
 	--
 	-- Функция обработки данных, выполняемая в отдельной транзакции
 	--
@@ -73,6 +83,7 @@ user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs)
 			_u:delete_noret (_n, tkey)
 		end
 
+		drop_count = drop_count + #tuples
 		if #tuples == _bs then
 			return false
 		end
@@ -80,12 +91,12 @@ user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs)
 	end
 
 	--
-	-- Отдельная нить, запускаемая из обработчика запроса, в которой нет
+	-- Отдельный fiber, запускаемый из обработчика запроса, в котором нет
 	-- неявно открытых транзакций
 	--
 	-- Здесь fiber.sleep не только можно, но и нужно использовать, чтобы не
-	-- заблокировать инстанс наглухо. Но так как это делается в отдельной нити,
-	-- для которой на момент вызова fiber.sleep нет открытой транзакции, это не
+	-- заблокировать инстанс наглухо. Но так как это делается в отдельном fiber,
+	-- для которого на момент вызова fiber.sleep нет открытой транзакции, это не
 	-- приводит к ошибкам. Работу с данными выполняем в отдельной функции, для
 	-- которой явно открываем транзакцию
 	--
@@ -94,7 +105,7 @@ user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs)
 		assert ((_bs ~= nil) and (_bs > 0))
 
 		--
-		-- Нить будет работать пока вызываемая функция не вернёт результат
+		-- Fiber будет работать пока вызываемая функция не вернёт результат
 		-- отличный от нуля или не возникнет ошибка транзакции
 		--
 		while true do
@@ -124,14 +135,15 @@ user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs)
 
 			--
 			-- Если транзакция закончилась неуспешно, то выводим сообщение в
-			-- лог и завершаем работу нити
+			-- лог и завершаем работу fiber
 			--
 			if not ok then
 				print ("drop first tuple (fb): transaction failed with " .. done_or_err)
+				exc = done_or_err
 				break
 			--
 			-- Иначе если вызываемая функция вернула признак завершения цикла,
-			-- то печатаем её сообщение в лог и завершаем работу нити
+			-- то печатаем её сообщение в лог и завершаем работу fiber
 			--
 			elseif done_or_err then
 				print ("drop first tuple (fb) done with " .. msg)
@@ -139,12 +151,20 @@ user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs)
 			end
 
 			--
-			-- Подчищаем память нити и уходим на повторное ожидание. Здесь это
-			-- нужно делать явно, так как пока нить не завершится использованная
+			-- Подчищаем память fiber и уходим на повторное ожидание. Здесь это
+			-- нужно делать явно, так как пока fiber не завершится использованная
 			-- память не будет очищена
 			--
 			fbr.gc ()
 		end
+	end
+
+	--
+	-- Проверяем что процедура уже выполняется и если да, то блокируем
+	-- параллельный запуск
+	--
+	if fbr.islocked ("drop_first_tuple_lock") then
+		error ("drop_first_tuple is running, please retry later")
 	end
 
 	--
@@ -166,15 +186,38 @@ user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs)
 
 	--
 	-- Сам обработчик запроса запускается в рамках транзакции, однако ничего
-	-- с данными не делает, а только запускает нить периодической обработки
+	-- с данными не делает, а только запускает fiber периодической обработки
 	-- данных, передавая идентификатор шарда и размер блока
 	--
-	-- ВНИМАНИЕ: нить всегда оформляется как функция без параметров. Все
+	-- Запуск всегда выполняется с исключительной блокировкой. Это позволяет:
+	--     1. гарантировать, что в один момент времени будет запущена ровно
+	--        одна такая длительная процедура
+	--     2. проверить запросом drop_first_tuple_isrun что процедура выполняется
+	--     3. если задано, то подождать завершения процедуры
+	--
+	-- ВНИМАНИЕ: fiber всегда оформляется как функция без параметров. Все
 	--           параметры передаются в теле функции
 	--
-	fbr.create (function () drop_first_tuple_fb (_u:version (), _u:id (), _n, _bs) end,
-				"drop_first_tuple")
-	return 0
+	say_info ("drop first tuple ...")
+	fbr.create (function () fbr.locked ("drop_first_tuple_lock", drop_first_tuple_fb, _u:version (), _u:id (), _n, _bs) end, "drop_first_tuple")
+	if _wait then
+		if fbr.lockwait ("drop_first_tuple_lock") then
+			fbr.locked ("drop_first_tuple_lock")
+		end
+	end
+	say_info ("drop first tuple done")
+
+	if exc then
+		error (exc)
+	end
+	return 0, box.tuple (tostring (drop_count))
+end)
+
+--
+-- Проверить выполнение fiber drop_first_tuple
+--
+user_proc.drop_first_tuple_isrun = box.wrap_v1 (function ()
+	return fbr.islocked ("drop_first_tuple_lock") and 1 or 0
 end)
 
 --
@@ -622,24 +665,37 @@ end)
 
 --
 -- Проверяем, что попытки передать управление при открытой транзакции
--- выбрасывают исключения
+-- после доступа к данным выбрасывают исключения
 --
 -- То, что данные функции работают нормально вне транзакций проверяется
 -- при проверке работы модуля expire.lua, в котором используется модуль
 -- fiber_loop, который и использует fiber.sleep
 --
 user_proc.test13 = box.wrap (function (_u)
+	_u:select (0, 0, "99")
 	fbr.yield ()
 	return 0
 end)
 
 --
 -- Проверяем, что попытки передать управление при открытой транзакции
--- выбрасывают исключения
+-- после доступа к данным выбрасывают исключения
 --
 user_proc.test14 = box.wrap_v1 (function (_u)
+	_u:select (0, 0, "99")
 	fbr.sleep (1)
 	return 0
+end)
+
+--
+-- Проверяем, что попытки передать управление при открытой транзакции
+-- при запросе EXEC_LUA_RO выбрасывают исключения, а при запросе
+-- EXEC_LUA всё проходит нормально если доступ к данным был сделан
+-- после возврата управления
+--
+user_proc.test14_1 = box.wrap_v1 (function (_u)
+	fbr.sleep (1)
+	return 0, _u:select (0, 0, "99")
 end)
 
 --

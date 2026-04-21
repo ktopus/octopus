@@ -53,13 +53,11 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 # master.lua("user_proc.error", "0")
 Failed with: {code: 0x2702, message: 'fooo
 stack traceback:
-	[C]: in function 'error'
 	box_init.lua:23: in function 'proc'
 	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
 # slave.lua("user_proc.error", "0")
 Failed with: {code: 0x2702, message: 'fooo
 stack traceback:
-	[C]: in function 'error'
 	box_init.lua:23: in function 'proc'
 	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
 # master.lua_ro("user_proc.error", "0")
@@ -75,8 +73,21 @@ stack traceback:
 	box_init.lua:23: in function 'proc'
 	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
 # slave.lua("user_proc.drop_first_tuple", "0", "5")
-:none
+[["0"]]
 
+# slave.lua("user_proc.drop_first_tuple", "0", "5", "X")
+Failed with: {code: 0x401, message: 'TXN is readonly
+stack traceback:
+	[C]: in function '_dispatch'
+	mod/box/src-lua/box.lua:251: in function <mod/box/src-lua/box.lua:250>
+	mod/box/src-lua/box.lua:370: in function 'delete_noret'
+	mod/box/src-lua/box/example_proc.lua:83: in function <mod/box/src-lua/box/example_proc.lua:63>
+	[C]: in function 'xpcall'
+	mod/box/src-lua/box.lua:609: in function 'with_named_txn'
+	mod/box/src-lua/box/example_proc.lua:133: in function <mod/box/src-lua/box/example_proc.lua:103>
+	[C]: in function 'xpcall'
+	src-lua/fiber.lua:314: in function 'locked'
+	mod/box/src-lua/box/example_proc.lua:202: in function <mod/box/src-lua/box/example_proc.lua:202>'}
 !!!!!!!!!!!!!!!!!!!!!
 ! Slave environment !
 !!!!!!!!!!!!!!!!!!!!!
@@ -93,15 +104,23 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[418]
+---/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[419]
 ---/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x2702 reason:fooo
 ---/sched net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x2702 reason:fooo
+---/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly
 
 grep "drop first tuple" in octopus.log
 ===============================
+---/net_service_iproto_sharded/23023/worker [standby/remote] I> drop first tuple ...
+---/net_service_iproto_sharded/23023/worker [standby/remote] I> drop first tuple done
 ---/lua/drop_first_tuple [standby/remote] I> drop first tuple (fb): sleeping
 ---/lua/drop_first_tuple [standby/remote] I> drop first tuple (0): step=0 delete key={0} sid=0 osp=0
 ---/lua/drop_first_tuple [standby/remote] I> drop first tuple (fb): transaction failed with code:--- reason:TXN is readonly
+---/net_service_iproto_sharded/23023/worker [standby/remote] I> drop first tuple ...
+---/lua/drop_first_tuple [standby/remote] I> drop first tuple (fb): sleeping
+---/lua/drop_first_tuple [standby/remote] I> drop first tuple (0): step=0 delete key={0} sid=0 osp=0
+---/lua/drop_first_tuple [standby/remote] I> drop first tuple (fb): transaction failed with code:--- reason:TXN is readonly
+---/net_service_iproto_sharded/23023/worker [standby/remote] I> drop first tuple done
 
 !!!!!!!!!!!!!!!!!!!!!!
 ! Master environment !
@@ -119,7 +138,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[418]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[419]
 ---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x2702 reason:fooo
 ---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x2702 reason:fooo
 

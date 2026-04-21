@@ -105,9 +105,11 @@ Env.env_eval do
 		#
 		log_if_raise { lua "user_proc.test13" }
 		log_if_raise { lua "user_proc.test14" }
+		log_if_raise { lua "user_proc.test14_1" }
 
 		log_if_raise { lua_ro "user_proc.test13" }
 		log_if_raise { lua_ro "user_proc.test14" }
+		log_if_raise { lua_ro "user_proc.test14_1" }
 
 		#
 		# Очищаем таблицу 0 шарда 0
@@ -131,11 +133,42 @@ Env.env_eval do
 		lua "user_proc.drop_first_tuple", "0", "5"
 
 		#
-		# Ждём завершения удаления данных
+		# Ждём завершения удаления данных периодически опрашивая состояние
+		# блокировки
 		#
-		wait_for("drop_first_tuple done") do
-			File.read("octopus.log").match(/no tuple in sid=0 osp=0/)
+		while 1 do
+			begin
+				lua_ro_nolog "user_proc.drop_first_tuple_isrun"
+				break
+			rescue
+				#
+				# Ошибки выполнения блока пропускаем
+				#
+			end
+
+			sleep 1
 		end
+
+		#
+		# Проверяем, что все записи удалены
+		#
+		lua_ro "user_proc.get_all_tuples", "0"
+
+		#
+		# Снова вставляем 100 записей в таблицу (0)
+		#
+		100.times {|i| insert [i.to_s, i, i.to_s] }
+
+		#
+		# Проверяем наличие записей
+		#
+		lua_ro "user_proc.get_all_tuples", "0"
+
+		#
+		# Запускаем фоновую процедуру, которая должна удалить записи из
+		# таблицы 0 блоками по 5 записей с ожиданием результата
+		#
+		lua "user_proc.drop_first_tuple", "0", "5", "X"
 
 		#
 		# Проверяем, что все записи удалены

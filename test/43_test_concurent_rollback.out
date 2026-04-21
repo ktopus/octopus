@@ -10,8 +10,7 @@
 # box.lua("user_proc.test11")
 Failed with: {code: 0x2702, message: 'oops
 stack traceback:
-	[C]: in function 'error'
-	mod/box/src-lua/box/example_proc.lua:606: in function 'proc'
+	mod/box/src-lua/box/example_proc.lua:649: in function 'proc'
 	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
 # box.select("\u0000\u0000\u0000\u0000", "2")
 [["2", "sleep"]]
