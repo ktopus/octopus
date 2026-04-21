@@ -86,7 +86,7 @@ stack traceback:
 	mod/box/src-lua/box.lua:609: in function 'with_named_txn'
 	mod/box/src-lua/box/example_proc.lua:133: in function <mod/box/src-lua/box/example_proc.lua:103>
 	[C]: in function 'xpcall'
-	src-lua/fiber.lua:314: in function 'locked'
+	src-lua/fiber.lua:321: in function 'locked'
 	mod/box/src-lua/box/example_proc.lua:202: in function <mod/box/src-lua/box/example_proc.lua:202>'}
 !!!!!!!!!!!!!!!!!!!!!
 ! Slave environment !
