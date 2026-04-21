@@ -96,6 +96,12 @@ create_index_fill (u16 _sid, int _n, Index<BasicIndex>* _from, Index<BasicIndex>
 			break;
 
 		//
+		// Проверяем, что мы не индексируем незакоммиченные объекты, это
+		// ошибка логики программы
+		//
+		assert (obj->type != BOX_PHI);
+
+		//
 		// Если объект должен быть включён в индекс
 		//
 		if (tuple_match (&_to->conf, obj))
@@ -145,6 +151,11 @@ create_index_fill_fb (va_list _ap)
 	assert (txn->index != txn->object_space->index[0]);
 
 	//
+	// Захватываем владение транзакцией
+	//
+	fiber->txn = &txn->txn;
+
+	//
 	// Признак необходимости проверки дубликатов индексируемых данных
 	//
 	int unique = va_arg (_ap, int);
@@ -154,11 +165,11 @@ create_index_fill_fb (va_list _ap)
 	//
 	struct iproto* req = va_arg (_ap, struct iproto*);
 	//
-	// Дублируем запрос в память нити, так как при переключении контекста
+	// Дублируем запрос в память fiber, так как при переключении контекста
 	// исходный запрос может быть удалён, а нам он понадобится, чтобы сделать
-	// запись в журнал после успешной индексации. В начале запуска нити всегда
-	// идёт переключение на неё, поэтому здесь можно безопасно работать с
-	// указателем на память из пула другой нити
+	// запись в журнал после успешной индексации. В начале запуска fiber всегда
+	// идёт переключение на него, поэтому здесь можно безопасно работать с
+	// указателем на память из пула другого fiber
 	//
 	if (req)
 	{
@@ -559,6 +570,11 @@ prepare_create_index (struct box_meta_txn* _txn, int _n, struct vbuf* _data, con
 		_txn->box->long_op = fiber_create ("box/create_index", create_index_fill_fb, _txn, (int)unique, _request);
 		if (!_txn->box->long_op)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't run fiber to create index");
+
+		//
+		// Отвязываем транзакцию от текущего fiber, она передана в нить
+		//
+		fiber->txn = NULL;
 	}
 	//
 	// Иначе если данные в таблице есть, то индексируем их непосредственно
@@ -753,6 +769,7 @@ void
 box_meta_prepare (struct box_meta_txn* _txn, struct vbuf* _data, const struct iproto* _request)
 {
 	assert (_txn);
+	assert ((_txn->txn.flags&FIBER_TXN_FLAG_NOYIELD) == 0);
 
 	//
 	// Таблица для модификации
@@ -936,6 +953,7 @@ box_meta_commit (struct box_meta_txn* _txn)
 	// контроль за соблюдением условия её единственности
 	//
 	memset (_txn, 0, sizeof (*_txn));
+	fiber->txn = NULL;
 }
 
 void
@@ -1011,6 +1029,7 @@ box_meta_rollback (struct box_meta_txn* _txn)
 	// контроль за соблюдением условия её единственности
 	//
 	memset (_txn, 0, sizeof (*_txn));
+	fiber->txn = NULL;
 }
 
 void
@@ -1051,6 +1070,21 @@ box_meta_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data 
 	box->mtxn.op  = _request->msg_code;
 	box->mtxn.box = box;
 
+	//
+	// Привязываем транзакцию к текущему fiber. Сейчас это используется только
+	// для контроля связи транзакции с fiber. Нужно чтобы она привязывалась к
+	// fiber, передавалась между fiber и отвязывалась от fiber в commit/rollback,
+	// то есть у него должен быть корректный путь обработки (workflow)
+	//
+	// Мета-транзакции работают отлично от транзакций для операций. Вместо
+	// блокировки переключения между fibers (NOYIELD) для них в целом
+	// блокируется доступ к данным на запись. Так что транзакция при любых
+	// переключениях работает с фиксированным набором данных. Причём этот
+	// набор уже зафиксирован, так как мета-транзакция запускается в режиме
+	// исключительной блокировки шарда
+	//
+	fiber->txn = &box->mtxn.txn;
+
 	@try
 	{
 		struct vbuf data;
@@ -1066,6 +1100,9 @@ box_meta_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data 
 		// операция, то здесь клиенту возвращаем ответ о том, что всё OK, но
 		// без записи в журнал и без подтверждения транзакции. Это будет сделано
 		// по завершении длительной операции
+		//
+		// Здесь транзакция должна быть уже отвязана от текущей нити и
+		// передана в нить, которая будет выполнять commit/rollback
 		//
 		if ([box opstate] != 0)
 		{
