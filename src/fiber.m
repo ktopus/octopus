@@ -226,6 +226,7 @@ fiber_yield (void)
 	assert (fiber != sched);
 	assert (fiber->caller);
 	assert (!fiber_is_zombie (fiber->caller));
+	assert (!fiber->txn || ((fiber->txn->flags&FIBER_TXN_FLAG_NOYIELD) == 0));
 
 	//
 	// Возвращаем обратно управление нити, которая нам передала управление
@@ -852,10 +853,13 @@ fiber_zombificate (struct Fiber* _f)
 {
 	assert (_f != sched);
 	assert (_f && !fiber_is_zombie (_f));
+	assert (!_f->txn);
 	assert (_f->pool);
 
 	//
-	// Убираем переданное значение переменной, если есть
+	// Убираем переданное значение переменной, если есть. Наличие такого
+	// значения это не ошибка, fiber не обязан обработать всё, что ему
+	// передано (например при завершении по ошибке)
 	//
 	if (fiber_flags (fiber)&FIBER_FLAGS_VALUE)
 		(void)fiber_getv ();
