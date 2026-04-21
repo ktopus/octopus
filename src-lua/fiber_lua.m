@@ -144,7 +144,7 @@ luaO_fiber_yield0 (lua_State* _L)
 	// которые были на стеке при вызове luaO_fiber_yield
 	//
 	lua_settop (_L, 0);
-	lua_pushlightuserdata (_L, msg);
+	lua_pushinteger (_L, (uintptr_t)msg);
 	return 1;
 }
 
@@ -378,12 +378,13 @@ luaO_fiber_is_cancelled (u32 _fid)
 	return (int)fiber_is_cancelled (f);
 }
 
-void
-luaO_fiber_wake (u32 _fid, void* _arg)
+bool
+luaO_fiber_wake (u32 _fid, uintptr_t _arg)
 {
 	Fiber* f = fiber_byid (_fid);
 	if (f)
-		fiber_wake (f, _arg);
+		fiber_wake (f, (void*)_arg);
+	return (bool)f;
 }
 
 void

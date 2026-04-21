@@ -1347,9 +1347,12 @@ palloc_report (int _base, void* _data _unused_)
 {
 	assert (_base >= 0);
 
-	stat_report_sum (_base, "palloc.mmap", 11, g_mmap_cnt, g_mmap_sum);
-	g_mmap_cnt = 0;
-	g_mmap_sum = 0;
+	if (g_mmap_cnt > 0)
+	{
+		stat_report_sum (_base, "palloc.mmap", 11, g_mmap_cnt, g_mmap_sum);
+		g_mmap_cnt = 0;
+		g_mmap_sum = 0;
+	}
 
 	stat_gauge_named (_base, "palloc.size", 11, (double)g_allocated);
 	if (g_allocated > 0)

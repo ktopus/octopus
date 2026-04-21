@@ -22,8 +22,11 @@ int luaO_fiber_is_cancelled (u32 _fid);
 
 /**
  * @brief Асинхронно пнуть заданный fiber, чтобы она продолжила выполнение
+ *
+ * Если fiber с заданным id не существует, то будет возвращено false иначе
+ * вернётся true и fiber будет поставлен в очередь на получение сигнала.
  */
-void luaO_fiber_wake (u32 _fid, void* _arg);
+bool luaO_fiber_wake (u32 _fid, uintptr_t _arg);
 
 /**
  * @brief Отменить доставку сигнала для fiber

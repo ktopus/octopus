@@ -296,10 +296,11 @@ void
 luaO_checkctx (lua_State* _L, const char* _fname)
 {
 	//
-	// Если данный участок LUA-скрипта в данной нити выполняется в рамках
-	// транзакции, то передавать управление другим нитям нельзя!!!
+	// Если данный участок LUA-скрипта в данном fiber выполняется в рамках
+	// транзакции, которая уже обратилась к данным, то передавать управление
+	// другим fibers нельзя!!!
 	//
-	if (fiber->txn)
+	if (fiber->txn && (fiber->txn->flags&FIBER_TXN_FLAG_NOYIELD))
 	{
 		lua_pushfstring (_L, "%s: can't yield control to other fibers inside transation", _fname);
 		lua_error (_L);
