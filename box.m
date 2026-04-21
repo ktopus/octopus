@@ -175,7 +175,7 @@ struct tnt_object*
 box_tuple_visible (struct tnt_object* _obj, const Index* _idx _unused_)
 {
 	if (!fiber->txn || (fiber->txn->type != BOX_OP_TXN_TYPE))
-		raise_fmt ("%s: data access without transaction ot with wrong transaction type is forbidden", __func__);
+		raise_fmt ("%s: data access without transaction or with wrong transaction type is forbidden", __func__);
 
 	struct box_txn* txn = container_of (fiber->txn, struct box_txn, txn);
 	switch (txn->mode)
