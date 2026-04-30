@@ -65,7 +65,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23033/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:30 peer:--- code:0x202 reason:shard 30 already exists anywere in the cluster at:src/log_io_recovery.m[1659]
+---/net_service_iproto_sharded/23033/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:30 peer:--- code:0x202 reason:shard 30 already exists anywere in the cluster at:src/log_io_recovery.m[1668]
 
 !!!!!!!!!!!!!!!!!!!
 ! p02 environment !
@@ -75,7 +75,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:30 peer:--- code:0x202 reason:shard 30 already exists anywere in the cluster at:src/log_io_recovery.m[1659]
+---/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:30 peer:--- code:0x202 reason:shard 30 already exists anywere in the cluster at:src/log_io_recovery.m[1668]
 
 !!!!!!!!!!!!!!!!!!!
 ! p01 environment !
