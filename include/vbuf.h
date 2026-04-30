@@ -19,6 +19,16 @@
 struct palloc_pool;
 
 /**
+ * @name Тип буфера
+ */
+/** @{*/
+#define VBUF_TYPE_RO      (0)
+#define VBUF_TYPE_RWPOOL  (1)
+#define VBUF_TYPE_RWCHUNK (2)
+#define VBUF_TYPE_RWFIXED (3)
+/** @}*/
+
+/**
  * @brief Динамический буфер с непрерывной памятью
  *
  * Данный буфер позволяет универсальным образом работать с четырьмя стилями
@@ -170,6 +180,11 @@ void vbuf_rwchunk (struct vbuf* _b);
  *        размера
  */
 void vbuf_rwfixed (struct vbuf* _b, void* _buf, int _size);
+
+/**
+ * @brief Тип буфера
+ */
+int vbuf_type (struct vbuf* _b);
 
 /**
  * @brief Переместить данные из одного буфера в другой

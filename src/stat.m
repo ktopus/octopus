@@ -8,6 +8,7 @@
  */
 #include <sys/time.h>
 #include <sys/resource.h>
+#include <ctype.h>
 #include <time.h>
 #include <math.h>
 
@@ -288,6 +289,47 @@ accum_add (struct accum* _ac, const struct accum* _av)
 /**
  * @brief Расчёт показателей нормального распределения для заданной переменной
  *        типа SACC_AGGREGATE
+ *
+ * Использования для описания всех случайных величин в программе нормального
+ * распределения это сознательное упрощение. Я опираюсь на центральную предельную
+ * теорему (ЦТП) теории вероятностей, которая гласит, что при большом числе
+ * слагаемых распределение суммы независимых случайных величин становится близким
+ * к нормальному распределению, независимо от формы исходного распределения
+ * этих величин. По сути для нас это означает что в условиях действия большого
+ * числа случайных факторов на какую-то величину (например время выполнения
+ * запроса) распределение этой случайной величины будет близко к нормальному.
+ * Поскольку нам эти величины нужны не для научных исследований а для мониторинга
+ * работы программы, то такое упрощение вполне уместно. Ну а накапливается и
+ * считается нормальное распределение не в пример проще и памяти требуется
+ * меньше.
+ *
+ * ЦТП хорошо работает для оценки данных в окрестности среднего значения. В
+ * зоне "хвостов" (зоне 95%, 99% процентиля) она работает хуже, так как может
+ * "недооценивать" значения, находящиеся в данной зоне. В реальности распределение
+ * таких величин как время отклика часто подчиняется не нормальному, а
+ * экспоненциальному или лог-нормальному распределению, у которых "хвосты"
+ * появляются с большей вероятностью чем если бы они подчинялись просто
+ * нормальному распределению. Поэтому дополнительно к параметрам распределения
+ * мы считаем максимальное и минимальное значение параметра за период накопления
+ * статистики. Эти значения дают абсолютно точное представление о диапазоне в
+ * котором оказалась наблюдаемая случайная величина. Для задач алертинга или
+ * при разбирательстве с проблемами это даёт возможность мониторить что не просто,
+ * например, ответы на запросы укладываются в определённый диапазон времени с
+ * определённой вероятностью, а что все ответы гарантировано уложились в этот
+ * диапазон. Для low-latency/realtime сервисов это действительно важно.
+ *
+ * При отправке статистики в системы мониторинга там где неудобно использовать
+ * точные значения процентилей выводим их как p68, p95 и p99. Там где это
+ * возможно (например в Prometeus) задаём процентили более точно. Нужно понимать,
+ * что это оценочные значения, вычисляемые по параметрам распределения случайной
+ * величины, которое априори считается нормальным. Реальные процентили должны
+ * считатся по всей совокупности реальных измерений, но их копить и считать
+ * накладно и практически нецелесообразно. Более точное представление дал бы
+ * подход с гистограммой значений случайной величины, но опять же я не вижу
+ * практической необходимости в таком подходе. В итоге принят подход со средним
+ * и значениями для 1/2/3σ вместе с максимальным и минимальным значением по
+ * периоду наблюдений. Это покрывает как задачи приблизительной оценки значений
+ * параметра, так и алертинга при выходе параметра за заданный диапазон.
  */
 static inline void
 accum_aggregate_gauss (struct accum* _ac, double* _avg, double* _dev,
@@ -304,16 +346,26 @@ accum_aggregate_gauss (struct accum* _ac, double* _avg, double* _dev,
 	// Стандартное отклонение случайной величины
 	//
 	*_dev = sqrt (fabs (_ac->sum2/_ac->cnt - (*_avg)*(*_avg)));
+
 	//
-	// 68%-й процентиль (ограничение сверху по абсолютной величине)
+	// Для ограничения сверху по абсолютной величине с сохранением знака
+	// среднего используем copysign. То есть берём всегда положительный
+	// dev, добавляем к нему знак от _avg и складываем с _avg, таким
+	// образом у нас получается значение, которое всегда больше чем _avg
+	// по абсолютной величине
+	//
+	// Оценка значения для 68%-го процентиля (1σ, точное значение
+	// процентиля 68.27%)
 	//
 	*_p68 = *_avg + copysign (*_dev, *_avg);
 	//
-	// 95%-й процентиль (ограничение сверху по абсолютной величине)
+	// Оценка значения для 95%-го процентиля (2σ, точное значение
+	// процентиля 95.45%)
 	//
 	*_p95 = *_avg + copysign (2.0*(*_dev), *_avg);
 	//
-	// 99.7%-й процентиль (ограничение сверху по абсолютной величине)
+	// Оценка значения для 99%-го процентиля (3σ, точное значение
+	// процентиля 99.73%)
 	//
 	*_p99 = *_avg + copysign (3.0*(*_dev), *_avg);
 }
@@ -448,7 +500,7 @@ stat_accum_add (struct stat_accum* _sa, const struct accum* _av)
 }
 
 /**
- * @brief Глубина истории
+ * @brief Глубина истории в количестве периодов сбора статистики
  */
 #define NUM_RECORDS 5
 
@@ -465,7 +517,7 @@ struct stat_base
 	/**
 	 * @brief Пользовательская функция
 	 *
-	 * Перед выполнением среза, если задана, то данная функция будет вызвана
+	 * В процессе закрытия периода, если задана, то данная функция будет вызвана
 	 * и в ней можно занести в динамические или статические переменные любую
 	 * необходимую информацию.
 	 */
@@ -515,25 +567,27 @@ struct stat_base
 	} vstatic;
 
 	/**
-	 * @brief История срезов переменных блока
+	 * @brief Список закрытых периодов в истории сбора статистики от самого
+	 *        свежего [0] и до самого старого [recordsn - 1]
 	 *
 	 * После объединения статических и динамических переменных блока в момент
-	 * выполнения среза этот итоговый список заносится сюда, вытесняя самый
-	 * старый срез.
+	 * закрытия периода этот итоговый список заносится сюда, вытесняя самый
+	 * старый период из конца истории.
 	 */
 	struct stat_accum records[NUM_RECORDS];
 
 	/**
-	 * @brief Время выполнения каждого среза в истории
+	 * @brief Время завершения предыдущего и начала следующего периода в
+	 *        истории
 	 *
-	 * +1 - время выполнения среза, предшествующего последнему срезу в истории
-	 * или время создания блока переменных. Нужно, чтобы корректно посчитать
-	 * период сбора данных для каждого среза и в целом по истории.
+	 * +1 - время начала самого старого периода в истории или время создания
+	 * блока переменных. Нужно, чтобы корректно посчитать время сбора данных
+	 * для самого старого периода и в целом по истории.
 	 */
 	ev_tstamp recordt[NUM_RECORDS + 1];
 
 	/**
-	 * @brief Число актуальных срезов в истории
+	 * @brief Число закрытых периодов в истории
 	 */
 	int recordsn;
 
@@ -773,6 +827,11 @@ stat_base_gsend (struct stat_base* _sb)
 /**
  * @brief Функция нарезки статистических данных на периоды и заполнения
  *        истории
+ *
+ * Для push-модели отправки статистики она синхронизирована со сдвигом данных
+ * в блоках. Пока так отправляются данные только в Graphite. Для pull-модели
+ * используется stat_info, которая по запросу выводит данные в буфер в разных
+ * форматах.
  */
 static void
 stat_shift_next (ev_timer* _w _unused_, int _revents _unused_)
@@ -783,7 +842,7 @@ stat_shift_next (ev_timer* _w _unused_, int _revents _unused_)
 	static int g_base = 0;
 
 	//
-	// Если это начало очередного цикла сбора статистики
+	// Если это начало очередного цикла закрытия периода сбора статистики
 	//
 	static ev_tstamp g_bstart = 0.0;
 	if (g_base == 0)
@@ -802,22 +861,37 @@ stat_shift_next (ev_timer* _w _unused_, int _revents _unused_)
 	//
 	// Обрабатываем заданное число блоков за раз
 	//
-	say_debug ("%s: block %i(%i)/%i", __func__, g_base, cfg.stat_collect_blocks, g_stat_basen);
-	for (int base = 0; (base < cfg.stat_collect_blocks) && ((g_base + base) < g_stat_basen); ++base)
+	say_debug ("%s: block %i(%i)/%i", __func__, g_base, cfg.batch_size, g_stat_basen);
+	for (int batch = 0; g_base < g_stat_basen; ++g_base)
 	{
 		//
 		// Отбираем только активные блоки
 		//
-		struct stat_base* sb = &g_stat_bases[g_base + base];
+		struct stat_base* sb = &g_stat_bases[g_base];
 		if (!sb->name || (sb->next_free != -2))
 			continue;
 
 		//
-		// Перед выполнением среза вызываем пользовательскую функцию для
-		// занесения данных в переменные блока
+		// Не закрываем периоды сбора статистики, которые ещё слишком мало
+		// собирались. BACKEND_MINTIME используем чтобы исключить незакрытие
+		// периодов, которые собирались близкое к stat_collect_interval
+		// время
+		//
+		if ((ev_now () - sb->recordt[0]) < (cfg.stat_collect_interval - BACKEND_MINTIME))
+			continue;
+
+		//
+		// Прерываем итерацию если обработали заданное число блоков
+		//
+		if (++batch > cfg.batch_size)
+			break;
+
+		//
+		// Перед выполнением закрытия периода для конкретного блока вызываем
+		// пользовательскую функцию для занесения данных в переменные блока
 		//
 		if (sb->cb)
-			sb->cb (g_base + base, sb->cbdata);
+			sb->cb (g_base, sb->cbdata);
 
 		//
 		// Добавляем все статические переменные блока в динамический список
@@ -835,8 +909,8 @@ stat_shift_next (ev_timer* _w _unused_, int _revents _unused_)
 		}
 
 		//
-		// Удаляем последний срез статистических данных из истории и сдвигаем
-		// историю вправо вместе с временнЫми отметками
+		// Удаляем самый старый период накопления статистических данных из
+		// истории и сдвигаем историю вправо вместе с временнЫми отметками
 		//
 		stat_accum_destruct (&sb->records[nelem (sb->records) - 1]);
 		for (int i = nelem (sb->records) - 1; i > 0; --i)
@@ -874,34 +948,14 @@ stat_shift_next (ev_timer* _w _unused_, int _revents _unused_)
 	}
 
 	//
-	// Смещаемся на следующий блок
-	//
-	g_base += cfg.stat_collect_blocks;
-
-	//
-	// Если вся статистика обработана
+	// Если очередной период закрыт, то уходим на ожидание начала
+	// следующего давая статистике накопиться
 	//
 	if (g_base >= g_stat_basen)
 	{
 		say_debug ("%s: stat iteration done in %0.3f seconds", __func__, ev_time () - g_bstart);
 		g_base = 0;
 	}
-}
-
-/**
- * @brief Сравнить два блока по их именам
- */
-static int
-qsort_stat_base_compare (const void* _a, const void* _b)
-{
-	assert (_a && _b);
-
-	const struct stat_base* a = *(const struct stat_base**)_a;
-	const struct stat_base* b = *(const struct stat_base**)_b;
-
-	assert (a && a->name && (a->next_free == -2));
-	assert (b && b->name && (b->next_free == -2));
-	return strcmp (a->name, b->name);
 }
 
 /**
@@ -923,14 +977,71 @@ qsort_accum_compare (const void* _a, const void* _b)
 	return strcmp (a->name->str, b->name->str);
 }
 
+#if CFG_prometeus_labels
+static char*
+vbuf_prometeus_name (struct vbuf* _b, const char* _bname, const struct stat_name* _vname)
+{
+	assert (_b);
+	assert (_bname);
+	assert (_vname);
+
+	static const char* pfx = "my:octopus4";
+	char* p = vbuf_printf (_b, "%s:%s:%.*s", pfx, _bname, _vname->len, _vname->str);
+	for (int i = 0; i < vbuf_len (_b); ++i)
+	{
+		if (!isalnum (p[i]) && (p[i] != ':') && (p[i] != '_'))
+			p[i] = ':';
+	}
+	return p;
+}
+#endif
+
 /**
  * @brief Вывод списка переменных в заданный буфер
+ *
+ * Для Prometeus используемая метка type не стандартная и присоединение серий
+ * min/max к summary он не поймёт. Для него это просто дополнительные серии и
+ * метку type он будет использовать на общих основаниях для индексации. Однако
+ * она ему и не помешает и я счёл что это удобно для анализа данных в Prometeus
+ * и сокращения количества # TYPE в выводе. Итоговая табличка по формату вывода
+ * для Prometeus (автор таблички: Claude Code модель MiniMax-M2.7):
+ * ┌────────────────┬───────────┬────────────────────────────────┬────────────┐
+ * │      Тип       │ Prometeus │             Labels             │  Значения  │
+ * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
+ * │ SACC_ACCUM     │ gauge     │ type="sumps"                   │ sum/_dtime │
+ * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
+ * │                │           │ type="cntps" (если cnt≠sum)    │ cnt/_dtime │
+ * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
+ * │ SACC_AGGREGATE │ summary   │ :sum{type="sumps"}             │ sum/_dtime │
+ * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
+ * │                │           │ :count{type="cntps"}           │ cnt/_dtime │
+ * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
+ * │                │           │ {type="p68",quantile="0.6827"} │ p68        │
+ * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
+ * │                │           │ {type="p95",quantile="0.9545"} │ p95        │
+ * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
+ * │                │           │ {type="p99",quantile="0.9973"} │ p99        │
+ * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
+ * │                │           │ {type="min"}                   │ av->min    │
+ * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
+ * │                │           │ {type="max"}                   │ av->max    │
+ * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
+ * │ SACC_GAUGE     │ gauge     │ type="gauge"                   │ av->sum    │
+ * └────────────────┴───────────┴────────────────────────────────┴────────────┘
+ *
+ * Пример запроса в Grafana чтобы показать все процентили для параметра на
+ * одном графике:
+ *     my:octopus4:shard_20_box:TXN:exec_lua:loop:queued:cpu{host="snc-yoga",name="box1",service="music-coll",type=~"p.*"}
+ *
+ * Или для просмотра всех вариантов типов для данного параметра:
+ *     count by (type) (my:octopus4:shard_20_box:TXN:exec_lua:loop:queued:cpu{host="snc-yoga"})
  */
 static void
-stat_accum_info (struct vbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struct stat_accum* _sa)
+stat_accum_info (struct vbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struct stat_accum* _sa, struct stat_base* _sb)
 {
 	assert (_sa);
 	assert (_out);
+	assert (_sb);
 
 	//
 	// Количество переменных
@@ -938,6 +1049,32 @@ stat_accum_info (struct vbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 	int accumn = mh_size (&_sa->values);
 	if (accumn == 0)
 		return;
+
+#if CFG_prometeus_labels
+	//
+	// Статический буфер для генерации имён
+	//
+	// Распределять на стеке слишком накладно, а использовать буфер,
+	// привязанный к пулу потока не оптимально, так как выходной буфер
+	// _out уже может использовать этот пул и наложение операций с памятью
+	// на один пул не даст алгоритму приращения памяти prealloc просто
+	// добавлять память к текущему буферу из того же чанка. Он будет
+	// вынужден постоянно распределять новые блоки и копировать все
+	// данные в новое место
+	//
+	// С учётом того, что у нас однопоточная программа и данная функция
+	// никогда не передаёт управление другим fibers использование статического
+	// буфера полностью безопасно
+	//
+	static char pnamebuf[1024];
+
+	//
+	// Имя машины, на которой запущен инстанс
+	//
+	char host[65] = {};
+	if (gethostname (host, sizeof (host)) < 0)
+		strcpy (host,  "unknown");
+#endif
 
 	//
 	// Массив указателей на собранные переменные
@@ -967,16 +1104,46 @@ stat_accum_info (struct vbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 		if (av->type == SACC_ACCUM)
 		{
 			//
-			// Средние сумма параметра и число замеров в секунду
+			// Нормализованные ко времени сумма параметра и число замеров в секунду
 			//
-			if (_fmt == IFMT_YAML)
-				vbuf_printf (_out, "%s%.*s: {cntps: %.3f, sumps: %.3f}"CRLF,
-							 indent (_indent, _fmt), av->name->len, av->name->str,
-							 av->cnt/_dtime, av->sum/_dtime);
-			else
-				vbuf_printf (_out, "STAT %s%.*s {cntps: %.3f, sumps: %.3f}"CRLF,
-							 indent (_indent, _fmt), av->name->len, av->name->str,
-							 av->cnt/_dtime, av->sum/_dtime);
+			switch (_fmt)
+			{
+				case IFMT_YAML:
+					vbuf_printf (_out, "%s%.*s: {cntps: %.3f, sumps: %.3f}"CRLF,
+								 indent (_indent, _fmt), av->name->len, av->name->str,
+								 av->cnt/_dtime, av->sum/_dtime);
+					break;
+
+				case IFMT_STAT:
+					vbuf_printf (_out, "STAT %s%.*s {cntps: %.3f, sumps: %.3f}"CRLF,
+								 indent (_indent, _fmt), av->name->len, av->name->str,
+								 av->cnt/_dtime, av->sum/_dtime);
+					break;
+
+#if CFG_prometeus_labels
+				case IFMT_PROMETEUS:
+					{
+						struct vbuf pname;
+						vbuf_rwfixed (&pname, pnamebuf, sizeof (pnamebuf));
+						const char* vname = vbuf_prometeus_name (&pname, _sb->name, av->name);
+
+						vbuf_printf (_out, "# TYPE %s gauge\n", vname);
+						vbuf_printf (_out, "%s{type=\"sumps\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
+									 vname, host, cfg.hostname,
+									 cfg.prometeus_labels ? "," : "", cfg.prometeus_labels ?: "",
+									 av->sum/_dtime);
+						if (av->cnt != av->sum)
+							vbuf_printf (_out, "%s{type=\"cntps\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
+										 vname, host, cfg.hostname,
+										 cfg.prometeus_labels ? "," : "", cfg.prometeus_labels ?: "",
+										 av->cnt/_dtime);
+					}
+					break;
+#endif
+
+				default:
+					break;
+			}
 		}
 		else if (av->type == SACC_AGGREGATE)
 		{
@@ -988,22 +1155,72 @@ stat_accum_info (struct vbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 			accum_aggregate_gauss (av, &avg, &dev, &p68, &p95, &p99);
 
 			//
-			// Случайный параметр с нормальным распределением значений
+			// Нормализованный ко времени параметр с нормальным распределением
+			// значений
 			//
-			if (_fmt == IFMT_YAML)
-				vbuf_printf (_out, "%s%.*s: {cntps: %.3f, sumps: %.3f, min: %.3f, "
-								   "max: %.3f, avg: %.3f, dev: %.3f, p68: %.3f, "
-								   "p95: %.3f, p99: %.3f}"CRLF,
-							 indent (_indent, _fmt), av->name->len, av->name->str,
-							 av->cnt/_dtime, av->sum/_dtime, av->min, av->max,
-							 avg, dev, p68, p95, p99);
-			else
-				vbuf_printf (_out, "STAT %s%.*s {cntps: %.3f, sumps: %.3f, min: %.3f, "
-								   "max: %.3f, avg: %.3f, dev: %.3f, p68: %.3f, "
-								   "p95: %.3f, p99: %.3f}"CRLF,
-							 indent (_indent, _fmt), av->name->len, av->name->str,
-							 av->cnt/_dtime, av->sum/_dtime, av->min, av->max,
-							 avg, dev, p68, p95, p99);
+			switch (_fmt)
+			{
+				case IFMT_YAML:
+					vbuf_printf (_out, "%s%.*s: {cntps: %.3f, sumps: %.3f, min: %.3f, "
+									   "max: %.3f, avg: %.3f, dev: %.3f, p68: %.3f, "
+									   "p95: %.3f, p99: %.3f}"CRLF,
+								 indent (_indent, _fmt), av->name->len, av->name->str,
+								 av->cnt/_dtime, av->sum/_dtime, av->min, av->max,
+								 avg, dev, p68, p95, p99);
+					break;
+
+				case IFMT_STAT:
+					vbuf_printf (_out, "STAT %s%.*s {cntps: %.3f, sumps: %.3f, min: %.3f, "
+									   "max: %.3f, avg: %.3f, dev: %.3f, p68: %.3f, "
+									   "p95: %.3f, p99: %.3f}"CRLF,
+								 indent (_indent, _fmt), av->name->len, av->name->str,
+								 av->cnt/_dtime, av->sum/_dtime, av->min, av->max,
+								 avg, dev, p68, p95, p99);
+					break;
+
+#if CFG_prometeus_labels
+				case IFMT_PROMETEUS:
+					{
+						struct vbuf pname;
+						vbuf_rwfixed (&pname, pnamebuf, sizeof (pnamebuf));
+						const char* vname = vbuf_prometeus_name (&pname, _sb->name, av->name);
+
+						vbuf_printf (_out, "# TYPE %s summary\n", vname);
+						vbuf_printf (_out, "%s:sum{type=\"sumps\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
+									 vname, host, cfg.hostname,
+									 cfg.prometeus_labels ? "," : "", cfg.prometeus_labels ?: "",
+									 av->sum/_dtime);
+						vbuf_printf (_out, "%s:count{type=\"cntps\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
+									 vname, host, cfg.hostname,
+									 cfg.prometeus_labels ? "," : "", cfg.prometeus_labels ?: "",
+									 av->cnt/_dtime);
+						vbuf_printf (_out, "%s{type=\"p68\",quantile=\"0.6827\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
+									 vname, host, cfg.hostname,
+									 cfg.prometeus_labels ? "," : "", cfg.prometeus_labels ?: "",
+									 p68);
+						vbuf_printf (_out, "%s{type=\"p95\",quantile=\"0.9545\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
+									 vname, host, cfg.hostname,
+									 cfg.prometeus_labels ? "," : "", cfg.prometeus_labels ?: "",
+									 p95);
+						vbuf_printf (_out, "%s{type=\"p99\",quantile=\"0.9973\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
+									 vname, host, cfg.hostname,
+									 cfg.prometeus_labels ? "," : "", cfg.prometeus_labels ?: "",
+									 p99);
+						vbuf_printf (_out, "%s{type=\"min\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
+									 vname, host, cfg.hostname,
+									 cfg.prometeus_labels ? "," : "", cfg.prometeus_labels ?: "",
+									 av->min);
+						vbuf_printf (_out, "%s{type=\"max\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
+									 vname, host, cfg.hostname,
+									 cfg.prometeus_labels ? "," : "", cfg.prometeus_labels ?: "",
+									 av->max);
+					}
+					break;
+#endif
+
+				default:
+					break;
+			}
 		}
 		else
 		{
@@ -1011,19 +1228,47 @@ stat_accum_info (struct vbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 			// Для GAUGE cnt всегда равен 1, так как для данного параметра
 			// существенно только последнее значение
 			//
-			if (_fmt == IFMT_YAML)
-				vbuf_printf (_out, "%s%.*s: %.3f"CRLF, indent (_indent, _fmt),
-							 av->name->len, av->name->str, av->sum);
-			else
-				vbuf_printf (_out, "STAT %s%.*s %.3f"CRLF, indent (_indent, _fmt),
-							 av->name->len, av->name->str, av->sum);
+			switch (_fmt)
+			{
+				case IFMT_YAML:
+					vbuf_printf (_out, "%s%.*s: %.3f"CRLF, indent (_indent, _fmt),
+								 av->name->len, av->name->str, av->sum);
+					break;
+
+				case IFMT_STAT:
+					vbuf_printf (_out, "STAT %s%.*s %.3f"CRLF, indent (_indent, _fmt),
+								 av->name->len, av->name->str, av->sum);
+					break;
+
+#if CFG_prometeus_labels
+				case IFMT_PROMETEUS:
+					{
+						struct vbuf pname;
+						vbuf_rwfixed (&pname, pnamebuf, sizeof (pnamebuf));
+						const char* vname = vbuf_prometeus_name (&pname, _sb->name, av->name);
+
+						vbuf_printf (_out, "# TYPE %s gauge\n", vname);
+						vbuf_printf (_out, "%s{type=\"gauge\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
+									 vname, host, cfg.hostname,
+									 cfg.prometeus_labels ? "," : "", cfg.prometeus_labels ?: "",
+									 av->sum);
+					}
+					break;
+#endif
+
+				default:
+					break;
+			}
 		}
 	}
 }
 
-void
-stat_info (struct vbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
+int
+stat_info (struct vbuf* _out, int _batch, u8 _ind, u8 _fmt, const char* _pfx)
 {
+	assert (_out);
+	assert (_batch >= 0);
+
 	//
 	// Полная длина префикса (вместе с служебным символом '*')
 	//
@@ -1046,43 +1291,41 @@ stat_info (struct vbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 	}
 
 	//
-	// Распределяем память сразу под максимально возможное количество блоков
+	// Начинаем вывод статистики
 	//
-	struct stat_base** bases = palloc (fiber->pool, g_stat_basen*sizeof (struct stat_base*));
-	//
-	// Заносим актуальные блоки с историей в этот список с подсчётом их
-	// количества
-	//
-	int basen = 0;
-	for (int i = 0; i < g_stat_basen; ++i)
+	if (_batch == 0)
 	{
-		if (g_stat_bases[i].name && (g_stat_bases[i].next_free == -2) && (g_stat_bases[i].recordsn > 0))
-			bases[basen++] = &g_stat_bases[i];
+		switch (_fmt)
+		{
+			case IFMT_YAML:
+				vbuf_printf (_out, "%sstatistics:"CRLF, indent (_ind, _fmt));
+				break;
+
+			case IFMT_STAT:
+				vbuf_printf (_out, "STAT %s[statistics]"CRLF, indent (_ind, _fmt));
+				break;
+
+			default:
+				break;
+		}
 	}
 
 	//
-	// Упорядочиваем блоки по именам
-	//
-	qsort (bases, basen, sizeof (struct stat_base*), qsort_stat_base_compare);
-
-	//
-	// Имя предыдущего блока
+	// Имя предыдущего блока на случай возможности объединения
 	//
 	const char* name_before = NULL;
 	//
-	// Начинаем вывод статистики
+	// Блоки не сортируем, выводим их в том порядке как есть только с небольшой
+	// оптимизацией что если у нас есть несколько подряд идущих блоков с одним
+	// и тем же именем, то они будут представлены одним блоком. Городить здесь
+	// что-то с сохранением состояния между итерациями я счёл ненужным
 	//
-	if (_fmt == IFMT_YAML)
-		vbuf_printf (_out, "%sstatistics:"CRLF, indent (_ind, _fmt));
-	else
-		vbuf_printf (_out, "STAT %s[statistics]"CRLF, indent (_ind, _fmt));
-	for (int i = 0; i < basen; ++i)
+	for (int batch = 0; _batch < g_stat_basen; ++_batch)
 	{
-		struct stat_base* sb = bases[i];
-
 		//
-		// Пропускаем невалидные блоки
+		// Отбираем только активные блоки
 		//
+		struct stat_base* sb = &g_stat_bases[_batch];
 		if (!sb->name || (sb->next_free != -2))
 			continue;
 
@@ -1104,16 +1347,24 @@ stat_info (struct vbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 		}
 
 		//
-		// Если в истории блока ещё ничего нет, то ничего не отправляем, сначала
-		// нужно дождаться, пока накопятся какие-то данные
+		// Если в истории блока ещё ничего нет, то ничего не отправляем,
+		// сначала нужно дождаться, пока накопятся какие-то данные
 		//
 		if (sb->recordsn < 1)
 			continue;
 
 		//
+		// Генерируем стату только для заданного количества блоков за
+		// один раз
+		//
+		if (++batch > cfg.batch_size)
+			return _batch;
+
+		//
 		// Период сбора статистики в блоке
 		//
 		ev_tstamp dtime = sb->recordt[0] - sb->recordt[sb->recordsn];
+		assert (dtime > BACKEND_MINTIME);
 
 		//
 		// Собираем переменные из истории в один временный список, память
@@ -1131,16 +1382,25 @@ stat_info (struct vbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 		//
 		if (!name_before || (strcmp (sb->name, name_before) != 0))
 		{
-			if (_fmt == IFMT_YAML)
-				vbuf_printf (_out, "%s%s:"CRLF, indent (_ind + 1, _fmt), sb->name);
-			else
-				vbuf_printf (_out, "STAT %s[%s]"CRLF, indent (_ind + 1, _fmt), sb->name);
+			switch (_fmt)
+			{
+				case IFMT_YAML:
+					vbuf_printf (_out, "%s%s:"CRLF, indent (_ind + 1, _fmt), sb->name);
+					break;
+
+				case IFMT_STAT:
+					vbuf_printf (_out, "STAT %s[%s]"CRLF, indent (_ind + 1, _fmt), sb->name);
+					break;
+
+				default:
+					break;
+			}
 		}
 
 		//
 		// Выводим переменные блока
 		//
-		stat_accum_info (_out, _ind + 2, _fmt, dtime, &sa);
+		stat_accum_info (_out, _ind + 2, _fmt, dtime, &sa, sb);
 
 		//
 		// Очищаем временный список переменных
@@ -1152,6 +1412,8 @@ stat_info (struct vbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 		//
 		name_before = sb->name;
 	}
+
+	return -1;
 }
 
 int
@@ -1295,7 +1557,7 @@ stat_unregister (int _base)
 	//
 	stat_accum_destruct (&sb->vdynamic);
 	//
-	// Разрушаем историю срезов
+	// Разрушаем историю
 	//
 	for (int i = 0; i < nelem (sb->records); ++i)
 		stat_accum_destruct (&sb->records[i]);
@@ -1610,7 +1872,9 @@ stat_lua_cb (int _base, void* _data _unused_)
 	// Вызываем LUA-функцию stat.__get_current__ для записи данных в блок
 	// переменных с передачей ей параметра _base
 	//
-	// Вызов всегда делается в корневом LUA контексте
+	// Вызов всегда делается в корневом LUA контексте, поскольку данная
+	// функция вызывается из stat_shift_next, который всегда запускается
+	// в sched как callback
 	//
 	lua_State* L = luaO_getrootL ();
 	int top = lua_gettop (L);
@@ -1656,15 +1920,15 @@ stat_config_check (struct octopus_cfg* _new)
 {
 	int errors = 0;
 
-	if (_new->stat_collect_blocks < 10)
+	if (_new->batch_size < 10)
 	{
-		say_error ("%s: stat_collect_blocks can't be less than 10", __func__);
+		say_error ("%s: batch_size can't be less than 10", __func__);
 		++errors;
 	}
 
-	if ((_new->stat_collect_delay < BACKEND_MINTIME) || (_new->stat_collect_delay > 1.0))
+	if ((_new->batch_delay < BACKEND_MINTIME) || (_new->batch_delay > 1.0))
 	{
-		panic ("%s: stat_collect_delay can't be less than %0.3f second or greater than 1 second",
+		panic ("%s: batch_delay can't be less than %0.3f second or greater than 1 second",
 			   __func__, BACKEND_MINTIME);
 		++errors;
 	}
@@ -1688,8 +1952,8 @@ stat_module_init ()
 {
 	//
 	// Запускаем обработку статистики с начальной задержкой stat_collect_interval
-	// и периодом stat_collect_delay. Начальная задержка нужна, чтобы успела
-	// накопиться хоть какая-то статистика
+	// и периодом batch_delay. Начальная задержка нужна, чтобы успела накопиться
+	// хоть какая-то статистика
 	//
 	// Поскольку все инстансы запускаются не одновременно, то получается
 	// относительно равномерное распределение отправки статистики в Графит
@@ -1701,7 +1965,7 @@ stat_module_init ()
 	//
 	static ev_timer g_stat_shift_next;
 	ev_timer_init (&g_stat_shift_next, stat_shift_next, cfg.stat_collect_interval,
-				   cfg.stat_collect_delay);
+				   cfg.batch_delay);
 	ev_timer_start (&g_stat_shift_next);
 }
 

@@ -47,7 +47,7 @@ static const char help[] =
 	" - sh[ow] sa[lloc]"CRLF
 	" - sh[ow] pa[lloc]"CRLF
 	" - sh[ow] ma[lloc]"CRLF
-	" - sh[ow] st[at] [yaml|stat] [<name of stat block>|<prefix of stat block>[*]]"CRLF
+	" - sh[ow] st[at] [yaml|stat|prom] [<name of stat block>|<prefix of stat block>[*]]"CRLF
 	" - sh[ow] sh[ard]"CRLF
 	" - en[able] co[redump]"CRLF
 	" - sa[ve] co[redump]"CRLF
@@ -84,7 +84,7 @@ end (struct vbuf* _out, u8 _fmt)
 {
 	if (_fmt == IFMT_YAML)
 		vbuf_printf (_out, "..."CRLF);
-	else
+	else if (_fmt == IFMT_STAT)
 		vbuf_printf (_out, "END"CRLF);
 
 	//
@@ -348,7 +348,7 @@ admin_ingress_state_get (net_io* _io)
 	// Всегда перезапускаем таймер на новый период
 	//
 	ev_timer_stop  (&s->timeout);
-	ev_timer_set   (&s->timeout, cfg.admin_timeout, 0);
+	ev_timer_set   (&s->timeout, MAX (cfg.admin_timeout, 2*cfg.batch_delay), 0);
 	ev_timer_start (&s->timeout);
 
 	return s;
@@ -426,8 +426,7 @@ admin_postprocess (net_service* _s, net_io* _io)
 	assert (vbuf_len (net_io_rbuf (_io)) != 0);
 
 	//
-	// Получение состояния клиента (при подключении клиента состояние создаётся,
-	// в остальных случаях только перезапускается таймер активности)
+	// Получение состояния клиента (перезапускаем таймер активности)
 	//
 	struct admin_ingress_state* state = admin_ingress_state_get (_io);
 
@@ -458,11 +457,18 @@ admin_postprocess (net_service* _s, net_io* _io)
 	{
 		//
 		// Буфер для ответов клиенту. Поскольку мы после каждого цикла используем
-		// fiber_gc, то каждый раз инициализируем буфер заново, а не сбрасываем
-		// его (fiber_gc может очистить память буфера)
+		// fiber_gc, то каждый раз создаём буфер заново (fiber_gc может очистить
+		// память которую использует буфер)
 		//
 		struct vbuf out;
 		vbuf_rwpool (&out, fiber->pool);
+
+		//
+		// Количество записанных в этом цикле в буфер net_io_wbuf данных.
+		// Ответ может переноситься в выходной буфер по частям если он
+		// очень большой (например вывод статистики)
+		//
+		int wbytes = 0;
 
 		//
 		// Заменяем все '\r' и '\n' на '\0' и находим конец буфера или начало
@@ -559,18 +565,77 @@ admin_postprocess (net_service* _s, net_io* _io)
 						start (&out, IFMT_YAML);
 						if (info_net)
 						{
-							rcvr_info (&out, "net");
+							rcvr_info (&out, 0, "net");
 						}
 						else if (info_string)
 						{
 							char buf[strend - strstart + 1];
 							memcpy (buf, strstart, strend - strstart);
 							buf[strend - strstart] = '\0';
-							rcvr_info (&out, buf);
+
+							for (int batch = 0; batch >= 0;)
+							{
+								batch = rcvr_info (&out, batch, buf);
+								if (batch >= 0)
+								{
+									if (vbuf_len (&out) > 1*1024*1024)
+									{
+										net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
+										vbuf_reset (&out);
+
+										wbytes += vbuf_len (&out);
+									}
+
+									//
+									// Перезапускаем таймер активности, чтобы  гарантировать
+									// что нас не остановят прямо в процессе отдачи данных
+									//
+									admin_ingress_state_get (_io);
+									if (fiber_sleep (cfg.batch_delay) < 0)
+									{
+										say_info ("%s: admin data collect and transfer cancelled, close connection", __func__);
+
+										end (&out, format);
+										net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
+										net_io_flush (_io);
+										[_io close];
+										return;
+									}
+								}
+							}
 						}
 						else
 						{
-							rcvr_info (&out, NULL);
+							for (int batch = 0; batch >= 0;)
+							{
+								batch = rcvr_info (&out, batch, NULL);
+								if (batch >= 0)
+								{
+									if (vbuf_len (&out) > 1*1024*1024)
+									{
+										net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
+										vbuf_reset (&out);
+
+										wbytes += vbuf_len (&out);
+									}
+
+									//
+									// Перезапускаем таймер активности, чтобы  гарантировать
+									// что нас не остановят прямо в процессе отдачи данных
+									//
+									admin_ingress_state_get (_io);
+									if (fiber_sleep (cfg.batch_delay) < 0)
+									{
+										say_info ("%s: admin data collect and transfer cancelled, close connection", __func__);
+
+										end (&out, format);
+										net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
+										net_io_flush (_io);
+										[_io close];
+										return;
+									}
+								}
+							}
 						}
 						end (&out, IFMT_YAML);
 					}
@@ -588,11 +653,69 @@ admin_postprocess (net_service* _s, net_io* _io)
 							char prefix[strend - strstart + 1];
 							memcpy (prefix, strstart, strend - strstart);
 							prefix[strend - strstart] = '\0';
-							stat_info (&out, 0, format, prefix);
+							for (int batch = 0; batch >= 0;)
+							{
+								batch = stat_info (&out, batch, 0, format, prefix);
+								if (batch >= 0)
+								{
+									if (vbuf_len (&out) > 1*1024*1024)
+									{
+										net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
+										vbuf_reset (&out);
+
+										wbytes += vbuf_len (&out);
+									}
+
+									//
+									// Перезапускаем таймер активности, чтобы  гарантировать
+									// что нас не остановят прямо в процессе отдачи данных
+									//
+									admin_ingress_state_get (_io);
+									if (fiber_sleep (cfg.batch_delay) < 0)
+									{
+										say_info ("%s: admin data collect and transfer cancelled, close connection", __func__);
+
+										end (&out, format);
+										net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
+										net_io_flush (_io);
+										[_io close];
+										return;
+									}
+								}
+							}
 						}
 						else
 						{
-							stat_info (&out, 0, format, NULL);
+							for (int batch = 0; batch >= 0;)
+							{
+								batch = stat_info (&out, batch, 0, format, NULL);
+								if (batch >= 0)
+								{
+									if (vbuf_len (&out) > 1*1024*1024)
+									{
+										net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
+										vbuf_reset (&out);
+
+										wbytes += vbuf_len (&out);
+									}
+
+									//
+									// Перезапускаем таймер активности, чтобы  гарантировать
+									// что нас не остановят прямо в процессе отдачи данных
+									//
+									admin_ingress_state_get (_io);
+									if (fiber_sleep (cfg.batch_delay) < 0)
+									{
+										say_info ("%s: admin data collect and transfer cancelled, close connection", __func__);
+
+										end (&out, format);
+										net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
+										net_io_flush (_io);
+										[_io close];
+										return;
+									}
+								}
+							}
 						}
 						end (&out, format);
 					}
@@ -691,10 +814,11 @@ admin_postprocess (net_service* _s, net_io* _io)
 
 					format_yaml = "yaml" %{ format = IFMT_YAML; };
 					format_stat = "stat" %{ format = IFMT_STAT; };
-					format_opt = (" "+ (format_yaml | format_stat))?;
+					format_prom = "prom" %{ format = IFMT_PROMETEUS; };
+					format = (" "+ (format_yaml | format_stat | format_prom));
 
 					st_prefix_opt = (" "+ string)? %{ stat_prefix = 1; };
-					stat_opt = format_opt st_prefix_opt;
+					stat_opt = (format? | format st_prefix_opt);
 
 					commands = (
 						help                      %help                                                                     |
@@ -743,12 +867,13 @@ admin_postprocess (net_service* _s, net_io* _io)
 		//
 		// Если нет данных для ответа, то сообщаем об ошибке
 		//
-		if (vbuf_len (&out) == 0)
-			msg (&out, "warn", "empty output, check command typing");
+		if ((wbytes + vbuf_len (&out)) == 0)
+			msg (&out, "warn", "empty output ...");
 		//
-		// Копируем ответ на запрос в выходной буфер
+		// Копируем оставшуюся часть ответа на запрос в выходной буфер
 		//
-		net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
+		if (vbuf_len (&out) > 0)
+			net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
 		//
 		// Если накоплены какие-то данные то запускаем их отправку клиенту
 		// чтобы пока мы ждём завершения какой-либо операции данные уже

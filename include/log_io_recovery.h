@@ -188,7 +188,7 @@ void rcvr_shard_info (struct vbuf* _out);
 /**
  * @brief Вывести информацию по общему состоянию системы в формате YAML
  */
-void rcvr_info (struct vbuf* _out, const char* _what);
+int rcvr_info (struct vbuf* _out, int _batch, const char* _what);
 
 /**
  * @brief Создать шард с записью в журнал

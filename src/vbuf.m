@@ -445,6 +445,20 @@ vbuf_rwfixed (struct vbuf* _b, void* _buf, int _size)
 	_b->enlarge = vbuf_enlarge_fixed;
 }
 
+int
+vbuf_type (struct vbuf* _b)
+{
+	assert (_b);
+
+	if (_b->enlarge == vbuf_enlarge_pool)
+		return VBUF_TYPE_RWPOOL;
+	if (_b->enlarge == vbuf_enlarge_chunk)
+		return VBUF_TYPE_RWCHUNK;
+	if (_b->enlarge == vbuf_enlarge_fixed)
+		return VBUF_TYPE_RWFIXED;
+	return VBUF_TYPE_RO;
+}
+
 void
 vbuf_mv (struct vbuf* _to, struct vbuf* _from)
 {

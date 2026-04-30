@@ -53,18 +53,29 @@
 static struct salloc_cache g_netmsg_cache;
 
 /**
- * @brief Признак ссылки для освобождения из LUA-кода или из C-кода
+ * @name Флаги типов ссылок
  *
- * Используем старший бит адреса, так как на архитектуре x86-64 биты старше
- * 48 не используются, так как и так памяти хватает. Это ровно такой же трюк
- * как и сжатие указателей для index.h:tnt_ptr и ptr_hash.c:ptr.
+ * Для флагов используем старшие биты адреса, так как на архитектуре x86-64
+ * биты старше 48 не используются, так как и так памяти хватает. Это ровно
+ * такой же трюк как и сжатие указателей для index.h:tnt_ptr и ptr_hash.c:ptr.
  *
  * На случай добавления других вариантов указателей на объекты, управляемых
  * ссылками, со своими специфическими функциями освобождения у нас есть ещё
- * 15 бит для флагов. Используем трюк с указателем вместо структуры так как
+ * 14 бит для флагов. Используем трюк с указателем вместо структуры так как
  * так проще взаимодействовать с LUA.
+ *
+ * Если ни один флаг не установлен, то это указатель на tnt_obj.
+ */
+/** @{*/
+/**
+ * @brief Признак ссылки для освобождения из LUA-кода
  */
 #define NET_WBUF_LUA_REF (((uintptr_t)1) << 63)
+/**
+ * @brief Признак ссылки для освобождения буфера vbuf
+ */
+#define NET_WBUF_VBUF_REF (((uintptr_t)1) << 62)
+/** @}*/
 
 /**
  * @brief Блок векторов
@@ -203,7 +214,16 @@ netmsg_release (struct netmsg* _m, int _from, int _count)
 #endif
 		}
 		//
-		// Ссылки на tnt-объекты чистим
+		// Чистим vbuf
+		//
+		else if (_m->ref[i]&NET_WBUF_VBUF_REF)
+		{
+			uintptr_t p = _m->ref[i]&(~NET_WBUF_VBUF_REF);
+			vbuf_destroy ((struct vbuf*)p);
+			free ((void*)p);
+		}
+		//
+		// Чистим ссылку на tnt-объект
 		//
 		else
 		{
@@ -799,23 +819,51 @@ const void*
 net_wbuf_add_obj (struct net_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len)
 {
 	assert (_wbuf);
-
-	//
-	// Проверяем, что объект задан и это не ссылка на объект, захваченная в
-	// LUA-скрипте (у таких ссылок всегда установлен младший бит)
-	//
-	// FIXME: комментарий от Юры: will work because sizeof(gc_oct_object->refs) == 4
-	//        Я так понимаю что-то с выравниванием в памяти, которое гарантирует,
-	//        что для объектов, для которых первое поле 4 байта начальный адрес
-	//        всегда будет кратен sizeof (gc_oct_object->refs) == 4 и поэтому
-	//        для них младший бит адреса всегда будет равен 0
-	//
-	assert (_o && (((uintptr_t)_o&1) == 0));
+	assert (_o);
 
 	object_incr_ref (_o);
 	return net_wbuf_add_ref (_wbuf, (uintptr_t)_o, _buf, _len);
 }
 #endif
+
+const void*
+net_wbuf_add_vbuf (struct net_wbuf* _wbuf, struct vbuf* _b)
+{
+	assert (_wbuf);
+	assert (_b);
+	assert (vbuf_len (_b) > 0);
+
+	//
+	// Проверяем переполнение буфера. Делаем это перед вызовом net_wbuf_add_ref
+	// чтобы не потерять переданный нам _b
+	//
+	if (((size_t)_wbuf->bytes + vbuf_len (_b)) > INT32_MAX)
+		raise_fast ("net_wbuf overflow");
+
+	//
+	// Буфер в памяти, которая может неожиданно освободиться, копируем
+	// в выходной буфер и разрушаем исходный
+	//
+	if (vbuf_type (_b) != VBUF_TYPE_RWCHUNK)
+	{
+		const void* p = net_wbuf_add_dup (_wbuf, _b->ptr, vbuf_len (_b));
+		vbuf_destroy (_b);
+		return p;
+	}
+
+	//
+	// Переносим буфер в свободную память. Таких объектов будет не много,
+	// поэтому связываться с salloc не имеет смысла
+	//
+	struct vbuf* b = xmalloc (sizeof (*_b));
+	bzero (b, sizeof (*_b));
+	vbuf_mv (b, _b);
+
+	//
+	// Передаём его под управление _wbuf
+	//
+	return net_wbuf_add_ref (_wbuf, ((uintptr_t)b)|NET_WBUF_VBUF_REF, b->ptr, vbuf_len (b));
+}
 
 /**
  * @brief Скопировать в массив векторов заданного размера вектора из заданного

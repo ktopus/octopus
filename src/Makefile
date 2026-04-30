@@ -11,6 +11,7 @@ obj += src/stat.o
 obj += src/sysstat.o
 
 obj += src/graphite.o
+obj += src/prometeus.o
 
 obj += src/octopus_ev.o
 obj += src/vbuf.o

@@ -1422,10 +1422,11 @@ rcvr_parse_sids (const char* _what, u32 _wlen, u8* _sids, struct vbuf* _out)
 	return scount;
 }
 
-void
-rcvr_info (struct vbuf* _out, const char* _what)
+int
+rcvr_info (struct vbuf* _out, int _batch, const char* _what)
 {
 	assert (_out);
+	assert (_batch >= 0);
 
 	const char* ind1 = indent (1, IFMT_YAML);
 	const char* ind2 = indent (2, IFMT_YAML);
@@ -1439,15 +1440,18 @@ rcvr_info (struct vbuf* _out, const char* _what)
 	{
 		rcvr_info_brief (_out);
 		vbuf_printf (_out, "%sshards:" CRLF, ind1);
-		for (u16 i = 0; i < MAX_SHARDS; ++i)
+		for (int batch = 0; _batch < MAX_SHARDS; ++_batch)
 		{
-			if (g_shards[i].shard || g_shards[i].peer)
+			if (g_shards[_batch].shard || g_shards[_batch].peer)
 			{
-				vbuf_printf (_out, "%s- shard: %"PRIu16 CRLF, ind2, i);
-				rcvr_route_info (_out, i, 3);
+				if (++batch > cfg.batch_size)
+					return _batch;
 
-				if (g_shards[i].shard)
-					[g_shards[i].shard info:_out ind:3];
+				vbuf_printf (_out, "%s- shard: %d"CRLF, ind2, _batch);
+				rcvr_route_info (_out, _batch, 3);
+
+				if (g_shards[_batch].shard)
+					[g_shards[_batch].shard info:_out ind:3];
 			}
 		}
 	}
@@ -1460,19 +1464,22 @@ rcvr_info (struct vbuf* _out, const char* _what)
 	{
 		u8 sids[bits_size (MAX_SHARDS)];
 		if (!rcvr_parse_sids (_what, wlen, sids, _out))
-			return;
+			return -1;
 
 		rcvr_info_brief (_out);
 		vbuf_printf (_out, "%sshards:" CRLF, ind1);
-		for (u16 i = 0; i < MAX_SHARDS; ++i)
+		for (int batch = 0; _batch < MAX_SHARDS; ++_batch)
 		{
-			if (bits_is (sids, i) && (g_shards[i].shard || g_shards[i].peer))
+			if (bits_is (sids, _batch) && (g_shards[_batch].shard || g_shards[_batch].peer))
 			{
-				vbuf_printf (_out, "%s- shard: %"PRIu16 CRLF, ind2, i);
-				rcvr_route_info (_out, i, 3);
+				if (++batch > cfg.batch_size)
+					return _batch;
 
-				if (g_shards[i].shard)
-					[g_shards[i].shard info:_out ind:3];
+				vbuf_printf (_out, "%s- shard: %d"CRLF, ind2, _batch);
+				rcvr_route_info (_out, _batch, 3);
+
+				if (g_shards[_batch].shard)
+					[g_shards[_batch].shard info:_out ind:3];
 			}
 		}
 	}
@@ -1500,6 +1507,8 @@ rcvr_info (struct vbuf* _out, const char* _what)
 	{
 		vbuf_printf (_out, "error: 'unknown \"%s\"'"CRLF, _what);
 	}
+
+	return -1;
 }
 
 id<WLog>

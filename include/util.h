@@ -45,7 +45,11 @@ char* xstrdup(const char* _s);
 
 #ifndef MAX
 # define MAX(_a, _b) ({ __typeof__(_a) a_ = (_a), b_ = (_b); a_ >= b_ ? a_ : b_; })
+#endif
+#ifndef MIN
 # define MIN(_a, _b) ({ __typeof__(_a) a_ = (_a), b_ = (_b); a_ <= b_ ? a_ : b_; })
+#endif
+#ifndef CMP
 # define CMP(_a, _b) ({ __typeof__(_a) a_ = (_a), b_ = (_b); a_ < b_ ? -1 : (a_ == b_ ? 0 : 1); })
 #endif
 
@@ -167,6 +171,13 @@ typedef int64_t i64;
  * данных, а в конце --- END.
  */
 #define IFMT_STAT (1)
+
+/**
+ * @brief Вывод в формате Prometeus
+ *
+ * Просто плоский список параметров.
+ */
+#define IFMT_PROMETEUS (2)
 
 /**
  * @brief Разделение строк при передаче клиенту по протоколу telnet

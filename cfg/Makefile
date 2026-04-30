@@ -10,6 +10,10 @@ ifneq ($(findstring src/graphite.o,$(obj)),)
   cfg_tmpl += cfg/graphite.cfg_tmpl
 endif
 
+ifneq ($(findstring src/prometeus.o,$(obj)),)
+  cfg_tmpl += cfg/prometeus.cfg_tmpl
+endif
+
 no-extra-warns += cfg/octopus.o
 no-extra-warns += cfg/prscfg.o
 # no warns at all: it complains even with -Wall
