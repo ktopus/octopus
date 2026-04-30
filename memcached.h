@@ -190,7 +190,8 @@ void memcached_statsAddWritten (const struct MC_Config* _config, u64 _bytes);
 		{                                                    \
 			size_t __0_len = (__len);                        \
 			memcached_statsAddWritten ((__config), __0_len); \
-			net_wbuf_add_dup ((__wbuf), (__p), __0_len);     \
+			if (__0_len > 0)                                 \
+				net_wbuf_add_dup ((__wbuf), (__p), __0_len); \
 		}                                                    \
 	})
 

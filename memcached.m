@@ -5240,7 +5240,17 @@ memcached_stats (const struct MC_Config* _config _unused_, struct MC_Param* _par
 	{
 		char buf[128];
 		snprintf (buf, sizeof (buf) - 1, "memcached_%"PRIu16, _config->sids[0]);
-		stat_info (&out, 0, IFMT_STAT, buf);
+		for (int batch = 0; batch >= 0;)
+		{
+			batch = stat_info (&out, batch, 0, IFMT_STAT, buf);
+			if ((batch >= 0) && (vbuf_len (&out) > 1*1024*1024))
+			{
+				MC_ADD_DUP (_config, NULL, _wbuf, out.ptr, vbuf_len (&out));
+				vbuf_reset (&out);
+
+				fiber_sleep (cfg.batch_delay);
+			}
+		}
 	}
 
 	vbuf_append_lit (&out, g_END);
