@@ -435,8 +435,6 @@ prometeus_postprocess (net_service* _s, net_io* _io)
 	//
 	while (!net_io_is_closed (_io))
 	{
-		size_t parsed = 0;
-
 		//
 		// Инкрементный парсинг: читаем до полного запроса
 		//
@@ -456,7 +454,7 @@ prometeus_postprocess (net_service* _s, net_io* _io)
 			//
 			// Парсим данные в буфере
 			//
-			parsed = http_parser_execute (&state->parser, &state->settings, net_io_rbuf (_io)->ptr,
+			size_t parsed = http_parser_execute (&state->parser, &state->settings, net_io_rbuf (_io)->ptr,
 										  vbuf_len (net_io_rbuf (_io)));
 
 			//
