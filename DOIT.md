@@ -27,3 +27,9 @@ octopus4: name:box1 as:primary mods:feeder,box pri:12100 feed:12103 adm:12104: s
     at src/log_io_raft.m:7143
 #8  0x000063face18fe82 in slocker_process_row (_sid=1, _row=0x776282b5a038, _source=0x63faea0c1790) at src/log_io_slocker.m:101
 #9  0x000063face1900a5 in slocker_worker (_ap=<optimized out>) at src/log_io_slocker.m:202
+
+
+Ошибка возникает из-за того, что feeder не поддерживает трансляцию шардов. Из-за
+этого возникает ситуация, когда реплика закачивает данные шарда без начального
+состояния. В этом случае возникает assert. Переделано в перевод реплики в
+невалидное состояние.
