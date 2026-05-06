@@ -360,3 +360,8 @@ panic_exc(Error *exc)
 	panic_exc_fmt(exc, "exception: %s", [exc reason]);
 }
 
+void __attribute__((noreturn))
+__assert_fail (const char* _assertion, const char* _file, unsigned int _line, const char* _function)
+{
+	_panic (_file, _line, "Assertion failed: %s, function %s", _assertion, _function);
+}

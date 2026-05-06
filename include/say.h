@@ -128,6 +128,10 @@ void panic_exc_fmt(Error *exc, const char *format, ...) __attribute__((noreturn)
 #define panic(...) _panic(__FILE__, __LINE__, __VA_ARGS__)
 #define panic_syserror(...) _panic_syserror(__FILE__, __LINE__, __VA_ARGS__)
 
+/**
+ * @brief Гарантируем вывод в лог assert вместе со стеком
+ */
+void __attribute__((noreturn)) __assert_fail (const char* _assertion, const char* _file, unsigned int _line, const char* _function);
 
 /* fg: 30 + color, bg: 40 + color */
 #define RED(string) "\e[31m" string "\e[39m"

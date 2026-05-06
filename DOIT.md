@@ -34,3 +34,345 @@ octopus4: name:box1 as:primary mods:feeder,box pri:12100 feed:12103 adm:12104: s
 состояния. В этом случае возникает assert. Переделано в остановку загрузки с
 сообщением в лог. При обработке UDP уведомлений неинициализированный шард
 обрабатывается так же как невалидный (сообщения игнорируются).
+
+Передано Андрею для проверки.
+
+## Исправление ошибки с падением журнала (от Андрея)
+
+Вторая проблема более интересная с моей точки зрения, больше похоже на какой-то
+баг. Короче, если брать свежий инстанс, который только заинитили, и сразу на
+него добавлять реплику - то все хорошо, он скачивает реплику и работает нормально.
+Но если подождать 30 сек (nop delay) и дождаться появления первого файла журнала
+с нопом, то после этого если добавить на него реплику, он крашится во время
+скачивания шарда с лидера.
+
+1777410672.330 1052131 1/wlog_run I> spawner: wlog_run spawned
+1777410672.384 1052114 1/sched [primary] I> Maximizing RLIMIT_CORE
+1777410702.409 1052131 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000000000002.xlog'
+1777410702.410 1052131 1/wlog_run I> Maximizing RLIMIT_CORE
+1777410732.643 1052114 114/notify/receiver [primary] I> shard[2]/stub => shard_create
+1777410732.643 1052114 114/notify/receiver [primary] I> -[Raft run:]: shard:2 run from peer:box3
+1777410732.643 1052114 114/notify/receiver [primary] I> -[Raft run:]: shard:2 start 1 wlog queue workers
+1777410732.643 1052114 114/notify/receiver [primary] I> rpool_set: connect shard:2 to box3
+1777410732.643 1052114 117/rpool/hot_standby [primary] I> reader_remote_connect: connect to 127.0.0.1:13103
+1777410732.653 1052114 118/slocker/worker [primary] I> CREATE shard:2 object_space:93 0:GenHash i:0 min_tuple_cardinality:1 cardinality:1 type:HASH unique:1 notnull:0 field0:{index:0 type:UNUM32 sort:ASC} done
+1777410733.796 1052131 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000000500016.xlog'
+1777410734.946 1052114 117/rpool/hot_standby [primary] I> 1.0M rows loaded
+1777410734.951 1052131 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000001000019.xlog'
+1777410736.045 1052131 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000001500108.xlog'
+1777410737.504 1052114 117/rpool/hot_standby [primary] I> 2.0M rows loaded
+1777410737.515 1052131 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000002000145.xlog'
+1777410739.116 1052131 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000002500148.xlog'
+1777410739.660 1052114 114/notify/receiver [primary] I> rcvr_udp_notify_cb: shard:2 skip notify due non valid local shard state
+1777410740.802 1052114 117/rpool/hot_standby [primary] I> 3.0M rows loaded
+1777410740.804 1052114 1/sched [primary] W> net_io_send: connection closed by peer: [zero addr]
+1777410740.804 1052114 1/sched log_io_wlog.m:1604 [primary] F> -[WLog close]: write to WLOG failed: Resource temporarily unavailable
+
+Блин, неправда, оказывается если не ждать nop тоже может так свалиться.
+
+1777411586.370 1097474 0/spawner I> ev_loop initialized using 'epoll' backend, libev version is 4.33
+1777411586.370 1097474 1/wlog_run I> spawner: wlog_run spawned
+1777411586.428 1097472 1/sched [primary] I> Maximizing RLIMIT_CORE
+1777411594.693 1097472 114/notify/receiver [primary] I> shard[2]/stub => shard_create
+1777411594.693 1097472 114/notify/receiver [primary] I> -[Raft run:]: shard:2 run from peer:box3
+1777411594.693 1097472 114/notify/receiver [primary] I> -[Raft run:]: shard:2 start 1 wlog queue workers
+1777411594.693 1097472 114/notify/receiver [primary] I> rpool_set: connect shard:2 to box3
+1777411594.694 1097472 116/rpool/hot_standby [primary] I> reader_remote_connect: connect to 127.0.0.1:13103
+1777411594.700 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000000000002.xlog'
+1777411594.701 1097474 1/wlog_run I> Maximizing RLIMIT_CORE
+1777411594.706 1097472 117/slocker/worker [primary] I> CREATE shard:2 object_space:93 0:GenHash i:0 min_tuple_cardinality:1 cardinality:1 type:HASH unique:1 notnull:0 field0:{index:0 type:UNUM32 sort:ASC} done
+1777411595.122 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000000500106.xlog'
+1777411595.563 1097472 116/rpool/hot_standby [primary] I> 1.0M rows loaded
+1777411595.590 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000001000177.xlog'
+1777411596.163 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000001500302.xlog'
+1777411596.626 1097472 116/rpool/hot_standby [primary] I> 2.0M rows loaded
+1777411596.650 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000002000373.xlog'
+1777411597.014 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000002500444.xlog'
+1777411597.370 1097472 116/rpool/hot_standby [primary] I> 3.0M rows loaded
+1777411597.400 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000003000587.xlog'
+1777411598.083 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000003500658.xlog'
+1777411598.547 1097472 116/rpool/hot_standby [primary] I> 4.0M rows loaded
+1777411598.573 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000004000729.xlog'
+1777411599.084 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000004500800.xlog'
+1777411599.611 1097472 116/rpool/hot_standby [primary] I> 5.0M rows loaded
+1777411599.614 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000005000802.xlog'
+1777411600.117 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000005500951.xlog'
+1777411600.823 1097472 116/rpool/hot_standby [primary] I> 6.0M rows loaded
+1777411600.838 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000006001017.xlog'
+1777411601.807 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000006501088.xlog'
+1777411602.293 1097472 116/rpool/hot_standby [primary] I> 7.0M rows loaded
+1777411602.322 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000007001159.xlog'
+1777411602.856 1097474 1/wlog_run I> _wlog_confirm: create xlog: 'xlogs/00000000000007501230.xlog'
+1777411603.357 1097472 1/sched [primary] W> net_io_send: connection closed by peer: [zero addr]
+1777411603.368 1097472 1/sched log_io_wlog.m:1604 [primary] F> -[WLog close]: write to WLOG failed: Resource temporarily unavailable
+
+И потом после рестарта шард не докачивается, остается инвалидным.
+
+1777411617.391 1099028 104/rcvr/run [startup] I> rcvr_run: global initialization ...
+1777411617.391 1099028 107/net_service_iproto_sharded/13000/acceptor [startup] I> bound to TCP/0.0.0.0:13000
+1777411617.391 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal restart:with:wstate:]: reading from 'snaps/00000000000000000001.snap'
+1777411617.392 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000000000002.xlog'
+1777411617.392 1099028 104/rcvr/run [startup] I> shard[2]/stub => shard_create
+1777411617.392 1099028 104/rcvr/run [startup] I> CREATE shard:2 object_space:93 0:GenHash i:0 min_tuple_cardinality:1 cardinality:1 type:HASH unique:1 notnull:0 field0:{index:0 type:UNUM32 sort:ASC} done
+1777411617.449 1099028 1/sched [startup] I> Maximizing RLIMIT_CORE
+1777411617.599 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000000500106.xlog'
+1777411617.827 1099028 104/rcvr/run [startup] I> 1.0M rows loaded
+1777411617.828 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000001000177.xlog'
+1777411618.028 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000001500302.xlog'
+1777411618.351 1099028 104/rcvr/run [startup] I> 2.0M rows loaded
+1777411618.352 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000002000373.xlog'
+1777411618.562 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000002500444.xlog'
+1777411618.775 1099028 104/rcvr/run [startup] I> 3.0M rows loaded
+1777411618.776 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000003000587.xlog'
+1777411619.197 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000003500658.xlog'
+1777411619.448 1099028 104/rcvr/run [startup] I> 4.0M rows loaded
+1777411619.450 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000004000729.xlog'
+1777411619.692 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000004500800.xlog'
+1777411619.915 1099028 104/rcvr/run [startup] I> 5.0M rows loaded
+1777411619.916 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000005000802.xlog'
+1777411620.137 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000005500951.xlog'
+1777411620.361 1099028 104/rcvr/run [startup] I> 6.0M rows loaded
+1777411620.362 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000006001017.xlog'
+1777411620.992 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000006501088.xlog'
+1777411621.202 1099028 104/rcvr/run [startup] I> 7.0M rows loaded
+1777411621.203 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000007001159.xlog'
+1777411621.430 1099028 104/rcvr/run [startup] I> -[WLogReaderLocal recv:]: reading from 'xlogs/00000000000007501230.xlog'
+1777411621.622 1099028 104/rcvr/run [startup] I> rcvr_run: reader lsn:7947196
+1777411621.622 1099028 109/feeder/acceptor [standby/local] I> bound to TCP/0.0.0.0:13003
+1777411621.622 1099028 104/rcvr/run [standby/local] I> rcvr_run: global initialization done
+1777411621.622 1099028 104/rcvr/run [standby/local] I> wait4primary_pid: pid file 'octopus.pid' exclusive lock acquired
+1777411621.622 1099028 104/rcvr/run [standby/local] I> rcvr_dirs_lock: xlog dir 'xlogs' exclusive lock acquired
+1777411621.622 1099028 104/rcvr/run [standby/local] I> rcvr_dirs_lock: snap dir 'snaps' exclusive lock acquired
+1777411621.623 1099028 104/rcvr/run [startup] I> rcvr_run_wlog: run WLOG writer with lsn:7947196
+1777411621.623 1099028 104/rcvr/run [primary] I> rcvr_run: now I am a primary process
+1777411621.623 1099028 104/rcvr/run [primary] I> -[Raft run:]: shard:2 run from peer:self
+1777411621.623 1099028 104/rcvr/run [primary] I> -[Raft run:]: shard:2 start 1 wlog queue workers
+1777411621.623 1099028 104/rcvr/run [primary] I> shard[2]/(state:INVALID, peers=[UNKNOWN,box3]) => stopped due invalid state
+
+P.S. snc - похоже что крашится процесс сохранения записей на диск.
+
+Для поиска проблемы привлечён claude-deepseek-reasoner. Запрос:
+Аварийно без сообщений в лог завершается функция _wlog_run. Найди
+возможную проблему.
+
+### Запрос и ответ (используем deepseek-reasoner)
+
+Я предполагаю, что reasoner в названии показывает, что данная модель предназначена
+в первую очередь для доказательных рассуждений и анализа. Дополнительно критическую
+и доказательную стороны модели я пытаюсь усилить правилами в ~/.claude/CLAUDE.md.
+Сессия используется одна на проект, но с постоянной чисткой контекста между
+отдельными шагами работы.
+
+❯ Аварийно без сообщений в лог завершается функция _wlog_run. Найди возможную проблему
+
+● Explore(Find _wlog_run definition)
+  ⎿  Done (4 tool uses · 19.5k tokens · 27s)
+  (ctrl+o to expand)
+
+  Read 1 file (ctrl+o to expand)
+
+● Explore(Search BATCH_SIZE and _Pack)
+  ⎿  Done (18 tool uses · 26.9k tokens · 1m 3s)
+  (ctrl+o to expand)
+
+  Searched for 4 patterns, read 2 files (ctrl+o to expand)
+
+● Let me examine _wlog_pack_parse — it writes into the struct _Pack which is allocated on the stack and may contain garbage.
+
+  Searched for 2 patterns, read 1 file (ctrl+o to expand)
+
+● Bash(git log --oneline -20)
+  ⎿  b1f61b19 Немного поправил комментарий
+     5b3c0be3 Исправил описание решения
+     b6ba4e86 Попытка исправления №1
+     … +17 lines (ctrl+o to expand)
+
+  Read 1 file (ctrl+o to expand)
+
+● Bash(git diff origin/master -- src/log_io_wlog.m 2>/dev/null | head -200)
+  ⎿  diff --git a/src/log_io_wlog.m b/src/log_io_wlog.m
+     new file mode 100644
+     index 00000000..60cbe2f4
+     … +54 lines (ctrl+o to expand)
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Let me verify the fiber stack size hypothesis — this is critical.
+
+  Searched for 2 patterns (ctrl+o to expand)
+
+● Critical finding — let me verify the exact fiber stack size.
+
+  Read 1 file (ctrl+o to expand)
+
+● This is the key. Let me now confirm the calling context of spawn_child for _wlog_run.
+
+  Searched for 1 pattern, read 2 files (ctrl+o to expand)
+
+● Let me check if spawn_child switches to the main stack before forking.
+
+  Read 1 file (ctrl+o to expand)
+
+● I see spawn_child uses a spawner process (template process). Let me understand the full fork chain.
+
+  Searched for 2 patterns, read 1 file (ctrl+o to expand)
+
+● After thorough analysis, here's what I found:
+
+  Основная проблема — "тихий" crash без say_* сообщений
+
+  Функция не имеет ни одного безусловного say_info/say_debug при старте — все say_* вызовы в ней условны (срабатывают только
+  при DEBUG или при ошибках). Первый безусловный вызов в лог — это say_error на строке 902 либо say_sysinfo на строке
+  782/792.
+
+  Между входом в функцию и первой потенциальной точкой логирования находятся assert'ы, которые при срабатывании дают SIGABRT
+  без единого сообщения в say-лог:
+
+  1. assert(lsn > 0) на строке 812 — срабатывает внутри цикла сразу после получения данных, до любых say_*. Если wstate->lsn
+  == 0 — процесс падает молча.
+  2. assert на ordering тэгов (строка 884):
+  assert ((j == 0) || ((pack->rows[j - 1]->tag&TAG_TYPE_MASK) != TAG_TYPE_SYS) || ...);
+  2. Если данные от родителя нарушают порядок тэгов (SYS-запись не в конце) — SIGABRT, никакого say_error.
+  3. assert(_row) внутри _wlog_is_sys (строка 557) — если pack->rows[j] оказался NULL (некорректные данные из буфера,
+  vbuf_read_bytes не смог прочитать), крах без лога.
+
+  Потенциальная проблема: размножение стека
+
+  На строке 801:
+  struct _Pack packs[BATCH_SIZE]; // BATCH_SIZE = 1024
+
+  struct _Pack ≈ 72 байта. Итого ~72 КБ на стеке. Хотя процесс форкается от шаблон-процесса (стек 8МБ), это всё равно
+  аномально большой стековый объект для системы, где в обычных файберах используется 32 КБ стека (src/coro.m:44). Если в
+  будущем spawn_child будет вызываться из файбера, это гарантированный stack overflow без единого сообщения.
+
+  Дополнительно: потенциальный buffer overflow
+
+  В _wlog_commit_row (строка 576-578):
+  scn = _wlog_wstate(_wlog)->scn + _row->shard_id;
+  // ...
+  case wlog_scn|TAG_TYPE_SYS:
+      *scn = _row->scn; // запись за границы массива scn[MAX_SHARDS] при shard_id >= MAX_SHARDS
+
+  Отсутствует проверка shard_id < MAX_SHARDS. Если приходит запись с shard_id >= MAX_SHARDS (и не SHARD_ID_UNDEFINED),
+  происходит запись за границы массива wstate->scn[]. Это может привести к повреждению кучи и отсроченному SIGSEGV в любой
+  точке _wlog_run (например, в _wlog_xlog при обращении к m_xlog, если тот был повреждён).
+
+  Резюме
+
+  Наиболее вероятная причина — срабатывание одного из assert'ов строго до первого say_*, либо data race/corruption,
+  приводящая к SIGSEGV внутри вызываемых функций (xlog_prealloc, xlog_append_row, xlog_confirm). Для диагностики стоит
+  добавить безусловный say_info при входе в цикл обработки (после строки 729).
+
+❯ при срабатывании assert в лог выводится вывод самого assert так как stderr перенаправляется в лог в функции инициализации
+   say_logger_init. Но такого вывода в логе нет.
+
+● Explore(Find say_logger_init and stderr redirect)
+  ⎿  Done (0 tool uses · 0 tokens · 0s)
+  (ctrl+o to expand)
+
+  Searched for 3 patterns, read 1 file (ctrl+o to expand)
+
+● Давай разберёмся. Посмотрю код say_logger_init и как перехватывается stderr.
+
+  Searched for 6 patterns, read 2 files (ctrl+o to expand)
+
+● Bash(git log --oneline -20)
+  ⎿  b1f61b19 Немного поправил комментарий
+     5b3c0be3 Исправил описание решения
+     b6ba4e86 Попытка исправления №1
+     … +17 lines (ctrl+o to expand)
+
+  Searched for 6 patterns (ctrl+o to expand)
+
+● Bash(git diff master --name-only)
+  ⎿  DOIT.md
+     Makefile.in
+     README
+     … +115 lines (ctrl+o to expand)
+
+● Bash(git diff master -- src/say.m 2>/dev/null | head -80)
+  ⎿  diff --git a/src/say.m b/src/say.m
+     index 6958bd2a..b57bcf95 100644
+     --- a/src/say.m
+     … +54 lines (ctrl+o to expand)
+
+● Давайте проанализирую проблему. Посмотрю как работает перехват stderr и сам assert.
+
+  Searched for 9 patterns, read 4 files (ctrl+o to expand)
+
+● Let me look for custom assert handling in the project.
+
+  Searched for 2 patterns, read 1 file (ctrl+o to expand)
+
+● Теперь понимаю задачу. У меня есть анализ. Давайте подведу итог.
+
+  Почему assert не попадает в лог
+
+  Проблема: say_logger_init (src/say.m:182-184) перенаправляет stderr (fd 2) в пайп логера:
+  stderrfd = dup(STDERR_FILENO);
+  dup2(pipefd[1], STDERR_FILENO);
+  dup2(pipefd[1], STDOUT_FILENO);
+
+  C assert() пишет через fprintf(stderr, ...) → write(2, ...) → pipe → логер. Но в логе вывода assert нет.
+
+  Коренная причина в том, что assert использует stderr (fd 2), который делит одно file description с sayfd после dup2. При
+  logger_nonblock = 1 возникает ситуация:
+
+  1. say_logger_init:197-201 — если logger_nonblock включён, ioctl(sayfd, FIONBIO, &one) устанавливает O_NONBLOCK на file
+  description пайпа
+  2. Поскольку fd 2 — dup2 от того же pipefd[1], он разделяет то же file description с O_NONBLOCK
+  3. vsay() для ERROR/FATAL временно отключает nonblock (vsay:273-274):
+  if (level <= ERROR)
+      ioctl(sayfd, FIONBIO, &zero);
+  4. Assert не проходит через vsay — он пишет напрямую в fprintf(stderr, ...) → write(2, ...), и если пайп заполнен, write
+  возвращает EAGAIN без повторной попытки. Данные теряются.
+
+  Даже при logger_nonblock = 0 есть вторая проблема: логер (/bin/sh -c <cmd>) может буферизовать вывод блоками (4KB). После
+  abort() процесс умирает, пайп рвётся, логер выходит, но его stdio-буфер может не успеть сброситься на диск.
+
+  Предлагаемое исправление — переопределить __assert_fail, чтобы вывод assert шёл через vsay(FATAL, ...), а не через сырой
+  stderr:
+
+  Read 1 file (ctrl+o to expand)
+
+● Вот анализ и предлагаемое исправление.
+
+  Почему assert не попадает в лог
+
+  Есть две причины, и обе связаны с тем, что assert использует сырой fprintf(stderr, ...), а не vsay():
+
+  1. Nonblock-режим пайпа (если включён).
+  В say_logger_init:197-201 при logger_nonblock = 1 ioctl(sayfd, FIONBIO, &one) взводит O_NONBLOCK на file description
+  пайпа. fd 2 (stderr) — dup2 от того же пайпа, поэтому он тоже nonblock.
+
+  vsay() для ERROR/FATAL временно снимает nonblock перед write (say.m:273-274), но assert не проходит через vsay. Его
+  fprintf(stderr, ...) → write(2, ...) может вернуть EAGAIN при заполненном пайпе, и данные assert'а молча теряются.
+
+  2. abort() убивает процесс до того, как логер сбросит буфер.
+  Даже если данные дошли до логера через пайп, логер (/bin/sh -c <cmd>) может буферизовать stdout блоками (4KB при
+  перенаправлении в файл). После SIGABRT пайп рвётся, логер выходит, но его stdio-буфер может не успеть сброситься на диск.
+  В отличие от vpanic, который вызывает fflush(NULL) перед _exit(), abort() такого гарантированного сброса не даёт.
+
+  Исправление
+
+  Нужно переопределить __assert_fail из glibc, чтобы assert логировался через vsay(FATAL, ...):
+
+● Update(src/say.m)
+  ⎿  User rejected update to src/say.m
+      151    }
+      152  }
+      153
+      154 +void __attribute__((noreturn))
+      155 +__assert_fail(const char *assertion, const char *file, unsigned int line, const char *function)
+      156 +{
+      157 +  vsay(FATAL, file, line, NULL,
+      158 +       "Assertion failed: %s, function %s", assertion, function);
+      159 +  abort();
+      160 +}
+      161 +
+      162  void
+      163  say_logger_init(int nonblock)
+      164  {
+
+Моё замечание: идея хорошая, функция __assert_fail добавлена, но реализована через _panic, чтобы дополнительно
+печатать стек в точке падения. И это даже работает.

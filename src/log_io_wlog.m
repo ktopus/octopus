@@ -569,6 +569,8 @@ static void
 _wlog_commit_row (_WLog* _wlog, struct wlog_reply* _reply, const struct row_v14* _row)
 {
 	assert (_wlog);
+	assert (_row);
+	assert ((_row->shard_id < MAX_SHARDS) || (_row->shard_id == SHARD_ID_UNDEFINED));
 
 	//
 	// Указатель на состояние шарда в состоянии журнала
