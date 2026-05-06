@@ -346,13 +346,38 @@ void __attribute__((format(FORMAT_PRINTF, 6, 0), noreturn))
 vpanic(int status, const char *file, unsigned line,
        const char *error, const char *backtrace, const char *format, va_list ap)
 {
-	vsay(FATAL, file, line, error, format, ap);
-	va_end(ap);
-	if (backtrace)
-		_say(FATAL, NULL, 0, "backtrace:\n%s", backtrace);
+	vsay (FATAL, file, line, error, format, ap);
+	va_end (ap);
 
-	fflush(NULL); /* fflush all stream, in order not to lose logs prior failure */
-	_exit(status);
+	//
+	// Выводим стек вызовов. Часто по нему можно быстро понять где ошибка
+	// без необходимости анализировать coredump
+	//
+	if (backtrace)
+		_say (FATAL, NULL, 0, "backtrace:\n%s", backtrace);
+
+	//
+	// Явно сбрасываем буфера всех потоков чтобы не потерять сообщения
+	// в логах
+	//
+	fflush(NULL);
+
+	//
+	// Вызываем coredump при фатальной ошибке
+	//
+	// TODO: Условный coredump реализован на будущее, в текущем коде vpanic
+	//       всегда вызывается со статусом EXIT_FAILURE. В будущем можно
+	//       через EXIT_SUCCESS завершаться там, где логика "падения" полностью
+	//       очевидна (например ошибка в конфигурации при которой дальнейшая
+	//       работа невозможна) и coredump не требуется
+	//
+	if (status == EXIT_FAILURE)
+		abort ();
+
+	//
+	// Если ошибка не фатальная, то просто выходим
+	//
+	_exit (status);
 }
 
 void __attribute__((format(FORMAT_PRINTF, 3, 4), noreturn))
