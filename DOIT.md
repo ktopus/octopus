@@ -570,3 +570,113 @@ P.S. snc - похоже что крашится процесс сохранен�
 
   То есть assert будет и в логе (через pipe), и в терминале (через stderrfd). Ни SIGPIPE, ни EAGAIN, ни гонка закрытия pipe
   не смогут потерять сообщение.
+
+Текущий код с кастомным __assert_fail передан Андрею для тестирования.
+
+❯ С какой версии glibc __assert заменён на __assert_fail?
+
+● Bash(git -C /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git log --oneline --all -- assert/assert.c |
+      head -20)
+  ⎿  66f3e9219d Update copyright dates with scripts/update-copyrights
+     c1016b727a assert: Refactor assert/assert_perror
+     df4e1f4a50 Fix underallocation of abort_msg_s struct (CVE-2025-0395)
+     … +17 lines (ctrl+o to expand)
+
+● Bash(git -C /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git log --oneline --all --
+      assert/__assert_fail.c | head -20)
+  ⎿  (No output)
+
+● Bash(git -C /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git log --oneline --all -- assert/ | head
+      -30)
+  ⎿  660c52dc21 test-assert-c++-variadic.cc: Disable assert_works for GCC 14.2 and 14.1
+     ea37298b65 assert: Support assert as variadic macro for C++26 [PR27276]
+     66f3e9219d Update copyright dates with scripts/update-copyrights
+     … +23 lines (ctrl+o to expand)
+
+● Bash(git -C /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git show --stat 9001cb1102 | head -20)
+  ⎿  commit 9001cb1102cddba54f0e84e147dfbb0356067356
+     Author: Florian Weimer <fweimer@redhat.com>
+     Date:   Wed Aug 3 11:41:53 2022 +0200
+     … +17 lines (ctrl+o to expand)
+
+● Bash(git -C /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git log --oneline --all --oneline 581c785bf3
+      -5)
+  ⎿  d6a8c9d62f misc: fix lint-makefiles failures
+     07122a9d8d riscv: Add RVV strlen for both multiarch and non-multiarch builds
+     55873e86e1 support: Improve tst-support_descriptors compatibility with containers
+     … +2 lines (ctrl+o to expand)
+
+● Bash(git -C /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git show 9001cb1102 -- stat | head -5; echo
+      "---"; git -C /home/snc/Workplace/01-Busines…)
+  ⎿  ---
+     2.41.9000
+     glibc-2.37
+     … +3 lines (ctrl+o to expand)
+
+● Bash(git -C /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git tag --contains 9001cb1102 | sort -V |
+      head -20)
+  ⎿  2.41.9000
+     glibc-2.37
+     glibc-2.37.9000
+     … +12 lines (ctrl+o to expand)
+
+● Bash(git -C /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git show 3fb895ac88 --stat | head -5; echo
+      "---"; git -C /home/snc/Workplace/01-Business…)
+  ⎿  commit 3fb895ac88e99201573352b1abc18db4340ecede
+     Author: DJ Delorie <dj@redhat.com>
+     Date:   Sat Dec 21 23:12:41 2024 -0500
+     … +8 lines (ctrl+o to expand)
+
+● Bash(git -C /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git log --oneline 581c785bf3^..581c785bf3
+      2>/dev/null; git -C /home/snc/Workplace/01-Bus…)
+  ⎿  581c785bf3 Update copyright dates with scripts/update-copyrights
+     2.41.9000
+     glibc-2.35
+     … +3 lines (ctrl+o to expand)
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Bash(git -C /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git log --all --oneline -- assert/assert.c |
+      head -20)
+  ⎿  66f3e9219d Update copyright dates with scripts/update-copyrights
+     c1016b727a assert: Refactor assert/assert_perror
+     df4e1f4a50 Fix underallocation of abort_msg_s struct (CVE-2025-0395)
+     … +17 lines (ctrl+o to expand)
+
+● Bash(git -C /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git show c1016b727a --stat | head -10; echo
+      "==="; git -C /home/snc/Workplace/01-Busines…)
+  ⎿  commit c1016b727ad0955a9c72806d6cfb4596264b6c1e
+     Author: Adhemerval Zanella <adhemerval.zanella@linaro.org>
+     Date:   Thu Aug 21 08:48:13 2025 -0300
+     … +10 lines (ctrl+o to expand)
+
+● Bash(git -C /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git log --format="%H %ai %s" --all --
+      assert/assert.c | head -15)
+  ⎿  66f3e9219d8f86b977d9be04ad469b5d72af0da2 2026-01-01 09:32:02 -0800 Update copyright dates with scripts/update-copy
+     rights
+     c1016b727ad0955a9c72806d6cfb4596264b6c1e 2025-08-21 08:48:13 -0300 assert: Refactor assert/assert_perror
+     … +19 lines (ctrl+o to expand)
+
+● Полная хронология изменений assert.c в этой glibc:
+
+  ┌────────────┬─────────┬───────────┬─────────────────────────────────────────────────────────────────────────────────┐
+  │   Коммит   │  Дата   │  Версия   │                                      Суть                                       │
+  ├────────────┼─────────┼───────────┼─────────────────────────────────────────────────────────────────────────────────┤
+  │ 9001cb1102 │ Aug     │ glibc     │ __libc_assert_fail — внутренний assert glibc переведён на writev(STDERR_FILENO, │
+  │            │ 2022    │ 2.37      │  ...)                                                                           │
+  ├────────────┼─────────┼───────────┼─────────────────────────────────────────────────────────────────────────────────┤
+  │ 3fb895ac88 │ Dec     │ glibc     │ Публичный __assert_fail переведён на __writev(STDERR_FILENO, ...)               │
+  │            │ 2024    │ 2.41      │                                                                                 │
+  ├────────────┼─────────┼───────────┼─────────────────────────────────────────────────────────────────────────────────┤
+  │ c1016b727a │ Aug     │ glibc     │ Рефакторинг: __assert_fail теперь вызывает __libc_assert()                      │
+  │            │ 2025    │ 2.43      │                                                                                 │
+  └────────────┴─────────┴───────────┴─────────────────────────────────────────────────────────────────────────────────┘
+
+  До glibc 2.41 (Dec 2024): __assert_fail использовал __fxprintf(stderr, ...) → через FILE* stderr с буферизацией. Мой
+  первоначальный анализ был бы отчасти верен для этой версии — но не для текущей.
+
+  С glibc 2.41: writev(STDERR_FILENO, ...) напрямую в fd 2, без FILE*.
+
+  Про __assert (старый C89, int __line) vs __assert_fail (C99, unsigned int __line + const char *function): __assert_fail
+  появился в glibc 2.5 (2006), старый __assert до сих пор объявлен в assert.h:106 для обратной совместимости, но в assert.c
+  его реализации уже нет.
