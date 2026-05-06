@@ -469,6 +469,7 @@ prometeus_postprocess (net_service* _s, net_io* _io)
 				{
 					static const char resp[] =
 						"HTTP/1.1 414 Request-URI Too Long"CRLF
+						"Content-Type: text/plain"CRLF
 						"Content-Length: 0"CRLF
 						CRLF;
 					net_wbuf_add_dup (net_io_wbuf (_io), resp, sizeof (resp) - 1);
@@ -487,6 +488,7 @@ prometeus_postprocess (net_service* _s, net_io* _io)
 				{
 					static const char resp[] =
 						"HTTP/1.1 400 Bad Request"CRLF
+						"Content-Type: text/plain"CRLF
 						"Content-Length: 0"CRLF
 						CRLF;
 					net_wbuf_add_dup (net_io_wbuf (_io), resp, sizeof (resp) - 1);
