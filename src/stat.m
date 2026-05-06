@@ -986,13 +986,13 @@ vbuf_prometeus_name (struct vbuf* _b, const char* _bname, const struct stat_name
 	assert (_vname);
 
 	static const char* pfx = "my:octopus4";
-	char* p = vbuf_printf (_b, "%s:%s:%.*s", pfx, _bname, _vname->len, _vname->str);
+	unsigned char* p = vbuf_printf (_b, "%s:%s:%.*s", pfx, _bname, _vname->len, _vname->str);
 	for (int i = 0; i < vbuf_len (_b); ++i)
 	{
 		if (!isalnum (p[i]) && (p[i] != ':') && (p[i] != '_'))
 			p[i] = ':';
 	}
-	return p;
+	return (char*)p;
 }
 #endif
 
@@ -1012,9 +1012,9 @@ vbuf_prometeus_name (struct vbuf* _b, const char* _bname, const struct stat_name
  * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
  * │                │           │ type="cntps" (если cnt≠sum)    │ cnt/_dtime │
  * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
- * │ SACC_AGGREGATE │ summary   │ :sum{type="sumps"}             │ sum/_dtime │
+ * │ SACC_AGGREGATE │ summary   │ _sum{type="sumps"}             │ sum/_dtime │
  * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
- * │                │           │ :count{type="cntps"}           │ cnt/_dtime │
+ * │                │           │ _count{type="cntps"}           │ cnt/_dtime │
  * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
  * │                │           │ {type="p68",quantile="0.6827"} │ p68        │
  * ├────────────────┼───────────┼────────────────────────────────┼────────────┤
@@ -1186,11 +1186,11 @@ stat_accum_info (struct vbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 						const char* vname = vbuf_prometeus_name (&pname, _sb->name, av->name);
 
 						vbuf_printf (_out, "# TYPE %s summary\n", vname);
-						vbuf_printf (_out, "%s:sum{type=\"sumps\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
+						vbuf_printf (_out, "%s_sum{type=\"sumps\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
 									 vname, host, cfg.hostname,
 									 cfg.prometeus_labels ? "," : "", cfg.prometeus_labels ?: "",
 									 av->sum/_dtime);
-						vbuf_printf (_out, "%s:count{type=\"cntps\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
+						vbuf_printf (_out, "%s_count{type=\"cntps\",host=\"%s\",name=\"%s\"%s%s} %.3f\n",
 									 vname, host, cfg.hostname,
 									 cfg.prometeus_labels ? "," : "", cfg.prometeus_labels ?: "",
 									 av->cnt/_dtime);

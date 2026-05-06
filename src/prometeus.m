@@ -265,8 +265,10 @@ prometeus_route (struct prometeus_ingress_state* _state)
 
 /**
  * @brief Обработка запроса после on_message_complete
+ *
+ * @return признак продолжения обработки запросов от клиента.
  */
-static void
+static bool
 prometeus_do (struct prometeus_ingress_state* _state)
 {
 	assert (_state);
@@ -283,7 +285,7 @@ prometeus_do (struct prometeus_ingress_state* _state)
 			CRLF
 			"Method Not Allowed";
 		net_wbuf_add_dup (net_io_wbuf (_state->io), resp, sizeof(resp) - 1);
-		return;
+		return true;
 	}
 
 	//
@@ -313,6 +315,7 @@ prometeus_do (struct prometeus_ingress_state* _state)
 		vbuf_rwchunk (&out);
 		for (int batch = 0; batch >= 0;)
 		{
+			vbuf_ensure (&out, cfg.prometeus_bufsize);
 			batch = stat_info (&out, batch, 0, IFMT_PROMETEUS, NULL);
 			if (batch >= 0)
 			{
@@ -331,7 +334,7 @@ prometeus_do (struct prometeus_ingress_state* _state)
 					net_wbuf_add_dup (net_io_wbuf (_state->io), resp, strlen (resp));
 					net_io_flush (_state->io);
 					[_state->io close];
-					return;
+					return false;
 				}
 			}
 		}
@@ -349,7 +352,15 @@ prometeus_do (struct prometeus_ingress_state* _state)
 		net_wbuf_add_dup (net_io_wbuf (_state->io), metrics, strlen (metrics));
 		if (vbuf_len (&out) > 0)
 			net_wbuf_add_vbuf (net_io_wbuf (_state->io), &out);
-		return;
+
+		//
+		// Буфер явно разрушаем в любом случае, так как нужно освободить
+		// распределённую в vbuf_ensure память. Если буфер был передан
+		// в net_buf и данная переменная уже разрушена, то повторный
+		// вызов будет просто проигнорирован
+		//
+		vbuf_destroy (&out);
+		return true;
 	}
 
 	//
@@ -378,6 +389,7 @@ prometeus_do (struct prometeus_ingress_state* _state)
 	}
 
 	net_wbuf_add_dup (net_io_wbuf (_state->io), resp, strlen (resp));
+	return true;
 }
 
 /**
@@ -420,6 +432,13 @@ prometeus_postprocess (net_service* _s, net_io* _io)
 
 	//
 	// Проверяем признак закрытия соединения Ctrl-D
+	//
+	// Это расширение протокола просто для удобства интерактивной отладки
+	// через telnet. В самом Prometeus такой команды нет. Поэтому проверяем
+	// только первый байт после очередного чтения данных от клиента. В
+	// интерактивном режиме он всегда будет в начале очередной порции
+	// данных и дальше ничего обрабатывать не нужно. Это просто аналог
+	// команды quit
 	//
 	if (*(char*)(net_io_rbuf (_io)->ptr) == 0x04/*Ctrl-D*/)
 	{
@@ -522,7 +541,14 @@ prometeus_postprocess (net_service* _s, net_io* _io)
 		//
 		// Отправляем клиенту ответ
 		//
-		prometeus_do (state);
+		// Если prometeus_do вернул признак завершения обработки, то
+		// прерываем её. Это необходимо чтобы исключить двойной close,
+		// так как соединение могло быть удалено при первом (хотя в
+		// текущей реализации такого и не будет, но проще защититься
+		// чем потом искать ошибку если что-то изменится)
+		//
+		if (!prometeus_do (state))
+			return;
 
 		//
 		// Закрываем соединение только если клиент явно попросил
@@ -632,6 +658,15 @@ prometeus_config_check (struct octopus_cfg* _new)
 	if (_new->prometeus_timeout < 1.0)
 	{
 		say_error ("%s: prometeus_timeout can't be less than 1 second", __func__);
+		++errors;
+	}
+
+	//
+	// Проверяем размер буфера
+	//
+	if (_new->prometeus_bufsize < 1024)
+	{
+		say_error ("%s: prometeus_bufsize can't be less than 1Кб", __func__);
 		++errors;
 	}
 
