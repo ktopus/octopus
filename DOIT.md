@@ -376,3 +376,197 @@ P.S. snc - похоже что крашится процесс сохранен�
 
 Моё замечание: идея хорошая, функция __assert_fail добавлена, но реализована через _panic, чтобы дополнительно
 печатать стек в точке падения. И это даже работает.
+
+❯ Анализ неверен, в новой версии glibc вывод делается напрямую в файловый дескриптор через writev. Проверь сам в
+  /home/snc/Workplace/01-Business/01-SWDev/SpectrumSoft/exts/glibc.git
+
+● Проверю реализацию __assert_fail в свежей glibc.
+
+  Searched for 5 patterns, read 4 files (ctrl+o to expand)
+
+● Вы правы, спасибо за указание. В этой версии glibc __assert_fail — алиас на __libc_assert_fail, который внутри
+  __libc_message_impl использует прямой writev(STDERR_FILENO, ...):
+
+  // sysdeps/posix/libc_fatal.c:46
+  __libc_message_impl (const char *vma_name, const char *fmt, ...)
+  {
+      int fd = STDERR_FILENO;  // fd = 2
+      ...
+      WRITEV_FOR_FATAL (fd, iov, iovcnt, total);  // __writev(2, ...)
+      ...
+      abort ();
+  }
+
+  Никакого fprintf(stderr, ...), writev идёт напрямую в fd 2. Моё предположение про буферизацию FILE* stderr было неверным
+  для этой glibc.
+
+  Теперь верный анализ: после say_logger_init fd 2 — это dup2(pipefd[1], STDERR_FILENO), то есть pipe. writev(2, ...) пишет
+  прямо в pipe. Данные должны доходить до логера. Если assert не виден в логе — значит writev(2, ...) не записал данные либо
+   pipe неисправен.
+
+  Две причины, почему writev может не записать:
+
+  1. SIGPIPE. Если read-end пайпа закрыт (логер упал), writev генерирует SIGPIPE. В коде octopus SIGPIPE не обрабатывается
+  (default action — terminate). Процесс убивается SIGPIPE до вызова abort(), сообщение assert не выводится.
+  2. EAGAIN при nonblock. Если logger_nonblock = 1, writev может вернуть EAGAIN при полном пайпе. TEMP_FAILURE_RETRY
+  повторяет только при EINTR, не при EAGAIN. Данные теряются, но процесс продолжает работу и abort() срабатывает.
+
+  Исправление. Нужно переопределить __libc_assert_fail, чтобы выводить сообщение через vsay(FATAL, ...) до вызова abort().
+  Это обойдёт и SIGPIPE, и nonblock/EAGAIN, т.к. vsay для FATAL принудительно переключает pipe в blocking mode. Проверим,
+  как именно writev_for_fatal реализован, и заодно посмотрим на assert_set_state:
+
+  Searched for 2 patterns (ctrl+o to expand)
+
+● Теперь ясно. __libc_message_impl использует прямой writev(STDERR_FILENO, ...) без буферизации:
+
+  // sysdeps/posix/libc_fatal.c:111
+  WRITEV_FOR_FATAL (fd, iov, iovcnt, total);  // TEMP_FAILURE_RETRY(__writev(2, ...))
+
+  После say_logger_init fd 2 — это pipe (dup2 от pipefd[1]). Writev пишет напрямую в pipe. Данные ДОЛЖНЫ доходить до логера.
+   Проблема не в stderr-буферизации (моего предыдущего ошибочного анализа), а в том, что writev(2, ...) может не отработать.
+
+  Две причины, почему writev не записывает данные:
+
+  1. SIGPIPE. Если read-end пайпа закрыт (логер упал), __writev генерирует SIGPIPE. SIGPIPE не обрабатывается в octopus (нет
+   sigaction/signal для SIGPIPE). Default action — terminate. Процесс убит SIGPIPE до вызова abort(), сообщение assert не
+  выведено.
+  2. EAGAIN при nonblock. Если logger_nonblock = 1, pipe — nonblocking. При полном пайпе __writev возвращает EAGAIN.
+  TEMP_FAILURE_RETRY (libc_fatal.c:36) повторяет только при EINTR, не при EAGAIN. Данные assert потеряны, процесс продолжает
+   работу и abort() срабатывает — но без сообщения в логе.
+
+  Исправление корректное: переопределить __assert_fail, чтобы выводить сообщение через vsay(FATAL, ...), которая для
+  FATAL-уровня принудительно переключает pipe в blocking mode (say.m:273-274) перед write:
+
+  if (level <= ERROR)
+      ioctl(sayfd, FIONBIO, &zero);
+
+  Это гарантирует доставку данных через pipe, независимо от SIGPIPE или EAGAIN:
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Вот правильный исправленный анализ и решение.
+
+  Корректный анализ
+
+  В этой версии glibc __assert_fail → __libc_assert_fail → __libc_message_impl → __writev(STDERR_FILENO, ...) напрямую в fd
+  2, без какого-либо fprintf.
+
+  После say_logger_init fd 2 — это pipe (через dup2). Данные пишутся напрямую в pipe. Проблема не в FILE*-буферизации (я был
+   неправ).
+
+  Writev теряет данные по двум причинам:
+
+  1. SIGPIPE. Если read-end пайпа закрыт (логер упал), __writev генерирует SIGPIPE. В octopus нет обработчика SIGPIPE —
+  default action terminate. Процесс убит SIGPIPE раньше, чем abort(), сообщение assert не выведено.
+  2. EAGAIN при nonblock. Если logger_nonblock = 1, pipe в nonblock-режиме. При полном пайпе __writev возвращает EAGAIN.
+  TEMP_FAILURE_RETRY (sysdeps/posix/libc_fatal.c:36) повторяет только EINTR, не EAGAIN. Сообщение потеряно, но процесс
+  доживает до abort().
+
+  Правильное исправление
+
+  То же самое: переопределить __assert_fail, чтобы вывод шёл через vsay(FATAL, ...). Для FATAL-уровня vsay принудительно
+  переключает pipe в blocking mode перед write:
+
+  // say.m:273-274
+  if (level <= ERROR)
+      ioctl(sayfd, FIONBIO, &zero);  // blocking mode — гарантированная запись
+
+  Код переопределения (уже предлагал):
+
+  void __attribute__((noreturn))
+  __assert_fail(const char *assertion, const char *file,
+                unsigned int line, const char *function)
+  {
+      vsay(FATAL, file, line, NULL,
+           "Assertion failed: %s, function %s", assertion, function);
+      abort();
+  }
+
+  vsay запишет через sayfd (тот же pipe, но в blocking-режиме) + дополнительно в stderrfd (оригинальный stderr, строка
+  280-281), дублируя сообщение в терминал. Затем abort() — процесс завершается, но сообщение уже в логе.
+
+❯ Проанализируй возможный вариант почему нет записи в лог при assert: процесс _wlog_run падает на assert, но одновременно
+  он закрывает pipe для получения/возврата данных из родительского процесса; при этом родительский процесс получает сигнал
+  о завершении процесса записи в журнал (_wlog_run) и сам завершается после закрытия соединения в [Wlog close] на
+  panic_syserror; это завершает и дочерний процесс логирования данных на диск и сообщение от _wlog_run не успевает
+  сохраниться в файле.
+
+● Отличный сценарий. Давайте верифицируем его по коду.
+
+  Searched for 4 patterns, read 1 file (ctrl+o to expand)
+
+● Ключевая находка — _wlog_run игнорирует SIGPIPE:
+
+  Read 1 file (ctrl+o to expand)
+
+● Теперь полная картина ясна. Подтверждаю — сценарий верный.
+
+  Read 2 files (ctrl+o to expand)
+
+● Сценарий полностью подтверждается кодом. Вот точная цепочка:
+
+  _wlog_run (log_io_wlog.m:658)           основной процесс octopus
+    │ pipe (fd 2 → logger)                  │ pipe (fd 2 → logger)
+    │ SIGPIPE = SIG_IGN (l.714)             │ sayfd, stderrfd
+    │                                       │
+  assert(lsn > 0) (l.814)                   │
+    │                                       │
+    ▼                                       │
+  __libc_message_impl                       │
+    ├─ writev(STDERR_FILENO, ──→ pipe)      │
+    └─ abort() → SIGABRT                    │
+         │                                  │
+         ▼                                  │
+    _wlog_run killed                        │
+    все fd закрыты                          │
+    (включая сокет с родителем)             │
+         │                                  │
+         │ ошибка сокета                    │
+         ├─────────────────────────────────►│
+         │                                  ▼
+         │                          [WLog close] (l.1604-1619)
+         │                            panic_syserror → vpanic
+         │                              ├─ vsay(FATAL, ...) → write(sayfd, pipe)
+         │                              ├─ fflush(NULL)
+         │                              └─ _exit(127)
+         │                                  │
+         │                                  ▼
+         │                           все fd закрыты
+         │                           (fd 1,2,sayfd → pipe)
+         │                                  │
+         ▼                                  ▼
+    процесс-шаблон                     (spawner)
+    узнаёт о смерти родителя            ←─ fsock (parent gone)
+    say_info("parent gone") → write(sayfd, pipe)
+    _exit → последний write-end pipe закрыт
+         │
+         ▼
+    логер ← EOF на read-end
+    └─ читает остаток буфера pipe
+    └─ exit → сброс stdio-буфера
+
+  Две точки потери данных assert:
+
+  1. writev(2, ...) — л.2 в __libc_message_impl.
+    - _wlog_run игнорирует SIGPIPE (l.714), поэтому writev не убивает процесс, а возвращает EPIPE
+    - Если read-end уже закрыт (логер упал) → writev = EPIPE, данные assert не записаны
+    - Если logger_nonblock=1 и pipe полон → writev = EAGAIN, данные assert не записаны
+    - TEMP_FAILURE_RETRY повторяет только EINTR, не EPIPE/EAGAIN
+    - Возврат writev_for_fatal не проверяется → abort() всё равно срабатывает
+  2. Гонка закрытия pipe (шаги 6→9).
+    - writev отработал, данные в буфере pipe
+    - _exit(127) в основном процессе закрывает write-end pipe (fd 1,2,sayfd)
+    - Процесс-шаблон тоже скоро умрёт, закрыв последний write-end
+    - Логер получает EOF → exit → сброс stdio-буфера
+    - Window: если планировщик вытеснил логер между read() данных и fsync()/exit() — assert на диске нет
+
+  Единственное надёжное исправление: заменить стандартный assert на vsay(FATAL, ...). vsay для FATAL:
+  - Принудительно отключает nonblock перед write (say.m:273-274: ioctl(sayfd, FIONBIO, &zero))
+  - Пишет в stderrfd (оригинальный stderr/терминал) — дублирует сообщение независимо от pipe (say.m:280-281):
+
+  if (sayfd != STDERR_FILENO && (level <= dup_to_stderr || level <= FATAL)) {
+      r = write(stderrfd, buf, p);
+  }
+
+  То есть assert будет и в логе (через pipe), и в терминале (через stderrfd). Ни SIGPIPE, ни EAGAIN, ни гонка закрытия pipe
+  не смогут потерять сообщение.

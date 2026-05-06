@@ -172,12 +172,23 @@ say_logger_init(int nonblock)
 			goto out;
 		}
 
-		if (pid == 0) {
+		if (pid == 0)
+		{
 			signal(SIGINT, SIG_IGN);
 			close(pipefd[1]);
 			dup2(pipefd[0], STDIN_FILENO);
 			execve(argv[0], argv, envp);
-		} else {
+		}
+		//
+		// В дочернем процесс отдельно сохраняем дескриптор на
+		// стандартный вывод и перенаправляем вывод в stderr и
+		// stdout в лог. Это нужно, чтобы при выводе фатальных
+		// ошибок в сценарии завершения процессов octopus не
+		// потерять сообщения о проблемах. Они должны попасть
+		// и в логгер и в стандарный вывод
+		//
+		else
+		{
 			close(pipefd[0]);
 			stderrfd = dup(STDERR_FILENO);
 			dup2(pipefd[1], STDERR_FILENO);
@@ -269,17 +280,32 @@ vsay(int level, const char *filename, unsigned line,
 	*(buf + p) = '\n';
 	p++;
 
-	int r, one = 1, zero = 0;
-	if (level <= ERROR)
-		ioctl(sayfd, FIONBIO, &zero);
-	r = write(sayfd, buf, p);
-	(void)r;
-	if (nonblocking && level <= ERROR)
-		ioctl(sayfd, FIONBIO, &one);
+	int one  = 1;
+	int zero = 0;
 
-	if (sayfd != STDERR_FILENO && (level <= dup_to_stderr || level <= FATAL)) {
-		r = write(stderrfd, buf, p);
-	}
+	//
+	// Для высокоуровневых ошибок отключаем неблокируемый вывод в лог
+	//
+	if (level <= ERROR)
+		ioctl (sayfd, FIONBIO, &zero);
+
+	//
+	// Пишем данные в лог
+	//
+	int r = write (sayfd, buf, p);
+	(void)r;
+
+	//
+	// Если задано, то включаем неблокируемый вывод в лог обратно
+	//
+	if (nonblocking && (level <= ERROR))
+		ioctl (sayfd, FIONBIO, &one);
+
+	//
+	// При больших проблемах дублируем сообщения всюду куда можно
+	//
+	if ((sayfd != STDERR_FILENO) && ((level <= dup_to_stderr) || (level <= FATAL)))
+		r = write (stderrfd, buf, p);
 
 	say_hist_append(buf, p);
 }
