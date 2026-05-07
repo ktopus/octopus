@@ -96,6 +96,8 @@ Three-level system:
 
 **Rationale:** Return codes are checked locally in Lua-friendly style. `@throw` is for rare cases where unwind + cleanup is needed — caught high in the call stack. `panic` is for situations where continued execution would be dangerous (heap corruption) or meaningless (no memory left in fixed arena).
 
+**assert** is never disabled even in release builds (NDEBUG is not defined), so it is always a guaranteed fatal-with-log mechanism — functionally equivalent to panic. Combined with the project's custom `__assert_fail` (see say.m) that routes through `vpanic` (see say.m), every assert failure produces a log message with backtrace before abort.
+
 ### Memory Management
 
 Octopus uses three memory allocators and a reference counting system:
