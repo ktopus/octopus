@@ -5356,6 +5356,38 @@ raft_watch (va_list _ap)
 			assert (self->m_mode != SHARD_MODE_POR);
 
 			//
+			// Данный блок гарантирует, что перед переходом к голосованию будут
+			// завершены в правильном порядке все waiters для режима ускоренных
+			// перевыборов
+			//
+			// Каждые cfg.nop_submit_delay мы проверяем лог и если есть записи,
+			// которые кто-то ждёт или есть несохранённые записи, то ждём ещё
+			// cfg.nop_submit_delay секунд
+			//
+			// Выносить данный блок из-под if не нужно так как для режима обычного
+			// голосования завершение waiters гарантировано захватом wlock на шард
+			//
+			{
+				bool need_wait_more = false;
+
+				struct log_entry* le;
+				TAILQ_FOREACH (le, &self->m_log, link)
+				{
+					if (!TAILQ_EMPTY (&le->waiters) || ((le->flags&LOG_ENTRY_FLAG_PERSIST) == 0))
+					{
+						need_wait_more = true;
+						break;
+					}
+				}
+
+				if (need_wait_more)
+				{
+					self->m_deadline = ev_now () + cfg.nop_submit_delay;
+					continue;
+				}
+			}
+
+			//
 			// Обязательно становимся кандидатом в том же выборном сроке, так
 			// как нужно установить соединения с потенциальными фолловерами
 			//
