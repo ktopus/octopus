@@ -309,8 +309,8 @@ rpool_stop (struct RPoolReader* _r)
 
 	if (_r->hot_standby)
 	{
-		assert (!fiber_is_cancelled (_r->hot_standby));
-		fiber_cancel (_r->hot_standby);
+		if (!fiber_is_cancelled (_r->hot_standby))
+			fiber_cancel (_r->hot_standby);
 	}
 
 	//
@@ -510,6 +510,26 @@ rpool_hot_standby (va_list _ap)
 
 	assert (r->hot_standby == fiber);
 	r->hot_standby = nil;
+
+	//
+	// Если с данного инстанса больше ничего не грузится, то
+	// очищаем соответствующий слот загрузчика
+	//
+	if ([reader scount] == 0)
+	{
+		//
+		// Очищаем слот, если он находится в пределах массива g_rpool. В
+		// следующий раз загрузка начнётся с "чистого листа"
+		//
+		// Проверка обязательна, так как данная функция универсальная
+		// и запускается как для загрузчиков в списке слотов, так и
+		// для слотов вне данного модуля (например в feeder.m или в
+		// log_io_recovery.m), а в этих случаях эти функции управляют
+		// ридерами сами
+		//
+		if ((r >= g_rpool) && (r < &g_rpool[nelem (g_rpool)]))
+			rpool_free (r);
+	}
 
 	[reader release];
 }
