@@ -5382,6 +5382,8 @@ raft_watch (va_list _ap)
 
 				if (need_wait_more)
 				{
+					say_info ("%s: shard:%"PRIu16" not all submits are done, "
+							  "waiting a bit more ...", __func__, self->m_id);
 					self->m_deadline = ev_now () + cfg.nop_submit_delay;
 					continue;
 				}

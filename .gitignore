@@ -6,6 +6,7 @@
 *#
 
 .gitignore
+CLAUDE.local.md
 
 .gdb_history
 
