@@ -268,7 +268,7 @@ reload_cfg ()
 	//
 	@try
 	{
-		say_info ("reload config");
+		say_info ("reloading config");
 
 		//
 		// Загружаем новую конфигурацию поверх конфигурации "по умолчанию"
@@ -346,7 +346,7 @@ reload_cfg ()
 		if (cfg_err_offt)
 			say_warn ("%s: config warnings: %s", __func__, cfg_err);
 
-		say_info ("reload config: OK");
+		say_info ("config reload: OK");
 	}
 	@finally
 	{
@@ -660,7 +660,7 @@ save_snapshot_fb ()
 	// Запускаем сброс снапшота
 	//
 	if (!rcvr_snapshot_request ())
-		say_warn ("%s: can't requrest snapshot, check mode, shards state and request it again ...", __func__);
+		say_warn ("%s: can't request snapshot, check mode, shards state and request it again ...", __func__);
 }
 
 /**
@@ -723,7 +723,7 @@ sig_abrt (int _sig)
 static void
 sig_int (int _sig _unused_)
 {
-	say_info ("SIGINT or SIGTERM recieved, terminating");
+	say_info ("SIGINT or SIGTERM received, terminating");
 
 #ifdef COVERAGE
 	__gcov_flush ();
@@ -1439,7 +1439,7 @@ octopus(int argc, char **argv)
 		}
 		else
 		{
-			say_error ("%s: can't swith to %s: i'm not root", __func__, cfg.username);
+			say_error ("%s: can't switch to %s: I'm not root", __func__, cfg.username);
 		}
 	}
 

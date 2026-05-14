@@ -343,7 +343,7 @@ onlineconf_register (onlineconf_cb_f _cb)
 	{
 		if (g_onlineconf_callbacks[i] == _cb)
 		{
-			say_warn ("%s: callback %p is allready registered", __func__, _cb);
+			say_warn ("%s: callback %p is already registered", __func__, _cb);
 			return;
 		}
 	}

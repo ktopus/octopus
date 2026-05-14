@@ -114,7 +114,7 @@ net_ingress_iproto_received (net_io* _io, ssize_t _r)
 	//
 	if ((vbuf_len (rbuf) > cfg.input_high_watermark) && iproto_peek (rbuf))
 	{
-		say_warn ("%s: input buffer overflow %i (%i), temporarely stop "
+		say_warn ("%s: input buffer overflow %i (%i), temporarily stopped "
 				  "receiving data from %s", __func__, vbuf_len (rbuf),
 				  cfg.input_high_watermark, net_io_peer (_io));
 		net_io_stop (_io, EV_READ);
@@ -151,7 +151,7 @@ net_ingress_iproto_sended (net_io* _io, ssize_t _r)
 		// о возобовлении того, что и так не работает
 		//
 		if (net_io_state (_io)&EV_READ)
-			say_warn ("%s: output buffer overflow %d(%d), temporarely stop "
+			say_warn ("%s: output buffer overflow %d(%d), temporarily stopped "
 					  "receiving data from %s", __func__, wbuf->bytes,
 					  cfg.output_high_watermark, net_io_peer (_io));
 		net_io_stop (_io, EV_READ);

@@ -7784,18 +7784,18 @@ force_leader:(ev_tstamp)_delay
 
 	if (rcvr_mode () != RCVR_MODE_PRIMARY)
 	{
-		say_info ("%s: force leader ignored due NOT STANDBY mode", __func__);
+		say_info ("%s: force leader ignored due to non-STANDBY mode", __func__);
 		return;
 	}
 	if (fiber_flags (m_watch)&FIBER_FLAGS_VALUE)
 	{
-		say_info ("%s: force leader ignored due watch fiber allready triggered",
+		say_info ("%s: force leader ignored due to watch fiber already triggered",
 				  __func__);
 		return;
 	}
 	if (m_role != SHARD_ROLE_FOLLOWER)
 	{
-		say_info ("%s: force leader ignored due watch fiber in election now",
+		say_info ("%s: force leader ignored due to watch fiber being in election",
 				  __func__);
 		return;
 	}

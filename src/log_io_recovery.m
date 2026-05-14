@@ -649,7 +649,7 @@ rcvr_snapshot_run ()
 	//
 	if (rcvr_snapshot_is_run ())
 	{
-		say_warn ("%s: snapshot in progress allready ... retry later", __func__);
+		say_warn ("%s: snapshot in progress already ... retry later", __func__);
 		return -1;
 	}
 
@@ -824,7 +824,7 @@ rcvr_snapshot_run ()
 			}
 			@catch (id w)
 			{
-				say_warn ("%s: fiber_wait4child aborted from %s", __func__,
+				say_warn ("%s: fiber_wait4child aborted by %s", __func__,
 						  ((ev_watcher*)w)->cb_src);
 				status = -1;
 			}
@@ -854,7 +854,7 @@ rcvr_pending_snapshot_run ()
 	if (!rcvr_wstate () || rcvr_snapshot_is_run () || (rcvr_wstate ()->lsn == g_snapshot_lsn))
 	{
 		if (!rcvr_snapshot_request ())
-			say_warn ("%s: can't requrest snapshot, check mode, shards state and request it again ...",
+			say_warn ("%s: can't request snapshot, check mode, shards state and request it again ...",
 					  __func__);
 		return;
 	}
@@ -2965,7 +2965,7 @@ rcvr_shard_alter_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _d
 			//
 			if ([shard peer:0] == peer)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is a leader "
-														   "allready",
+														   "already",
 								  peer_name);
 			//
 			// Проверяем, что инстанс, которому нужно передать лидерство, входит
