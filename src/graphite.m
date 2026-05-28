@@ -203,6 +203,7 @@ block_send_fb (va_list _ap _unused_)
 			//
 			// Отправляем содержимое блока без блокировки
 			//
+			errno = 0;
 			ssize_t r = sendto (g_sock, block + 1, *block, MSG_DONTWAIT,
 								(struct sockaddr*)&g_addr, sizeof (g_addr));
 
@@ -210,7 +211,7 @@ block_send_fb (va_list _ap _unused_)
 			// Если нас попросили подождать, то снова переходим к ожиданию
 			// готовности сокета и повторной отправке того же блока
 			//
-			if ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK))
+			if ((r <= 0) && ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK)))
 				continue;
 
 			//
