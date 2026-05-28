@@ -590,16 +590,26 @@ admin_postprocess (net_service* _s, net_io* _io)
 									// Перезапускаем таймер активности, чтобы  гарантировать
 									// что нас не остановят прямо в процессе отдачи данных
 									//
-									admin_ingress_state_get (_io);
-									if (fiber_sleep (cfg.batch_delay) < 0)
+									[_io retain];
+									@try
 									{
-										say_info ("%s: admin data collect and transfer cancelled, close connection", __func__);
-
-										end (&out, format);
-										net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
-										net_io_flush (_io);
-										[_io close];
-										return;
+										admin_ingress_state_get (_io);
+										if (fiber_sleep (cfg.batch_delay) < 0)
+										{
+											say_info ("%s: admin data collect and transfer cancelled, close connection", __func__);
+											if (!net_io_is_closed (_io))
+											{
+												end (&out, format);
+												net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, vbuf_len (&out));
+												net_io_flush (_io);
+												[_io close];
+											}
+											return;
+										}
+									}
+									@finally
+									{
+										[_io release];
 									}
 								}
 							}
