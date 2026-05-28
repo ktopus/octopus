@@ -530,7 +530,7 @@ xf_close (XFile* _xf)
 			if ((_xf->m_mode&XLOG_OPEN_MASK) == XLOG_OPEN_WRITE)
 			{
 				rf = xf_flush (_xf, true);
-				if (rc == 0)
+				if (rf == 0)
 					rt = xf_truncate (_xf, xf_tell (_xf));
 			}
 
