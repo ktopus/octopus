@@ -325,16 +325,27 @@ prometeus_do (struct prometeus_ingress_state* _state)
 				//
 				// Заданное время гарантировано больше чем 2*cfg.batch_delay
 				//
-				prometeus_state_get (_state->io);
-				if (fiber_sleep (cfg.batch_delay) < 0)
+				[_state->io retain];
+				@try
 				{
-					vbuf_destroy (&out);
-					say_info ("%s: prometeus data collect and transfer cancelled, close connection", __func__);
+					prometeus_state_get (_state->io);
+					if (fiber_sleep (cfg.batch_delay) < 0)
+					{
+						vbuf_destroy (&out);
+						say_info ("%s: prometeus data collect and transfer cancelled, close connection", __func__);
 
-					net_wbuf_add_dup (net_io_wbuf (_state->io), resp, strlen (resp));
-					net_io_flush (_state->io);
-					[_state->io close];
-					return false;
+						if (!net_io_is_closed (_state->io))
+						{
+							net_wbuf_add_dup (net_io_wbuf (_state->io), resp, strlen (resp));
+							net_io_flush (_state->io);
+							[_state->io close];
+						}
+						return false;
+					}
+				}
+				@finally
+				{
+					[_state->io release];
 				}
 			}
 		}
