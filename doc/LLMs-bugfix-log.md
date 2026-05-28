@@ -275,6 +275,36 @@
   retain на объект. После yield — проверить что указатели не изменились».
 
 
+## 2026-05-28 — io после fiber_sleep без retain в prometeus.m
+
+### 18.  после  без retain
+
+- **Файл**: src/prometeus.m:328
+- **Категория**: memory
+- **Суть**: , затем .
+  После возврата  используется без retain.
+- **Исправление**:  —  + /.
+- **Предотвращение**: retain перед yield.
+
+## 2026-05-28 — io после fiber_sleep без retain в prometeus.m
+
+### 18.  после  без retain
+
+- **Файл**: src/prometeus.m:328
+- **Категория**: memory
+- **Суть**: та же проблема что #17 (admin.m).  →  →  без retain.
+- **Исправление**:  —  + /.
+
+## 2026-05-28 — io после fiber_sleep без retain в prometeus.m
+
+### 18. _state->io после fiber_sleep без retain
+
+- **Файл**: src/prometeus.m:328
+- **Категория**: memory
+- **Суть**: та же проблема что #17 (admin.m). prometeus_state_get затем fiber_sleep,
+  после возврата _state->io используется без retain.
+- **Исправление**: 4e94d0dd — retain + @try/@finally release.
+
 ## Статистика
 
 | Категория       | Находок |
@@ -282,7 +312,7 @@
 | config          | 1       |
 | workflow        | 2       |
 | race            | 1       |
-| memory          | 4       |
+| memory          | 5       |
 | syntax          | 1       |
 | comment-mismatch| 2       |
 | typo            | 1       |

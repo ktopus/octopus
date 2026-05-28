@@ -227,6 +227,8 @@ static int g_ows_used = 0;
 void*
 object_yield (struct tnt_object* _o)
 {
+	assert (_o && (_o->flags&LOCKED));
+
 	//
 	// Если исчерпано количество слотов под ожидающие нити,
 	// то увеличиваем их число
@@ -266,7 +268,7 @@ object_lock (struct tnt_object* _o)
 void
 object_unlock (struct tnt_object* _o)
 {
-	assert (_o->flags&LOCKED);
+	assert (_o && (_o->flags&LOCKED));
 
 	say_debug2 ("object_unlock(%p)", _o);
 
