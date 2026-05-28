@@ -1349,13 +1349,16 @@ octopus(int argc, char **argv)
 
 	if (cfg_filename[0] != '/') {
 		cfg_filename_fullpath = xmalloc(PATH_MAX);
-		if (getcwd(cfg_filename_fullpath, PATH_MAX - strlen(cfg_filename) - 1) == NULL) {
-			say_syserror("getcwd");
-			exit(EX_OSERR);
+		assert (cfg_filename_fullpath);
+		if (getcwd (cfg_filename_fullpath, PATH_MAX - strlen (cfg_filename) - 1) == NULL) {
+			say_syserror ("getcwd");
+			exit (EX_OSERR);
 		}
 
-		strcat(cfg_filename_fullpath, "/");
-		strcat(cfg_filename_fullpath, cfg_filename);
+		if ((strlen (cfg_filename_fullpath) + 1 + strlen (cfg_filename)) > (PATH_MAX - 1))
+			panic ("%s: full path too long %s/%s", __func__, cfg_filename_fullpath, cfg_filename);
+		strcat (cfg_filename_fullpath, "/");
+		strcat (cfg_filename_fullpath, cfg_filename);
 	}
 
 	if ((fill_default_octopus_cfg (&cfg) != 0) || (load_cfg (&cfg, 0) != 0))
