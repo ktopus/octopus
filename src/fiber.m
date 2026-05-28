@@ -861,7 +861,7 @@ fiber_zombificate (struct Fiber* _f)
 	// значения это не ошибка, fiber не обязан обработать всё, что ему
 	// передано (например при завершении по ошибке)
 	//
-	if (fiber_flags (fiber)&FIBER_FLAGS_VALUE)
+	if (fiber_flags (_f)&FIBER_FLAGS_VALUE)
 		(void)fiber_getv ();
 
 	//
