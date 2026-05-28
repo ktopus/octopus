@@ -781,8 +781,9 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 				// Здесь повисаем в блокирующем режиме, пока не придут данные, так
 				// как всё равно _wlog_run работает в отдельном процессе
 				//
+				errno = 0;
 				ssize_t r = vbuf_recv (_parent_fd, &rbuf);
-				if (errno == EINTR)
+				if ((r < 0) && (errno == EINTR))
 					continue;
 
 				//

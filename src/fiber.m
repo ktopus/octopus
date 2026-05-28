@@ -1296,6 +1296,7 @@ fiber_recv (int _fd, struct vbuf* _rbuf, double _timeout)
 		// Пытаемся загрузить то, что есть в ядре. Заблокирует нас здесь или
 		// нет зависит от режима, в котором открыт сокет
 		//
+		errno = 0;
 		ssize_t r = vbuf_recv (_fd, _rbuf);
 		if (r <= 0)
 		{
@@ -1348,6 +1349,7 @@ fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout)
 	ssize_t done = 0;
 	for (;;)
 	{
+		errno = 0;
 		ssize_t r = read (_fd, _buf + done, _size - done);
 		if (r <= 0)
 		{
@@ -1387,6 +1389,7 @@ fiber_write (int _fd, const void* _buf, ssize_t _size, double _timeout)
 	ssize_t done = 0;
 	while (_buf && (_size > 0) && (done < _size))
 	{
+		errno = 0;
 		ssize_t r = write (_fd, _buf + done, _size - done);
 		if (r <= 0)
 		{

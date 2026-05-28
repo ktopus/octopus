@@ -141,6 +141,7 @@ net_io_recv (ev_io* _ev, int _events _unused_)
 	// за один раз
 	//
 	vbuf_ensure (&io->m_rbuf, cfg.input_buffer_size);
+	errno = 0;
 	ssize_t r = vbuf_recv (io->m_fd, &io->m_rbuf);
 
 	//
@@ -187,6 +188,7 @@ net_io_send (ev_io* _ev, int _events _unused_)
 	//
 	// Отправляем данные из выходного буфера
 	//
+	errno = 0;
 	ssize_t r = net_wbuf_writev (io->m_fd, &io->m_wbuf);
 
 	//

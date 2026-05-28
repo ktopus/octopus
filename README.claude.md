@@ -96,6 +96,13 @@ Three-level system:
 
 **Rationale:** Return codes are checked locally in Lua-friendly style. `@throw` is for rare cases where unwind + cleanup is needed — caught high in the call stack. `panic` is for situations where continued execution would be dangerous (heap corruption) or meaningless (no memory left in fixed arena).
 
+**`errno` discipline.** `errno` is only defined when a system call returns an error indicator (usually `-1` or `NULL`). Two equivalent patterns for safe errno checking:
+
+- **Guard pattern:** `if ((r < 0) && (errno == EINTR))` — verify the call failed before inspecting errno. Prevents stale errno from a previous call being misinterpreted.
+- **Clear-then-check:** `errno = 0;` before the call, `if (errno != 0)` after. Equivalent to the guard pattern.
+
+Never check errno without either a return-value guard or a prior `errno = 0`. Checking `errno` after a successful call (e.g. `recv` returning 0 for EOF) reads undefined data — stale `EAGAIN`/`EINTR` from an unrelated prior call can cause spurious retries or dropped connections.
+
 **assert** is never disabled even in release builds (NDEBUG is not defined), so it is always a guaranteed fatal-with-log mechanism — functionally equivalent to panic. Combined with the project's custom `__assert_fail` (see say.m) that routes through `vpanic` (see say.m), every assert failure produces a log message with backtrace before abort.
 
 ### Memory Management
