@@ -105,6 +105,8 @@ fill_seed() {
 #define ROTL(h,k) (((h) << (k)) | ((h) >> (64-(k))))
 	if (cfg.seed == NULL) {
 		int fd = open("/dev/urandom", O_RDONLY);
+		if (fd < 0)
+			panic ("%s: can't open /dev/urandom", __func__);
 		int r = read(fd, seed, sizeof(seed)); (void)r;
 		close(fd);
 #if HAVE_CLOCK_GETTIME
