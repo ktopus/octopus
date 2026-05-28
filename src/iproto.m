@@ -148,7 +148,9 @@ iproto_error_fmt (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode,
 
 	va_list ap;
 	va_start (ap, _fmt);
-	int len = vsnprintf (msg, sizeof (msg) - 1, _fmt, ap);
+	int len = vsnprintf (msg, sizeof (msg), _fmt, ap);
+	if (len > ((int)sizeof (msg) - 1))
+		len = ((int)sizeof (msg) - 1);
 	va_end (ap);
 
 	return iproto_nerror (_wbuf, _req, _rcode, msg, len);
