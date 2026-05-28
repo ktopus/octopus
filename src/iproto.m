@@ -146,9 +146,17 @@ iproto_error_fmt (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode,
 {
 	static char msg[1024];
 
+	//
+	// В данном месте обрезаем сообщение, а не пытаемся отправить его полностью
+	// так как это приведёт к сложному коду и управлению памятью ради отправки
+	// большого сообщения об ошибке при том, что большое сообщение - это само
+	// по себе ошибка в данном случае
+	//
 	va_list ap;
 	va_start (ap, _fmt);
 	int len = vsnprintf (msg, sizeof (msg), _fmt, ap);
+	if (len < 0)
+		len = 0;
 	if (len > ((int)sizeof (msg) - 1))
 		len = ((int)sizeof (msg) - 1);
 	va_end (ap);
