@@ -278,6 +278,8 @@ iproto_shard_from (u16 _sid, const struct iproto_shard_translate_t* _ctx)
 static int
 iproto_config_check (struct octopus_cfg* _new)
 {
+	assert (_new);
+
 	int errors = 0;
 
 	//
@@ -303,7 +305,7 @@ iproto_config_check (struct octopus_cfg* _new)
 	//
 	// Проверяем ограничение на размер iproto-сообщений
 	//
-	if (cfg.iproto_size_limit < 4096)
+	if (_new->iproto_size_limit < 4096)
 	{
 		say_error ("%s: iproto size limit can't be less than %d", __func__, 4096);
 		++errors;
@@ -312,9 +314,9 @@ iproto_config_check (struct octopus_cfg* _new)
 	//
 	// Проверяем несогласованность конфигурации
 	//
-	if (cfg.iproto_size_limit > cfg.input_high_watermark)
+	if (_new->iproto_size_limit > _new->input_high_watermark)
 		say_warn ("%s: iproto_size_limit (%d) is greater than input_high_watermark (%d)",
-				  __func__, cfg.iproto_size_limit, cfg.input_high_watermark);
+				  __func__, _new->iproto_size_limit, _new->input_high_watermark);
 
 #ifdef CFG_shards_translate
 	//
