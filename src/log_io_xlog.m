@@ -1549,11 +1549,13 @@ xlog_inprogress_rename (XLog* _xlog)
 		return 0;
 
 	//
-	// Копируем текущее имя файла на стек (чтобы не заморачиваться с
-	// освобождением памяти)
+	// Копируем текущее имя файла во временный пул, чтобы в случае ошибки
+	// не возиться с явным освобождением памяти. Стек не используем, так
+	// как нельзя гарантировать, что имя файла, которое может достигать
+	// PATH_MAX, не переполнит относительно небольшой стек fiber
 	//
-	char filename[strlen (_xlog->m_filename) + 1];
-	strncpy (filename, _xlog->m_filename, sizeof (filename));
+	char* filename = palloc (fiber->pool, strlen (_xlog->m_filename) + 1);
+	strcpy (filename, _xlog->m_filename);
 
 	//
 	// Ищем правую точку в имени файла, после которой должен следовать
