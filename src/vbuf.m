@@ -979,6 +979,15 @@ vbuf_read_f (struct vbuf* _b)
 }
 
 /**
+ * @name Блок функций для доступа к типизированного чтения данных из буфера
+ *
+ * @warning получение доступа к данным в буфере через указатель корректно
+ *          работает только для x86. На ARM будет alignment fault. Для
+ *          портируемости нужно использовать memcpy, но пока не заморачиваемся
+ *          кроме как на x86 octopus не используется.
+ */
+/** @{*/
+/**
  * @brief Шаблон функции чтения из буфера целых без знака
  */
 #define vbuf_read_u(bits)                              \
@@ -1055,69 +1064,6 @@ vbuf_read_fi(8)
 vbuf_read_fi(16)
 vbuf_read_fi(32)
 vbuf_read_fi(64)
-
-void*
-vbuf_write_u8cstring (struct vbuf* _b, const char* _s)
-{
-	vbuf_assert (_b);
-
-	int slen = _s ? (strlen (_s) + 1) : 0;
-	if ((slen + 1) > UINT8_MAX)
-		raise_fmt ("can't pack string '%s' len into 8bit", _s);
-
-	void* p = _b->end;
-	vbuf_write_u8 (_b, slen);
-	if (slen > 0)
-		vbuf_append (_b, _s, slen);
-	return p;
-}
-
-void*
-vbuf_write_u16cstring (struct vbuf* _b, const char* _s)
-{
-	vbuf_assert (_b);
-
-	int slen = _s ? (strlen (_s) + 1) : 0;
-	if ((slen + 1) > UINT16_MAX)
-		raise_fmt ("can't pack string '%s' len into 16bit", _s);
-
-	void* p = _b->end;
-	vbuf_write_u16 (_b, slen);
-	if (slen > 0)
-		vbuf_append (_b, _s, slen);
-	return p;
-}
-
-void*
-vbuf_write_varint32 (struct vbuf* _b, uint32_t _v)
-{
-	//
-	// Проверяем, что буфер имеет достаточно памяти для сохранения
-	// максимального значения числа. Если памяти в буфере не достаточно,
-	// то буфер будет переаллоцирован с резервированием достаточного
-	// количества памяти
-	//
-	// Здесь можно было бы использовать varint32_sizeof вместо задания
-	// максимально возможного размера, однако это привело бы к
-	// дополнительным вычислениям при сомнительной экономии памяти
-	//
-	vbuf_ensure (_b, 5);
-
-	void* p = _b->end;
-	uint8_t* end = varint32_save (_b->end, _v);
-	_b->free -= end - (uint8_t*)_b->end;
-	_b->end   = end;
-	return p;
-}
-
-void*
-vbuf_write_fs (struct vbuf* _b, const uint8_t* _s, uint32_t _n)
-{
-	void* p = _b->end;
-	vbuf_write_varint32 (_b, _n);
-	vbuf_append (_b, _s, _n);
-	return p;
-}
 
 /**
  * @brief Шаблон функций записи в буфер целого без знака
@@ -1202,6 +1148,70 @@ vbuf_write_fi(8)
 vbuf_write_fi(16)
 vbuf_write_fi(32)
 vbuf_write_fi(64)
+/** @}*/
+
+void*
+vbuf_write_u8cstring (struct vbuf* _b, const char* _s)
+{
+	vbuf_assert (_b);
+
+	int slen = _s ? (strlen (_s) + 1) : 0;
+	if ((slen + 1) > UINT8_MAX)
+		raise_fmt ("can't pack string '%s' len into 8bit", _s);
+
+	void* p = _b->end;
+	vbuf_write_u8 (_b, slen);
+	if (slen > 0)
+		vbuf_append (_b, _s, slen);
+	return p;
+}
+
+void*
+vbuf_write_u16cstring (struct vbuf* _b, const char* _s)
+{
+	vbuf_assert (_b);
+
+	int slen = _s ? (strlen (_s) + 1) : 0;
+	if ((slen + 1) > UINT16_MAX)
+		raise_fmt ("can't pack string '%s' len into 16bit", _s);
+
+	void* p = _b->end;
+	vbuf_write_u16 (_b, slen);
+	if (slen > 0)
+		vbuf_append (_b, _s, slen);
+	return p;
+}
+
+void*
+vbuf_write_varint32 (struct vbuf* _b, uint32_t _v)
+{
+	//
+	// Проверяем, что буфер имеет достаточно памяти для сохранения
+	// максимального значения числа. Если памяти в буфере не достаточно,
+	// то буфер будет переаллоцирован с резервированием достаточного
+	// количества памяти
+	//
+	// Здесь можно было бы использовать varint32_sizeof вместо задания
+	// максимально возможного размера, однако это привело бы к
+	// дополнительным вычислениям при сомнительной экономии памяти
+	//
+	vbuf_ensure (_b, 5);
+
+	void* p = _b->end;
+	uint8_t* end = varint32_save (_b->end, _v);
+	_b->free -= end - (uint8_t*)_b->end;
+	_b->end   = end;
+	return p;
+}
+
+void*
+vbuf_write_fs (struct vbuf* _b, const uint8_t* _s, uint32_t _n)
+{
+	void* p = _b->end;
+	vbuf_write_varint32 (_b, _n);
+	vbuf_append (_b, _s, _n);
+	return p;
+}
 
 int
 vbuf_parsenames (struct vbuf* _out, const char* _s, int _slen, int _smax)
