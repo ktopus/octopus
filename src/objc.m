@@ -55,7 +55,7 @@ name
 alloc
 {
 	Class class = (Class)self;
-	id obj = calloc (1, class_getInstanceSize (class));
+	id obj = xcalloc (1, class_getInstanceSize (class));
 	object_setClass (obj, class);
 	return obj;
 }
@@ -167,7 +167,7 @@ alloc
 alloc:(size_t)_add
 {
 	Class class = (Class)self;
-	Error* err = calloc (1, class_getInstanceSize (class) + _add);
+	Error* err = xcalloc (1, class_getInstanceSize (class) + _add);
 	object_setClass (err, class);
 	return err;
 }
