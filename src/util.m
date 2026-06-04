@@ -664,6 +664,11 @@ apply_munlockall ()
 bool
 is_numeric (const char* _value, u32 _vlen)
 {
+	assert (_value);
+
+	if (_vlen == 0)
+		return false;
+
 	for (u32 i = 0; i < _vlen; ++i)
 	{
 		if (!isdigit (_value[i]))
