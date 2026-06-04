@@ -21,6 +21,15 @@ int atosun (const char* _in, struct sockaddr_un* _out);
 
 int atosaddr (const char* _in, struct sockaddr* _out);
 
+/**
+ * @brief Преобразовать заданный адрес в строковое представление
+ *
+ * @param[out] _buf. Если не задан, то возвращается указатель на внутренний
+ *                   статический буфер, который будет перезаписан при следующем
+ *                   вызове. Можно задать внешний буфер, но он должен быть не
+ *                   меньше чем размер статического (22 символа). Функция гарантирует,
+ *                   что в него будет записано не больше чем это число символов.
+ */
 const char* sintoa (const struct sockaddr_in* _addr, char* _buf);
 
 const char* saddrtoa (const struct sockaddr* _addr, char* _buf);
