@@ -444,7 +444,7 @@ net_egress_iproto_future_err (net_egress_iproto* _self, struct iproto_future* _f
 	{
 		//
 		// Параметры, которые инициализируются один раз при первом
-		// вызове и больше не меняются
+		// вызове и больше не меняются при последующих вызовах
 		//
 		g_error = (struct iproto_retcode*)g_buf;
 		g_error->data_len            = sizeof (g_error->ret_code) + sizeof (g_error_msg);
@@ -463,6 +463,11 @@ net_egress_iproto_future_err (net_egress_iproto* _self, struct iproto_future* _f
 	//
 	// Отправляем сгенерированное сообщение об ошибке как ответ
 	// на запрос
+	//
+	// Здесь ошибка будет скопирована в буфер для отправки клиенту и
+	// проблем с повторным использованием статического буфера g_buf
+	// при следующем вызове не возникнет из-за того, что octopus пока
+	// принципиально однопоточен
 	//
 	net_egress_iproto_resolve (_self, (struct iproto*)g_error);
 }
