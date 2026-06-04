@@ -234,7 +234,7 @@ with_backtrace:(const char*)_backtrace format:(const char*)_format, ...
 }
 
 +(id)
-with_backtrace:(const char*)_backtrace reason:(const char*)_reason;
+with_backtrace:(const char*)_backtrace reason:(const char*)_reason
 {
 	Class class = (Class)self;
 
