@@ -78,7 +78,6 @@
 #include <log_io.h>
 #include <log_io_recovery.h>
 
-u64 seed[2];
 struct tnt_module* g_modules_head;
 
 #define DEFAULT_CFG_FILENAME "octopus.cfg"
