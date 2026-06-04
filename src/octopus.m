@@ -1593,9 +1593,9 @@ octopus(int argc, char **argv)
 	//
 	// Проверяем корректность задания slab_alloc_slab_power
 	//
-	if ((1 << cfg.slab_alloc_slab_power) < 256*1024)
+	if ((1ULL << cfg.slab_alloc_slab_power) < 256ULL*1024ULL)
 		panic ("%s: slab_alloc_slab_power too small", __func__);
-	else if ((1 << cfg.slab_alloc_slab_power) > 32*1024*1024)
+	else if ((1ULL << cfg.slab_alloc_slab_power) > 32ULL*1024ULL*1024ULL)
 		panic ("%s: slab_alloc_slab_power too big", __func__);
 
 	//
