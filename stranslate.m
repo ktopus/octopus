@@ -262,6 +262,12 @@ stranslate_config_reload (const char* _name)
 		// конфигурация имеет ошибки, то ничего не рестартуем
 		//
 		{
+			//
+			// Массив для проверки уникальности адресов: два транслятора
+			// не могут использовать один и тот же адрес (порт)
+			//
+			struct sockaddr* addrs = palloc (fiber->pool, names_n*sizeof (struct sockaddr));
+
 			const u8* next = names.ptr;
 			for (int n = 0; n < names_n; ++n)
 			{
@@ -283,11 +289,24 @@ stranslate_config_reload (const char* _name)
 				//
 				// Проверяем адрес
 				//
-				if (!net_addr_is_valid (VBUF_PRINTF (&addr, "%.*s", r.len, r.str)))
+				if (atosaddr (VBUF_PRINTF (&addr, "%.*s", r.len, r.str), &addrs[n]) < 0)
 				{
 					say_error ("%s: invalid address '%s' in %s.%s, break reloading", __func__,
 							   (char*)addr.ptr, _name, (char*)keyname.ptr);
 					return;
+				}
+				//
+				// Проверяем уникальность адреса: два транслятора не могут
+				// использовать один и тот же порт
+				//
+				for (int i = 0; i < n; ++i)
+				{
+					if (memcmp (&addrs[i], &addrs[n], sizeof (struct sockaddr)) == 0)
+					{
+						say_error ("%s: duplicate address '%s' in %s.%.*s, break reloading",
+								   __func__, (char*)addr.ptr, _name, namelen, name);
+						return;
+					}
 				}
 
 				//
