@@ -502,7 +502,7 @@ _wlog_pack_parse (struct _Pack* _pack, struct vbuf* _rbuf)
 	// запроса
 	//
 	const struct wlog_request* req = vbuf_read_bytes (_rbuf, sizeof (*req));
-	assert (req->row_count < WLOG_PACK_MAX);
+	assert (req->row_count <= WLOG_PACK_MAX);
 
 	//
 	// Данные пакета
