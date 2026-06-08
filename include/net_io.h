@@ -93,6 +93,9 @@ typedef bool (net_io_action) (net_io* _io, ssize_t _bytes);
 		 * цикла обработки событий в octopus_ev_cb_invoke при w->coro == 0 без передачи
 		 * управления через fiber_resume, то попытка выполнить yield в callback приведёт
 		 * к остановке программы по assert (fiber != sched) в fiber_yield.
+		 *
+		 * Реализация callback может анализировать errno, но не должна прямо или
+		 * косвенно его устанавливать.
 		 */
 		/** @{*/
 		/**
