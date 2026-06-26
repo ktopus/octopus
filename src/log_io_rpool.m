@@ -331,6 +331,7 @@ rpool_free (struct RPoolReader* _r)
 	if (_r->reader)
 		[_r->reader release];
 	_r->reader = nil;
+	_r->hot_standby = nil;
 }
 
 /**
