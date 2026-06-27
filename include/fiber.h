@@ -996,6 +996,14 @@ bool wlock_willwait (struct rwlock* _lock);
  * до захвата блокировки. Все операции fiber_cancel или fiber_wake будут
  * устанавливать флаги, но прерывать выполнение не будут. Операция fiber_resume
  * вызовет программную ошибку.
+ *
+ * **Инвариант:** после успешного захвата исключительной блокировки ВСЕГДА
+ * проверяйте fiber_is_cancelled (fiber). Если fiber был отменён пока висел
+ * на lock'е (fiber_cancel выставил FIBER_FLAGS_IS_CANCELLED но не возобновил
+ * fiber синхронно из-за FIBER_FLAGS_CRITICAL), код ДОЛЖЕН немедленно
+ * освободить lock (wunlock) и завершить операцию. Нарушение этого
+ * инварианта в любом месте кодовой базы может привести к неконсистентному
+ * состоянию.
  */
 void wlock (struct rwlock* _lock);
 
@@ -1013,6 +1021,7 @@ bool rlock_willwait (struct rwlock* _lock);
  * @brief Захватить разделяемую блокировку
  *
  * Прерывание ожидания захвата блокировки работает аналогично wlock.
+ * Требуется проверка fiber_is_cancelled после захвата — см. wlock.
  */
 void rlock (struct rwlock* _lock);
 
