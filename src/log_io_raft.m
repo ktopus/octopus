@@ -1537,7 +1537,7 @@ raft_quorum (Raft* _self)
 {
 	assert (_self);
 	assert ((_self->m_mode == SHARD_MODE_POR) || (_self->m_mode == SHARD_MODE_RAFT));
-	assert ((0 < _self->m_peers_count) && (_self->m_peers_count < MAX_SHARD_PEERS));
+	assert ((0 < _self->m_peers_count) && (_self->m_peers_count <= MAX_SHARD_PEERS));
 
 	//
 	// В режиме POR нам достаточно сохранить запись у себя
@@ -5423,7 +5423,7 @@ raft_watch (va_list _ap)
 			//
 			// Кворум для выбора лидера
 			//
-			assert ((0 < self->m_peers_count) && (self->m_peers_count < MAX_SHARD_PEERS));
+			assert ((0 < self->m_peers_count) && (self->m_peers_count <= MAX_SHARD_PEERS));
 			int quorum = self->m_peers_count/2 + 1;
 
 			//
@@ -5558,7 +5558,7 @@ raft_watch (va_list _ap)
 			//        Задача упрощается тем, что в режиме POR у нас, как правило,
 			//        используется только по две копии шарда на кластер
 			//
-			assert ((0 < self->m_peers_count) && (self->m_peers_count < MAX_SHARD_PEERS));
+			assert ((0 < self->m_peers_count) && (self->m_peers_count <= MAX_SHARD_PEERS));
 			int quorum = self->m_peers_count/2 + 1;
 			//
 			// Для режима POR, когда процедура перевыборов запускается вручную,
