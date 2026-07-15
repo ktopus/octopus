@@ -549,8 +549,22 @@ admin_postprocess (net_service* _s, net_io* _io)
 						{
 							if (value)
 							{
-								vbuf_printf (&out, "  %s: \"%s\""CRLF, key, value);
+								struct vbuf vb;
+								vbuf_rwpool (&vb, fiber->pool);
+								for (const char* v = value; *v; ++v)
+								{
+									switch (*v)
+									{
+										case '\\':
+										case '"':
+											vbuf_putc (&vb, '\\');
+										default:
+											vbuf_putc (&vb, *v);
+									}
+								}
 								free (value);
+
+								vbuf_printf (&out, "  %s: \"%*s\""CRLF, key, vbuf_len (&vb), (const char*)vb.ptr);
 							}
 							else
 							{
