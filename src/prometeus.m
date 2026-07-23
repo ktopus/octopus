@@ -246,6 +246,9 @@ prometeus_state_get (net_io* _io)
 
 /**
  * @brief Роутинг запросов
+ *
+ * Для простоты дальнейшей обработки преобразуем известные запросы в
+ * однобуквенные коды.
  */
 static char
 prometeus_route (struct prometeus_ingress_state* _state)
@@ -267,6 +270,18 @@ prometeus_route (struct prometeus_ingress_state* _state)
  * @brief Обработка запроса после on_message_complete
  *
  * @return признак продолжения обработки запросов от клиента.
+ *
+ * На самом деле все пляски вокруг /-/ready и /-/healthy здесь не имеют
+ * особого смысла и реализованы чисто для соответствия протоколу. Сам
+ * HTTP-обработчик будет запущен только в режиме полноценной работы
+ * инстанса (в prometeus_restart), то есть когда инстанс уже полностью
+ * готов обрабатывать все запросы.
+ *
+ * @todo Можно подумать за тем, чтобы следить за наличием статистики
+ *       и включать /-/ready только когда есть что отдавать. Но пока
+ *       не вижу в этом смысла. Просто если статистика не готова то
+ *       и будут отдаваться пустые ответы, отдельной обработки такой
+ *       ситуации не требуется.
  */
 static bool
 prometeus_do (struct prometeus_ingress_state* _state)
@@ -313,39 +328,50 @@ prometeus_do (struct prometeus_ingress_state* _state)
 		//
 		struct vbuf out;
 		vbuf_rwchunk (&out);
-		for (int batch = 0; batch >= 0;)
-		{
-			vbuf_ensure (&out, cfg.prometeus_bufsize);
-			batch = stat_info (&out, batch, 0, IFMT_PROMETEUS, NULL);
-			if (batch >= 0)
-			{
-				//
-				// Перезапускаем таймер активности, чтобы  гарантировать
-				// что нас не остановят прямо в процессе отдачи данных
-				//
-				// Заданное время гарантировано больше чем 2*cfg.batch_delay
-				//
-				[_state->io retain];
-				@try
-				{
-					prometeus_state_get (_state->io);
-					if (fiber_sleep (cfg.batch_delay) < 0)
-					{
-						vbuf_destroy (&out);
-						say_info ("%s: prometeus data collect and transfer cancelled, close connection", __func__);
 
-						if (!net_io_is_closed (_state->io))
-						{
-							net_wbuf_add_dup (net_io_wbuf (_state->io), resp, strlen (resp));
-							net_io_flush (_state->io);
-							[_state->io close];
-						}
-						return false;
-					}
-				}
-				@finally
+		//
+		// Реальную статистику отдаём только когда инстанс полностью
+		// запущен. В остальных случаях быстро возвращаем пустой
+		// ответ
+		//
+		if (rcvr_mode () != RCVR_MODE_STARTUP)
+		{
+			for (int batch = 0; batch >= 0;)
+			{
+				vbuf_ensure (&out, cfg.prometeus_bufsize);
+				batch = stat_info (&out, batch, 0, IFMT_PROMETEUS, NULL);
+				if (batch >= 0)
 				{
-					[_state->io release];
+					//
+					// Перезапускаем таймер активности, чтобы  гарантировать
+					// что нас не остановят прямо в процессе отдачи данных
+					//
+					// Заданное для таймера время гарантировано больше чем
+					// 2*cfg.batch_delay. Это обеспечивается в функции
+					// prometeus_state_get
+					//
+					[_state->io retain];
+					@try
+					{
+						prometeus_state_get (_state->io);
+						if (fiber_sleep (cfg.batch_delay) < 0)
+						{
+							vbuf_destroy (&out);
+							say_info ("%s: prometeus data collect and transfer cancelled, close connection", __func__);
+
+							if (!net_io_is_closed (_state->io))
+							{
+								net_wbuf_add_dup (net_io_wbuf (_state->io), resp, strlen (resp));
+								net_io_flush (_state->io);
+								[_state->io close];
+							}
+							return false;
+						}
+					}
+					@finally
+					{
+						[_state->io release];
+					}
 				}
 			}
 		}
@@ -380,7 +406,30 @@ prometeus_do (struct prometeus_ingress_state* _state)
 	switch (handler)
 	{
 		case 'r':
+			//
+			// Инстанс отвечает на запросы статистики только после запуска
+			//
+			if (rcvr_mode () != RCVR_MODE_STARTUP)
+				resp =
+					"HTTP/1.1 200 OK"CRLF
+					"Content-Type: text/plain"CRLF
+					"Content-Length: 2"CRLF
+					CRLF
+					"ok";
+			else
+				resp =
+					"HTTP/1.1 503 Service Unavailable"CRLF
+					"Content-Type: text/plain"CRLF
+					"Content-Length: 31"CRLF
+					CRLF
+					"Service Temporarily Unavailable";
+			break;
+
 		case 'h':
+			//
+			// На запрос о том, что инстанс в принципе работает отвечаем
+			// всегда
+			//
 			resp =
 				"HTTP/1.1 200 OK"CRLF
 				"Content-Type: text/plain"CRLF
@@ -390,6 +439,10 @@ prometeus_do (struct prometeus_ingress_state* _state)
 			break;
 
 		case '\0':
+			//
+			// Кроме запроса метрик и двух служебных больше ничего пока
+			// не обрабатываем
+			//
 			resp =
 				"HTTP/1.1 404 Not Found"CRLF
 				"Content-Type: text/plain"CRLF
@@ -427,7 +480,8 @@ prometeus_preprocess (net_service* _s _unused_, net_io* _io)
 }
 
 /**
- * @brief Основная функция обработки запросов от клиента
+ * @brief Основная функция обработки запросов от клиента выполняется в
+ *        отдельном fiber
  */
 static void
 prometeus_postprocess (net_service* _s, net_io* _io)
@@ -475,7 +529,7 @@ prometeus_postprocess (net_service* _s, net_io* _io)
 			// символа, то отправляем что набрали и ждём новых данных от
 			// клиента. Статус требования новых данных сбрасываем, так
 			// как нам нужно, чтобы при повторном вызове данной функции
-			// он не стоял и управление прошло на разбор
+			// этот статус не стоял и управление сразу прошло на разбор
 			//
 			if ((vbuf_len (net_io_rbuf (_io)) == 0) || (state->state&PROMETEUS_NEED_MORE_DATA))
 			{
@@ -487,7 +541,7 @@ prometeus_postprocess (net_service* _s, net_io* _io)
 			// Парсим данные в буфере
 			//
 			size_t parsed = http_parser_execute (&state->parser, &state->settings, net_io_rbuf (_io)->ptr,
-										  vbuf_len (net_io_rbuf (_io)));
+												 vbuf_len (net_io_rbuf (_io)));
 
 			//
 			// Если в процессе разбора запроса возникла ошибка
@@ -525,10 +579,10 @@ prometeus_postprocess (net_service* _s, net_io* _io)
 				}
 
 				//
-				// Полностью зачищаем входной буфер, но соединение не
-				// закрываем. Поскольку это ошибка разбора, то что
-				// находится в буфере мы не знаем и состояние не
-				// понятно
+				// Полностью зачищаем входной буфер, но соединение не закрываем.
+				// Поскольку это ошибка разбора, то что находится в буфере дальше
+				// мы не знаем и поэтому переводим буфер известное начальное
+				// состояние
 				//
 				prometeus_state_reset (state);
 				vbuf_reset (net_io_rbuf (_io));
@@ -609,6 +663,10 @@ prometeus_restart (void)
 				say_error ("%s: can't parse prometeus_addr = %s", __func__, cfg.prometeus_addr);
 		}
 
+		//
+		// Останавливаем уже запущенный Prometeus только если не придётся
+		// его снова запускать на новом адресе
+		//
 		if ((rcvr_mode () != RCVR_MODE_PRIMARY) || (memcmp (net_service_addr (g_prometeus), &addr, sizeof (addr)) != 0))
 		{
 			net_service_stop (g_prometeus);
@@ -626,10 +684,7 @@ prometeus_restart (void)
 		return;
 
 	//
-	// Сервис на основном порту запускаем если данный процесс смог стать
-	// основным. Это позволяет запустить обслуживание запросов как можно
-	// раньше при старте программы, чтобы в процессе загрузки процесс уже
-	// мог отвечать на запросы администратора
+	// Запускаем Prometeus
 	//
 	if (!g_prometeus && cfg.prometeus_addr)
 	{
