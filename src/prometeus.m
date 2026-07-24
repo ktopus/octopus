@@ -205,7 +205,8 @@ prometeus_timeout (ev_timer* _ev, int _events _unused_)
 {
 	assert (_ev);
 
-	say_info ("%s: prometeus connection timeout, close it", __func__);
+	if (cfg.prometeus_timeout_log != 0)
+		say_info ("%s: prometeus connection timeout, close it", __func__);
 	struct prometeus_ingress_state* s = container_of (_ev, struct prometeus_ingress_state, timeout);
 	net_io_flush (s->io);
 	[s->io close];
