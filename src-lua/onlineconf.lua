@@ -480,6 +480,56 @@ function __M_onlineconf.__call_callbacks__ (_name)
 end
 
 --
+-- Разобрать заданный параметр на список шардов
+--
+-- Вспомогательная часто используемая функция. Вынесена в octopus чтобы не
+-- копировать её постоянно между реализациями
+--
+function __M.parseshards (_p)
+	assert (type (_p) == "table")
+	assert (type (_p.pget) == "function")
+	assert (type (_p.name) == "function")
+	assert (type (_p.key ) == "function")
+	assert (_p:name ())
+	assert (_p:key ())
+
+	--
+	-- Разбираем заданный параметр из строки на массив чисел и проверяем
+	-- что они соответствуют ограничениям на значения шардов
+	--
+	local shards = {}
+	if _p:pget () then
+		for sid in string.gmatch (_p:pget (), "%d+") do
+			local nsid = tonumber (sid)
+			if (nsid < 0) or (nsid > 4095) then
+				error ("wrong sid " .. nsid .. " in " .. _p:name () .. "." .. _p:key ())
+			end
+
+			table.insert (shards, nsid)
+		end
+	end
+
+	--
+	-- Проверяем список на дубликаты. Это в любом случае ошибка
+	-- конфигурирования, так как смысла задавать дубликаты в
+	-- списке шардов нет никакого, скорее всего просто опечатка
+	--
+	for i = 1, #shards - 1 do
+		for j = i + 1, #shards do
+			if shards[i] == shards[j] then
+				error ("duplicated sid " .. shards[i] .. " found in "
+						.. _p:name () .. "." .. _p:key ())
+			end
+		end
+	end
+
+	--
+	-- Возвращаем список шардов как массив
+	--
+	return shards
+end
+
+--
 -- При обращении к незаданным полям модуля реализуем доступ к конфигурациям
 -- с соответствующими именами как альтернативу доступа через функцию additional
 --
