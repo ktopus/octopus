@@ -7011,6 +7011,7 @@ stop
 		if (m_wlog_queue_workers[i])
 			fiber_cancel (m_wlog_queue_workers[i]);
 	}
+	bzero (m_wlog_queue_workers, sizeof (m_wlog_queue_workers));
 
 	//
 	// Чистим очередь записей для сохранения на диске, если
