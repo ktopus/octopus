@@ -1015,19 +1015,22 @@ local __tuple_const_op = {
 			-- данной переменной
 			--
 			if ffi.istype (box_tuple_ptr_t, tuple) then
-				ffi.gc (_self.__obj, ffi.C.object_decr_ref_lua)
 				ffi.C.object_incr_ref_lua (_self.__obj)
+				ffi.gc (_self.__obj, ffi.C.object_decr_ref_lua)
 			--
 			-- Для записей без подсчёта ссылок делаем копию в памяти под
 			-- управлением LUA. Здесь ffi.new гарантирует, что память под
 			-- запись будет удалена после исчезновения последней ссылки
 			-- на неё
 			--
+			-- Необходимо держать отдельно то, что вернул ffi.new, так как
+			-- ffi.cast возвращает сырой указатель а не ссылку
+			--
 			elseif ffi.istype (box_small_tuple_ptr_t, tuple) then
 				local size  = ffi.sizeof (object_t) + ffi.sizeof (box_small_tuple_t) + _self.bsize
-				local clone = ffi.new ('char[?]', size)
-				ffi.copy (clone, _self.__obj, size)
-				_self.__obj = ffi.cast (object_ptr_t, clone)
+				_self.__clone = ffi.new ('char[?]', size)
+				ffi.copy (_self.__clone, _self.__obj, size)
+				_self.__obj = ffi.cast (object_ptr_t, _self.__clone)
 				_self.data  = ffi.cast (box_small_tuple_ptr_t, _self.__obj + 1).data
 			--
 			-- Для контроля проверяем оба варианта, не ленимся
