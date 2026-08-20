@@ -101,6 +101,9 @@ conformsToProtocol:(Protocol*)_protocol
 
 /**
  * @brief Освобождение ссылки на объект в процессе сборки мусора
+ *
+ * Эта функция используется только при работе fiber_gc и устанавливается
+ * при вызове метода autorelease.
  */
 static void
 unknown_releaser (void* _o)
