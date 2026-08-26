@@ -5876,7 +5876,6 @@ static i8
 raft_check_request (Raft* _self, struct raft_msg* _mhd)
 {
 	assert (_self && _mhd);
-	assert (_mhd->peer != cfg_hostname_id ());
 
 	//
 	// Проверяем заголовок сообщения
@@ -5894,6 +5893,14 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
 				  "with incompatible cfg.peer configuration", __func__, _self->m_id);
 		return SHARD_STATE_RETRY_LATER_D;
 	}
+
+	//
+	// Проверяем после проверки совпадения конфигурации иначе при смене
+	// конфигурации в кластере из-за того, что перезагружаться она может
+	// в разное время могут быть ситуации наложения пиров и инстанс может
+	// упасть, если проверять до
+	//
+	assert (_mhd->peer != cfg_hostname_id ());
 
 	//
 	// Мы получили RAFT-запрос, когда у нас режим работы вообще не предполагает
