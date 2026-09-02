@@ -995,7 +995,7 @@ local __tuple_const_op = {
 	-- уже удалена из всех таблиц. Тогда нужно использовать данный метод
 	--
 	-- Функция работает только с записями, для которых установлено поле
-	-- __obj и не установлен флаг __long_living. То есть повторные вызовы
+	-- __obj и не установлено поле __clone. То есть повторные вызовы
 	-- данного метода и его вызовы для записей, созданных без исходного
 	-- объекта полностью безопасны
 	--
@@ -1003,7 +1003,7 @@ local __tuple_const_op = {
 		--
 		-- Если версия записи ещё не привязана к данной LUA переменной
 		--
-		if (_self.__obj ~= nil) and not _self.__long_living then
+		if (_self.__obj ~= nil) and (_self.__clone == nil) then
 			--
 			-- Указатель на заголовок записи
 			--
@@ -1015,8 +1015,9 @@ local __tuple_const_op = {
 			-- данной переменной
 			--
 			if ffi.istype (box_tuple_ptr_t, tuple) then
-				ffi.C.object_incr_ref_lua (_self.__obj)
-				ffi.gc (_self.__obj, ffi.C.object_decr_ref_lua)
+				_self.__clone = _self.__obj
+				ffi.C.object_incr_ref_lua (_self.__clone)
+				ffi.gc (_self.__clone, ffi.C.object_decr_ref_lua)
 			--
 			-- Для записей без подсчёта ссылок делаем копию в памяти под
 			-- управлением LUA. Здесь ffi.new гарантирует, что память под
@@ -1038,12 +1039,6 @@ local __tuple_const_op = {
 			else
 				error ("unknown tuple type")
 			end
-
-			--
-			-- Отмечаем что версия записи привязана к переменной LUA для
-			-- игнорирования последующих вызовов make_long_living
-			--
-			_self.__long_living = true
 		end
 	end,
 
