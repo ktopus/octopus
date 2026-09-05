@@ -54,24 +54,24 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 Failed with: {code: 0x2702, message: 'fooo
 stack traceback:
 	box_init.lua:23: in function 'proc'
-	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
+	mod/box/src-lua/box.lua:952: in function <mod/box/src-lua/box.lua:908>'}
 # slave.lua("user_proc.error", "0")
 Failed with: {code: 0x2702, message: 'fooo
 stack traceback:
 	box_init.lua:23: in function 'proc'
-	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
+	mod/box/src-lua/box.lua:952: in function <mod/box/src-lua/box.lua:908>'}
 # master.lua_ro("user_proc.error", "0")
 Failed with: {code: 0x2702, message: 'fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:23: in function 'proc'
-	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
+	mod/box/src-lua/box.lua:952: in function <mod/box/src-lua/box.lua:908>'}
 # slave.lua_ro("user_proc.error", "0")
 Failed with: {code: 0x2702, message: 'fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:23: in function 'proc'
-	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
+	mod/box/src-lua/box.lua:952: in function <mod/box/src-lua/box.lua:908>'}
 # slave.lua("user_proc.drop_first_tuple", "0", "5")
 [["0"]]
 
@@ -79,11 +79,11 @@ stack traceback:
 Failed with: {code: 0x401, message: 'TXN is readonly
 stack traceback:
 	[C]: in function '_dispatch'
-	mod/box/src-lua/box.lua:251: in function <mod/box/src-lua/box.lua:250>
-	mod/box/src-lua/box.lua:370: in function 'delete_noret'
+	mod/box/src-lua/box.lua:255: in function <mod/box/src-lua/box.lua:254>
+	mod/box/src-lua/box.lua:374: in function 'delete_noret'
 	mod/box/src-lua/box/example_proc.lua:83: in function <mod/box/src-lua/box/example_proc.lua:63>
 	[C]: in function 'xpcall'
-	mod/box/src-lua/box.lua:609: in function 'with_named_txn'
+	mod/box/src-lua/box.lua:613: in function 'with_named_txn'
 	mod/box/src-lua/box/example_proc.lua:133: in function <mod/box/src-lua/box/example_proc.lua:103>
 	[C]: in function 'xpcall'
 	src-lua/fiber.lua:321: in function 'locked'

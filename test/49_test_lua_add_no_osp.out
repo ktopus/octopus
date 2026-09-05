@@ -20,9 +20,9 @@
 # box.lua("user_proc.add", "0", "foo2", "bar2")
 Failed with: {code: 0x2702, message: 'no such object_space: 0
 stack traceback:
-	mod/box/src-lua/box.lua:292: in function 'object_space'
+	mod/box/src-lua/box.lua:296: in function 'object_space'
 	box_init.lua:4: in function 'proc'
-	mod/box/src-lua/box.lua:948: in function <mod/box/src-lua/box.lua:904>'}
+	mod/box/src-lua/box.lua:952: in function <mod/box/src-lua/box.lua:908>'}
 # box.select("foo1", "foo2", "foo3")
 Failed with: {code: 0x202, message: 'object_space 0 is not exists'}
 # box.create_object_space(0, {:index=>{:type=>:HASH, :unique=>1, :field_0=>{:type=>:STRING, :index=>0}}})

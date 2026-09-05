@@ -10,9 +10,9 @@
 # box.lua("user_proc.wrong_result", "0")
 Failed with: {code: 0x2702, message: 'unexpected type of result value: table
 stack traceback:
-	mod/box/src-lua/box.lua:676: in function 'append_value'
-	mod/box/src-lua/box.lua:731: in function 'append'
-	mod/box/src-lua/box.lua:971: in function <mod/box/src-lua/box.lua:904>'}
+	mod/box/src-lua/box.lua:680: in function 'append_value'
+	mod/box/src-lua/box.lua:735: in function 'append'
+	mod/box/src-lua/box.lua:975: in function <mod/box/src-lua/box.lua:908>'}
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Ощибка упаковки данных, сделанные изменения не должны быть сохранены !
 ! в журнале                                                            !
