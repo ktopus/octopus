@@ -6,8 +6,6 @@
 *#
 
 .gitignore
-CLAUDE.local.md
-
 .gdb_history
 
 # backups
@@ -16,6 +14,7 @@ CLAUDE.local.md
 *.swp
 
 # build byproducs
+tags
 TAGS
 lcov
 *.o
