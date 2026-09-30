@@ -5910,7 +5910,7 @@ memcached_config_reload (const char* _name)
 		//
 		for (int i = 0; i < (mconfigs_n - 1); ++i)
 		{
-			for (int j = i + 1; i < mconfigs_n; ++j)
+			for (int j = i + 1; j < mconfigs_n; ++j)
 			{
 				for (u16 s = 0; s < mconfigs[i]->scount_all; ++s)
 				{
