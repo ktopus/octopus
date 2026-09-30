@@ -7027,8 +7027,12 @@ stop
 	raft_wlog_queue_cleanup (&self->m_wlog_queue);
 
 	//
-	// FIXME: добавить для шарда отдельное состояние STOP?
+	// Указываем объекту состояния что шард остановлен и ему нужно быть
+	// готовым к удалению
 	//
+	if (m_executor)
+		[m_executor apply:shard_state|TAG_TYPE_SYS len:sizeof (SHARD_STATE_INITIAL)
+					data:&SHARD_STATE_INITIAL source:SHARD_ROW_LOCAL];
 }
 
 -(id)
