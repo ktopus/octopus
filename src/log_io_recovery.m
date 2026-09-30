@@ -1595,7 +1595,31 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 		if (![shard recover_row:row source:nil])
 		{
 			u16 sid = [shard id];
+
+			//
+			// Сообщаем об удалении шарда. Это нужно, так как rcvr_shard_create_stub
+			// сообщил о создании и при анализе лога будет не понятно в каком
+			// состоянии он находится
+			//
+			// Обязательно это сделать здесь пока шард ещё доступен из глобальной
+			// таблицы, так как будет выводится информация по шарду
+			//
+			rcvr_shard_log (sid, "removed");
+
+			//
+			// Запись в журнал не прошла, только вычёркиваем созданный шард
+			// из глобальной таблицы, куда его занёс rcvr_shard_create_stub
+			//
+			rcvr_shard_reset (sid);
+
+			//
+			// Удаляем шард из памяти
+			//
 			[shard release];
+
+			//
+			// Уведомляем об ошибке
+			//
 			iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "can't create shard: unable "
 													  "submit sop to shard:%"PRIu16, sid);
 		}
@@ -1611,7 +1635,16 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 										 0, NULL, fiber->pool) source:nil])
 	{
 		u16 sid = [shard id];
-		[shard release];
+
+		//
+		// Вызываем полноценное удаление шарда с записью в журнал, чтобы при
+		// обратном поднятии он так же корректно удалялся а не оставался висеть
+		//
+		[shard remove];
+
+		//
+		// Уведомляем об ошибке
+		//
 		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "can't create shard: unable "
 												  "submit sop to shard:%"PRIu16, sid);
 	}

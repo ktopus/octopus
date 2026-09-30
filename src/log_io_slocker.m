@@ -80,7 +80,6 @@ slocker_process_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 	assert (_sid < MAX_SHARDS);
 	assert (_row);
 	assert (_source);
-	assert (rcvr_shard (_sid));
 
 	//
 	// А вот быть отфильтрованным он может например при загрузке множества
@@ -90,6 +89,18 @@ slocker_process_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 	if ([_source wstate]->scn[_sid] == UINT64_MAX)
 	{
 		say_info ("%s: shard:%"PRIu16" is filtered out, don't process row:%s",
+				  __func__, _sid, xlog_tag_to_a (_row->tag, NULL));
+		return;
+	}
+
+	//
+	// Шард могли удалить с инстанса пока мы ждали на локе (воркеры работают
+	// независимо от логики удаления шарда), поэтому проверяем что есть кому
+	// передавать запись
+	//
+	if (!rcvr_shard (_sid))
+	{
+		say_info ("%s: shard:%"PRIu16" is removed, don't process row:%s",
 				  __func__, _sid, xlog_tag_to_a (_row->tag, NULL));
 		return;
 	}
