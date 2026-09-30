@@ -1406,11 +1406,12 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 						   [self state]);
 
 				//
-				// При переводе шарда в невалидное состояние останавливаем
-				// длительную операцию
+				// При переводе шарда в начальное или невалидное состояние
+				// останавливаем длительную операцию
 				//
 				switch ([self state])
 				{
+					case SHARD_STATE_INITIAL_D:
 					case SHARD_STATE_INVALID_D:
 					case SHARD_STATE_INVALID_RUN_CRC_D:
 					case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
