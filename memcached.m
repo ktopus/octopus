@@ -5570,6 +5570,17 @@ memcached_config_reload (const char* _name)
 	if (strcasecmp (_name, g_MEMCACHED_NAME) == 0)
 	{
 		//
+		// В любом случае сбрасываем глобальные параметры в значения по
+		// умолчанию
+		//
+		g_mc_client_timeout      = 1.0;
+		g_mc_balancer_per_loop   = 1000;
+		g_mc_balancer_full_sweep = 3600.0;
+		g_mc_parse_adv           = false;
+		g_mc_no_expire           = false;
+		g_mc_expire_force        = 30.0;
+
+		//
 		// Запуск мемкэшей возможен только для основного процесса, чтобы
 		// startup и standby/* режимы не засирали логи и не перехватывали
 		// сокеты)
@@ -5583,12 +5594,66 @@ memcached_config_reload (const char* _name)
 		say_info ("%s(%s): ...", __func__, _name);
 
 		//
-		// Проверяем разрешение на запуск
+		// Проверяем загрузку конфигурации. Делаем это явно, так как данная
+		// функция может вызываться и из reset, а конфигурации при этом не
+		// быть
 		//
-		bool enabled = onlineconf_is_loaded (_name) && onlineconf_getb (_name, "enabled", false);
-		if (!enabled)
+		if (!onlineconf_is_loaded (_name))
 		{
-			say_info ("%s: %s is blocked, wait until unblock ...", __func__, _name);
+			say_info ("%s: no namespace %s is loaded, wait it ...", __func__, _name);
+			memcached_services_free ();
+			say_info ("%s(%s): done", __func__, _name);
+			return;
+		}
+
+		//
+		// Проверяем глобальные параметры
+		//
+		ev_tstamp mc_client_timeout = onlineconf_getf (_name, "client_timeout", 1.0);
+		if ((mc_client_timeout < 1.0) || (mc_client_timeout > 60.0))
+		{
+			say_error ("%s: %s.client_timeout = %f must be between %f and %f seconds, break reloading",
+					   __func__, _name, mc_client_timeout, 1.0, 60.0);
+			return;
+		}
+
+		int mc_balancer_per_loop = onlineconf_geti (_name, "balancer_per_loop", 1000);
+		if ((mc_balancer_per_loop < 10) || (mc_balancer_per_loop > 5000))
+		{
+			say_error ("%s: %s.balancer_per_loop = %i must be between %i and %i, break reloading",
+					   __func__, _name, mc_balancer_per_loop, 10, 5000);
+			return;
+		}
+
+		ev_tstamp mc_balancer_full_sweep = onlineconf_getf (_name, "balancer_full_sweep", 3600.0);
+		if ((mc_balancer_full_sweep < 1.0) || (mc_balancer_full_sweep > 3600.0))
+		{
+			say_error ("%s: %s.balancer_full_sweep = %f must be between %f and %f seconds, break reloading",
+					   __func__, _name, mc_balancer_full_sweep, 1.0, 3600.0);
+			return;
+		}
+
+		//
+		// Устанавливаем глобальные параметры
+		//
+		g_mc_client_timeout      = mc_client_timeout;
+		g_mc_balancer_per_loop   = mc_balancer_per_loop;
+		g_mc_balancer_full_sweep = mc_balancer_full_sweep;
+		g_mc_parse_adv           = onlineconf_getb (_name, "parse_adv", false);
+		g_mc_no_expire           = onlineconf_getb (_name, "no_expire", false);
+		g_mc_expire_force        = onlineconf_getf (_name, "expire_force", 30.0);
+
+		//
+		// Сообщаем что глобальные параметры загружены
+		//
+		say_info ("%s: global parameters loaded", __func__);
+
+		//
+		// Проверяем разрешение на запуск сервисов
+		//
+		if (!onlineconf_getb (_name, "enabled", false))
+		{
+			say_info ("%s: %s services is blocked, wait until unblock ...", __func__, _name);
 			memcached_services_free ();
 			say_info ("%s(%s): done", __func__, _name);
 			return;
@@ -5923,43 +5988,6 @@ memcached_config_reload (const char* _name)
 				}
 			}
 		}
-
-		//
-		// Проверяем глобальные параметры
-		//
-		ev_tstamp mc_client_timeout = onlineconf_getf (_name, "client_timeout", 1.0);
-		if ((mc_client_timeout < 1.0) || (mc_client_timeout > 60.0))
-		{
-			say_error ("%s: %s.client_timeout = %f must be between %f and %f seconds, break reloading",
-					   __func__, _name, mc_client_timeout, 1.0, 60.0);
-			return;
-		}
-
-		int mc_balancer_per_loop = onlineconf_geti (_name, "balancer_per_loop", 1000);
-		if ((mc_balancer_per_loop < 10) || (mc_balancer_per_loop > 5000))
-		{
-			say_error ("%s: %s.balancer_per_loop = %i must be between %i and %i, break reloading",
-					   __func__, _name, mc_balancer_per_loop, 10, 5000);
-			return;
-		}
-
-		ev_tstamp mc_balancer_full_sweep = onlineconf_getf (_name, "balancer_full_sweep", 3600.0);
-		if ((mc_balancer_full_sweep < 1.0) || (mc_balancer_full_sweep > 3600.0))
-		{
-			say_error ("%s: %s.balancer_full_sweep = %f must be between %f and %f seconds, break reloading",
-					   __func__, _name, mc_balancer_full_sweep, 1.0, 3600.0);
-			return;
-		}
-
-		//
-		// Устанавливаем глобальные параметры
-		//
-		g_mc_client_timeout      = mc_client_timeout;
-		g_mc_balancer_per_loop   = mc_balancer_per_loop;
-		g_mc_balancer_full_sweep = mc_balancer_full_sweep;
-		g_mc_parse_adv           = onlineconf_getb (_name, "parse_adv", false);
-		g_mc_no_expire           = onlineconf_getb (_name, "no_expire", false);
-		g_mc_expire_force        = onlineconf_getf (_name, "expire_force", 30.0);
 
 		//
 		// Распределяем память под новый список сервисов
