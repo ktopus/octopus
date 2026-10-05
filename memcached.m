@@ -5610,10 +5610,10 @@ memcached_config_reload (const char* _name)
 		// Проверяем глобальные параметры
 		//
 		ev_tstamp mc_client_timeout = onlineconf_getf (_name, "client_timeout", 1.0);
-		if ((mc_client_timeout < 1.0) || (mc_client_timeout > 60.0))
+		if ((mc_client_timeout < 1.0) || (mc_client_timeout > 3600.0))
 		{
 			say_error ("%s: %s.client_timeout = %f must be between %f and %f seconds, break reloading",
-					   __func__, _name, mc_client_timeout, 1.0, 60.0);
+					   __func__, _name, mc_client_timeout, 1.0, 3600.0);
 			return;
 		}
 
