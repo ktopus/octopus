@@ -7,6 +7,7 @@
  */
 #include <config.h>
 
+#include <alloca.h>
 #include <features.h>
 #include <ctype.h>
 #include <math.h>
@@ -40,6 +41,28 @@
 
 #include "memcached.h"
 #include "memcached_version.h"
+
+/**
+ * @brief Максимальный размер памяти для распределения на стеке
+ *
+ * Размер стека fiber ограничен, так как их может быть очень много и большинство
+ * не требует большого размера стека. Поскольку размер некоторых массивов при
+ * работе memcached не ограничен, то введён данный лимит. Если размер памяти,
+ * который занимает массив меньше этого лимита, то массив распределяется на стеке
+ * с помощью alloca. Если больше, то во временной памяти с помощью palloc.
+ */
+#define MC_ALLOCA_LIMIT 1024
+
+/**
+ * @brief Распределить временный массив для заданного типа объектов
+ *
+ * Гарантируется существование массива только в пределах вызвавшей функции.
+ */
+#define MC_ALLOC_TMP(_type, _count, _pool) \
+	({ \
+		size_t __0_size  = (_count)*sizeof (_type); \
+		(__0_size < MC_ALLOCA_LIMIT) ? alloca (__0_size) : palloc (_pool, __0_size); \
+	})
 
 /**
  * @brief Команды модификации данных для записи в журнал
@@ -2434,7 +2457,7 @@ memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object* _oos[])
 	//
 	// Разбираем список ключей в массив
 	//
-	const char* keys[kcount];
+	const char** keys = MC_ALLOC_TMP (const char*, kcount, fiber->pool);
 	u16 k = memcached_keys (_keys, keys);
 	assert (k == kcount);
 
@@ -2519,7 +2542,7 @@ memcached_gets_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _dat
 	//
 	// Выполняем локальный поиск данных
 	//
-	struct MC_Object* oos[kcount];
+	struct MC_Object** oos = MC_ALLOC_TMP (struct MC_Object*, kcount, fiber->pool);
 	u16 ocount = memcached_gets_local (_req->shard_id, _req->data, oos);
 	assert (ocount == kcount);
 
@@ -2561,7 +2584,7 @@ memcached_gets_op_local (u16 _sid, const u8* _keys, struct MC_OP _ops[])
 	if (kcount == 0)
 		return 0;
 
-	struct MC_Object* oos[kcount];
+	struct MC_Object** oos = MC_ALLOC_TMP (struct MC_Object*, kcount, fiber->pool);
 	u16 ocount = memcached_gets_local (_sid, _keys, oos);
 	assert (ocount == kcount);
 
@@ -2620,7 +2643,7 @@ memcached_gets_op_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _
 	//
 	// Выполняем локальный поиск данных
 	//
-	struct MC_OP ops[kcount];
+	struct MC_OP* ops = MC_ALLOC_TMP (struct MC_OP, kcount, fiber->pool);
 	u16 ocount = memcached_gets_op_local (_req->shard_id, _req->data, ops);
 	assert (ocount == kcount);
 
@@ -2671,14 +2694,14 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 	// Находим версии из кэша для всех новых версий объектов не заполняя
 	// те позиции, для которых не заданы новые версии
 	//
-	struct tnt_object* oos[_ocount];
+	struct tnt_object** oos = MC_ALLOC_TMP (struct tnt_object*, _ocount, fiber->pool);
 	for (u16 i = 0; i < _ocount; ++i)
 		oos[i] = _nos[i] ? [self->m_index find:mc_o_key (_nos[i])] : NULL;
 
 	//
 	// Создаём локальные версии объектов из объектов запроса
 	//
-	struct tnt_object* nos[_ocount];
+	struct tnt_object** nos = MC_ALLOC_TMP (struct tnt_object*, _ocount, fiber->pool);
 	for (u16 i = 0; i < _ocount; ++i)
 	{
 		nos[i] = NULL;
@@ -2919,7 +2942,7 @@ memcached_store_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _da
 	//
 	// Размечаем объекты в запросе
 	//
-	struct MC_Object* nos[ocount];
+	struct MC_Object** nos = MC_ALLOC_TMP (struct MC_Object*, ocount, fiber->pool);
 	for (u16 i = 0; i < ocount; ++i)
 	{
 		nos[i] = NULL;
@@ -2933,7 +2956,7 @@ memcached_store_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _da
 	//
 	// Сохраняем полученные объекты локально
 	//
-	u8 results[ocount];
+	u8* results = MC_ALLOC_TMP (u8, ocount, fiber->pool);
 	u16 rcount = memcached_store_local (_req->shard_id, ocount, nos, results);
 	assert (rcount == ocount);
 
@@ -4002,7 +4025,7 @@ memcached_from (const struct MC_Config* _config, u16 _kcount, const u8* _keys,
 	//
 	// Распаковываем ключи из списка в массив
 	//
-	const char* akeys[_kcount];
+	const char** akeys = MC_ALLOC_TMP (const char*, _kcount, fiber->pool);
 	u16 acount = memcached_keys (_keys, akeys);
 	assert (acount == _kcount);
 
@@ -4066,6 +4089,13 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 	// Сбрасываем место под результат в известное начальное состояние
 	//
 	memset (_oos, 0, kcount*sizeof (_oos[0]));
+
+	//
+	// Сразу распределяем память под временные объекты, чтобы не делать этого
+	// в цикле. alloca распределяет на стеке память, которая будет жить до
+	// возврата из функции и в циклах будет накапливаться
+	//
+	struct MC_Object** oos = MC_ALLOC_TMP (struct MC_Object*, kcount, fiber->pool);
 
 	//
 	// Остальной код выполняется в блоке try, чтобы гарантировать очистку mbox
@@ -4136,7 +4166,6 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			{
 				if (bits_is (from, i) && memcached_gets_do_local (_config->sids[i], _config->leader_only))
 				{
-					struct MC_Object* oos[kcount];
 					u16 ocount = memcached_gets_local (_config->sids[i], _keys, oos);
 					assert (ocount == kcount);
 
@@ -4217,7 +4246,6 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			//
 			// Разбираем ответ на объекты
 			//
-			struct MC_Object* oos[ocount];
 			for (u16 i = 0; i < ocount; ++i)
 			{
 				oos[i] = NULL;
@@ -4272,6 +4300,7 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 	u16 kcount = memcached_keyscount (_keys);
 	if (kcount == 0)
 		return 0;
+	struct MC_OP* ops = MC_ALLOC_TMP (struct MC_OP, kcount, fiber->pool);
 	memset (_ops, 0, kcount*sizeof (_ops[0]));
 
 	struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
@@ -4299,7 +4328,6 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 			{
 				if (bits_is (from, i) && memcached_gets_do_local (_config->sids[i], _config->leader_only))
 				{
-					struct MC_OP ops[kcount];
 					u16 ocount = memcached_gets_op_local (_config->sids[i], _keys, ops);
 					assert (ocount == kcount);
 
@@ -4332,7 +4360,6 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 			u16 ocount = vbuf_read_u16 (&rbuf);
 			assert (ocount == kcount);
 
-			struct MC_OP ops[ocount];
 			for (u16 i = 0; i < ocount; ++i)
 			{
 				ops[i].exists = vbuf_read_u8 (&rbuf);
@@ -4426,7 +4453,7 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		// ни значения нам не нужны, поэтому сокращаем объём трафика и используем
 		// GETS_OP
 		//
-		struct MC_OP ops[kcount];
+		struct MC_OP* ops = MC_ALLOC_TMP (struct MC_OP, kcount, fiber->pool);
 		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
@@ -4439,14 +4466,14 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		// И только если объекта нет, то это значит, что его нет ни на одном
 		// шарде и можно начать отсчёт версий заново
 		//
-		u64 versions[ocount];
+		u64* versions = MC_ALLOC_TMP (u64, ocount, fiber->pool);
 		for (u16 i = 0; i < ocount; ++i)
 			versions[i] = ops[i].exists ? ops[i].version : 0;
 
 		//
 		// Ключи из запроса для формирования новых версий объектов
 		//
-		const char* akeys[ocount];
+		const char** akeys = MC_ALLOC_TMP (const char*, ocount, fiber->pool);
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
 
@@ -4459,7 +4486,7 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		// ли версии объектов сохраняться локально или отправляться на другой
 		// инстанс, а mc_o_new требует аккуратного освобождения памяти
 		//
-		struct MC_Object* nos[akcount];
+		struct MC_Object** nos = MC_ALLOC_TMP (struct MC_Object*, akcount, fiber->pool);
 		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct vbuf bno;
@@ -4471,7 +4498,7 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		//
 		// Сохраняем новые версии объектов
 		//
-		u8 results[akcount];
+		u8* results = MC_ALLOC_TMP (u8, akcount, fiber->pool);
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
@@ -4520,11 +4547,11 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_OP ops[kcount];
+		struct MC_OP* ops = MC_ALLOC_TMP (struct MC_OP, kcount, fiber->pool);
 		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
-		u64 versions[ocount];
+		u64* versions = MC_ALLOC_TMP (u64, ocount, fiber->pool);
 		for (u16 i = 0; i < ocount; ++i)
 		{
 			if (ops[i].exists && !mc_op_deleted (&ops[i]) && !mc_op_expired (&ops[i]))
@@ -4536,11 +4563,11 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			versions[i] = ops[i].exists ? ops[i].version : 0;
 		}
 
-		const char* akeys[ocount];
+		const char** akeys = MC_ALLOC_TMP (const char*, ocount, fiber->pool);
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
 
-		struct MC_Object* nos[akcount];
+		struct MC_Object** nos = MC_ALLOC_TMP (struct MC_Object*, akcount, fiber->pool);
 		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct vbuf bno;
@@ -4549,7 +4576,7 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 									 versions[i] + 1, _param->bytes, _param->data);
 		}
 
-		u8 results[akcount];
+		u8* results = MC_ALLOC_TMP (u8, akcount, fiber->pool);
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
@@ -4592,7 +4619,7 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_OP ops[kcount];
+		struct MC_OP* ops = MC_ALLOC_TMP (struct MC_OP, kcount, fiber->pool);
 		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
@@ -4605,11 +4632,11 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 			}
 		}
 
-		const char* akeys[ocount];
+		const char** akeys = MC_ALLOC_TMP (const char*, ocount, fiber->pool);
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
 
-		struct MC_Object* nos[akcount];
+		struct MC_Object** nos = MC_ALLOC_TMP (struct MC_Object*, akcount, fiber->pool);
 		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct vbuf bno;
@@ -4618,7 +4645,7 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 									 ops[i].version + 1, _param->bytes, _param->data);
 		}
 
-		u8 results[akcount];
+		u8* results = MC_ALLOC_TMP (u8, akcount, fiber->pool);
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
@@ -4661,7 +4688,7 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_OP ops[kcount];
+		struct MC_OP* ops = MC_ALLOC_TMP (struct MC_OP, kcount, fiber->pool);
 		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
@@ -4680,11 +4707,11 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			}
 		}
 
-		const char* akeys[ocount];
+		const char** akeys = MC_ALLOC_TMP (const char*, ocount, fiber->pool);
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
 
-		struct MC_Object* nos[akcount];
+		struct MC_Object** nos = MC_ALLOC_TMP (struct MC_Object*, akcount, fiber->pool);
 		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct vbuf bno;
@@ -4693,7 +4720,7 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 									 ops[i].version + 1, _param->bytes, _param->data);
 		}
 
-		u8 results[akcount];
+		u8* results = MC_ALLOC_TMP (u8, akcount, fiber->pool);
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
@@ -4736,7 +4763,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_Object* oos[kcount];
+		struct MC_Object** oos = MC_ALLOC_TMP (struct MC_Object*, kcount, fiber->pool);
 		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
@@ -4751,7 +4778,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 			CHECK_VLEN (oos[i]->vlen + _param->bytes);
 		}
 
-		struct vbuf values[ocount];
+		struct vbuf* values = MC_ALLOC_TMP (struct vbuf, ocount, fiber->pool);
 		for (u16 i = 0; i < ocount; ++i)
 		{
 			vbuf_rwpool (&values[i], fiber->pool);
@@ -4768,7 +4795,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 			}
 		}
 
-		struct MC_Object* nos[ocount];
+		struct MC_Object** nos = MC_ALLOC_TMP (struct MC_Object*, ocount, fiber->pool);
 		for (u16 i = 0; i < ocount; ++i)
 		{
 			struct vbuf bno;
@@ -4777,7 +4804,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 									 oos[i]->version + 1, vbuf_len (&values[i]), values[i].ptr);
 		}
 
-		u8 results[ocount];
+		u8* results = MC_ALLOC_TMP (u8, ocount, fiber->pool);
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
@@ -4819,7 +4846,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_Object* oos[kcount];
+		struct MC_Object** oos = MC_ALLOC_TMP (struct MC_Object*, kcount, fiber->pool);
 		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
@@ -4838,7 +4865,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 			}
 		}
 
-		struct vbuf values[ocount];
+		struct vbuf* values = MC_ALLOC_TMP (struct vbuf, ocount, fiber->pool);
 		for (u16 i = 0; i < ocount; ++i)
 		{
 			vbuf_rwpool (&values[i], fiber->pool);
@@ -4877,7 +4904,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 			vbuf_printf (&values[i], "%"PRIu64, value);
 		}
 
-		struct MC_Object* nos[ocount];
+		struct MC_Object** nos = MC_ALLOC_TMP (struct MC_Object*, ocount, fiber->pool);
 		for (u16 i = 0; i < ocount; ++i)
 		{
 			struct vbuf bno;
@@ -4886,7 +4913,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 									 oos[i]->version + 1, vbuf_len (&values[i]), values[i].ptr);
 		}
 
-		u8 results[ocount];
+		u8* results = MC_ALLOC_TMP (u8, ocount, fiber->pool);
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
@@ -4929,7 +4956,7 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_Object* oos[kcount];
+		struct MC_Object** oos = MC_ALLOC_TMP (struct MC_Object*, kcount, fiber->pool);
 		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
@@ -4942,7 +4969,7 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 			}
 		}
 
-		struct MC_Object* nos[ocount];
+		struct MC_Object** nos = MC_ALLOC_TMP (struct MC_Object*, ocount, fiber->pool);
 		for (u16 i = 0; i < ocount; ++i)
 		{
 			struct vbuf bno;
@@ -4951,7 +4978,7 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 									 oos[i]->version + 1, oos[i]->vlen, mc_o_val (oos[i]));
 		}
 
-		u8 results[ocount];
+		u8* results = MC_ALLOC_TMP (u8, ocount, fiber->pool);
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
@@ -4993,7 +5020,7 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_OP ops[kcount];
+		struct MC_OP* ops = MC_ALLOC_TMP (struct MC_OP, kcount, fiber->pool);
 		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
@@ -5006,11 +5033,11 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			}
 		}
 
-		const char* akeys[ocount];
+		const char** akeys = MC_ALLOC_TMP (const char*, ocount, fiber->pool);
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
 
-		struct MC_Object* nos[akcount];
+		struct MC_Object** nos = MC_ALLOC_TMP (struct MC_Object*, akcount, fiber->pool);
 		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct vbuf bno;
@@ -5019,7 +5046,7 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 									 ops[i].exptime, ops[i].version + 1, 0, NULL);
 		}
 
-		u8 results[akcount];
+		u8* results = MC_ALLOC_TMP (u8, akcount, fiber->pool);
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
@@ -5061,7 +5088,7 @@ memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be greater than 0)",
 							  kcount);
 
-		struct MC_Object* oos[kcount];
+		struct MC_Object** oos = MC_ALLOC_TMP (struct MC_Object*, kcount, fiber->pool);
 		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
@@ -5105,11 +5132,11 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be greater than 0)",
 							  kcount);
 
-		struct MC_Object* oos[kcount];
+		struct MC_Object** oos = MC_ALLOC_TMP (struct MC_Object*, kcount, fiber->pool);
 		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
-		struct MC_Object* nos[ocount];
+		struct MC_Object** nos = MC_ALLOC_TMP (struct MC_Object*, ocount, fiber->pool);
 		for (u16 i = 0; i < ocount; ++i)
 		{
 			nos[i] = NULL;
@@ -5123,7 +5150,7 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 			}
 		}
 
-		u8 results[ocount];
+		u8* results = MC_ALLOC_TMP (u8, ocount, fiber->pool);
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
@@ -5296,7 +5323,7 @@ memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param, stru
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be greater than 0)",
 								  kcount);
 
-			struct MC_Object* oos[kcount];
+			struct MC_Object** oos = MC_ALLOC_TMP (struct MC_Object*, kcount, fiber->pool);
 			u16 ocount = memcached_gets_local (_param->sid, keys, oos);
 			assert (ocount == kcount);
 
