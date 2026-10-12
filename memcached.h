@@ -178,7 +178,7 @@ void memcached_statsAddRead (const struct MC_Config* _config, u64 _bytes);
 void memcached_statsAddWritten (const struct MC_Config* _config, u64 _bytes);
 
 /**
- * @brief Записать данные вы выходной буфер с подсчётом статистики
+ * @brief Записать данные в выходной буфер с подсчётом статистики
  *
  * Всегда копируем данные в буфер ради возможности слияния нескольких
  * векторов в один и безопасности.
