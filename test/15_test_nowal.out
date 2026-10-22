@@ -96,7 +96,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x202 reason:no such shard at:mod/box/box.m[97]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x202 reason:no such shard at:mod/box/box.m[...]
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверяем, что с отключённым журналом сервер может сохранять снапшоты !

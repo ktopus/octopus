@@ -34,7 +34,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly at:mod/box/op.m[1818]
+---/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly at:mod/box/op.m[...]
 
 !!!!!!!!!!!!!!!!!!!!!!
 ! Master environment !

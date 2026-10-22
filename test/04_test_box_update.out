@@ -129,6 +129,6 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:update of field beyond tuple cardinality at:mod/box/op.m[1197]
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x3802 reason:duplicate key value violates unique primary index 0:GenHash at:mod/box/op.m[517]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:update of field beyond tuple cardinality at:mod/box/op.m[...]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x3802 reason:duplicate key value violates unique primary index 0:GenHash at:mod/box/op.m[...]
 
