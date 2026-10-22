@@ -71,6 +71,9 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 	assert (_len == sizeof (i8));
 	assert ((_source == SHARD_ROW_LOCAL) || (_source == SHARD_ROW_REMOTE));
 
+	//
+	// Проверяем валидность нового состояния
+	//
 	i8 state = *(const i8*)_data;
 	switch (state)
 	{
@@ -83,6 +86,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 		case SHARD_STATE_LOCAL_XLOG_D:
 		case SHARD_STATE_REMOTE_SNAP_D:
 		case SHARD_STATE_REMOTE_XLOG_D:
+		case SHARD_STATE_DETACHED_D:
 			break;
 
 		case SHARD_STATE_RETRY_LATER_D:
@@ -92,6 +96,31 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 		default:
 			assert ("unknown state" && false);
 			return;
+	}
+
+	//
+	// Проверяем валидность переходов
+	//
+	switch (m_state)
+	{
+		//
+		// Переход из отсоединённого состояния в любое другое заблокирован
+		//
+		case SHARD_STATE_DETACHED_D:
+			assert (state == SHARD_STATE_DETACHED_D);
+			break;
+
+		//
+		// Из невалидных состояний можно перейти только в отсоединённое
+		//
+		case SHARD_STATE_INVALID_D:
+		case SHARD_STATE_INVALID_RUN_CRC_D:
+		case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
+			assert (state == SHARD_STATE_DETACHED_D);
+			break;
+
+		default:
+			break;
 	}
 
 	//
@@ -125,6 +154,12 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 -(id)
 free
 {
+	//
+	// Проверяем что при удалении объект состояния находится в корректном
+	// статусе
+	//
+	assert (m_state == SHARD_STATE_DETACHED_D);
+
 	return [super free];
 }
 
