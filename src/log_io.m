@@ -998,6 +998,10 @@ shard_state_a (i8 _state)
 		return "INVALID (WLOG MISMATCH)";
 	if (_state == SHARD_STATE_INVALID_D)
 		return "INVALID";
+	if (_state == SHARD_STATE_DETACHED_D)
+		return "DETACHED";
+	if (_state == SHARD_STATE_RETRY_LATER_D)
+		return "RETRY LATER";
 	return "UNKNOWN";
 }
 
