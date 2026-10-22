@@ -1406,15 +1406,15 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 						   [self state]);
 
 				//
-				// При переводе шарда в начальное или невалидное состояние
+				// При переводе шарда в невалидное или отсоединённое состояние
 				// останавливаем длительную операцию
 				//
 				switch ([self state])
 				{
-					case SHARD_STATE_INITIAL_D:
 					case SHARD_STATE_INVALID_D:
 					case SHARD_STATE_INVALID_RUN_CRC_D:
 					case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
+					case SHARD_STATE_DETACHED_D:
 						if (long_op)
 							fiber_cancel (long_op);
 						break;
@@ -1945,10 +1945,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 free
 {
 	//
-	// Прерываем длительную операцию
+	// На момент free длительная операция должна быть остановлена
 	//
-	if (long_op)
-		fiber_cancel (long_op);
+	assert (!long_op);
 
 	//
 	// Запускаем вычистку таблиц из памяти в отдельной нити
