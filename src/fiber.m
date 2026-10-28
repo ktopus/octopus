@@ -1210,6 +1210,14 @@ fiber_cleanup_all (bool _force)
 				continue;
 
 			//
+			// Процесс-дампер: управление нитям не отдаётся,
+			// процесс завершается через _exit, транзакции здесь
+			// не нужны. Отвязываем нить, чтобы zombificate
+			// не падал на assert.
+			//
+			fb->txn = NULL;
+
+			//
 			// Переводим fiber в состояние zombie
 			//
 			fiber_zombificate (fb);
