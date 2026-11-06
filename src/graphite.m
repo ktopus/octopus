@@ -498,7 +498,7 @@ graphite_init ()
 	// префиксе начиная с имени хоста на '_' (без последней точки). За
 	// валидность custom_proc_title отвечает администратор
 	//
-	if (g_vbuf_pfx_len < (int)(sizeof (g_vbuf)/4))
+	if (g_vbuf_pfx_len < (int)(sizeof (g_vbuf)/2))
 	{
 		for (int i = strlen (g_pfx) + (cfg.custom_proc_title ? strlen (cfg.custom_proc_title) : 0);
 			 i < (g_vbuf_pfx_len - 1); ++i)
@@ -518,12 +518,19 @@ graphite_init ()
 		}
 	}
 	//
-	// Если префикс получился больше четверти размера буфера для метрики, то
+	// Если префикс получился больше половины размера буфера для метрики, то
 	// используем вместо него префикс g_pfx + pid, чтобы хоть как-то различать
-	// метрики отдельных инстансов
+	// метрики отдельных инстансов. В этом случае дерево метрик теряет уровни
+	// кластера, инстанса и сервера, а имя серии меняется при каждом перезапуске
+	// контейнера (pid), поэтому предупреждение должно позволять разобраться,
+	// не читая код: сколько получилось, сколько допустимо и что будет вместо.
 	//
 	else
 	{
+		say_warn ("%s: metric prefix is too long (%d, limit %d), "
+				  "metrics will be sent as %s<pid>.*", __func__,
+				  g_vbuf_pfx_len, (int)(sizeof (g_vbuf)/2), g_pfx);
+
 		g_vbuf_pfx_len = snprintf (g_vbuf, sizeof (g_vbuf) - 1, "%s.%d.",
 								   g_pfx, (int)getpid ());
 	}
