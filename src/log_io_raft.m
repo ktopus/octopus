@@ -7740,22 +7740,13 @@ force_leader:(ev_tstamp)_delay
 	assert (m_watch);
 
 	if (rcvr_mode () != RCVR_MODE_PRIMARY)
-	{
-		say_info ("%s: force leader ignored due to non-STANDBY mode", __func__);
-		return;
-	}
+		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "force leader ignored due to non-STANDBY mode");
+
 	if (fiber_flags (m_watch)&FIBER_FLAGS_VALUE)
-	{
-		say_info ("%s: force leader ignored due to watch fiber already triggered",
-				  __func__);
-		return;
-	}
+		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "force leader ignored due to watch fiber already triggered");
+
 	if (m_role != SHARD_ROLE_FOLLOWER)
-	{
-		say_info ("%s: force leader ignored due to watch fiber being in election",
-				  __func__);
-		return;
-	}
+		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "force leader ignored due to watch fiber being in election");
 
 	//
 	// Если задана задержка меньше чем BACKEND_MINTIME, то начинаем

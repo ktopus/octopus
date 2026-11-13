@@ -2285,6 +2285,11 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 				// Проверку на роль делаем, чтобы застраховаться от уже
 				// запущенных перевыборов. Хотя и вряд ли, но мало ли
 				//
+				// force_leader здесь может выбросить исключение. Ситуация
+				// маловероятная, исключение будет перехвачено выше по стеку
+				// и выведено в лог как ошибка. Принимаем этот вариант, чтобы
+				// видеть такие ситуации
+				//
 				if (([route->shard mode] == SHARD_MODE_RAFT) && ([route->shard role] == SHARD_ROLE_FOLLOWER))
 					[route->shard force_leader:0];
 			}
@@ -3474,8 +3479,8 @@ rcvr_shard_alter_follower_cb (struct net_wbuf* _wbuf, const struct iproto* _req,
 			// лидером
 			//
 			if ([[shard executor] state] != SHARD_STATE_VALID_D)
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not "
-														   "in valid state (state:%"PRIi8")",
+				iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "shard:%"PRIu16" is not "
+														  "in valid state (state:%"PRIi8")",
 								  sid, [[shard executor] state]);
 
 			//
@@ -3490,8 +3495,8 @@ rcvr_shard_alter_follower_cb (struct net_wbuf* _wbuf, const struct iproto* _req,
 			// смены лидера, то выполнить принудительную смену лидера нельзя
 			//
 			if (route->peer && !force)
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "leader of shard:%"PRIu16
-														   " is alive", sid);
+				iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "leader of shard:%"PRIu16
+														  " is alive", sid);
 
 			//
 			// Явно запускаем смену лидера с ожиданием в течении 2*nop_submit_delay,
