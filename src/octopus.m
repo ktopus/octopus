@@ -677,9 +677,9 @@ save_snapshot (void* _ev _unused_, int _events _unused_)
  * @brief Разослать всем инстансам сообщение о том, что данный инстанс
  *        больше не может быть лидером
  *
- * Функция синхронная, никакой функционал нитей не использует и может
- * вызываться из обработчиков сигналов. А так же может быть зарегистрирована
- * в качестве функции завершения программы через atexit.
+ * Функция синхронная и может вызываться из обработчиков сигналов. В процессе
+ * выполнения выполняет передачу управления другим нитям. Однако не выполняет
+ * никакого ожидания в процессе работы.
  */
 static void
 notify_nl2all (void)
@@ -687,7 +687,8 @@ notify_nl2all (void)
 	if (getpid () == master_pid)
 		rcvr_notify_forceall (MSG_PING_NL);
 	else
-		say_warn ("%s: not a main process", __func__);
+		say_warn ("%s: it is not a main process or it is beholder, no PING NL sent",
+				  __func__);
 }
 
 /**
@@ -725,6 +726,13 @@ static void
 sig_int (int _sig _unused_)
 {
 	say_info ("SIGINT or SIGTERM received, terminating");
+
+	//
+	// Если установлен флаг конфигурации и для данного процесса не запущен
+	// процесс бихолдера, то рассылаем уведомление MSG_PING_NL
+	//
+	if ((cfg.sigint_send_noleader != 0) && (beholder_is_run () == 0))
+		notify_nl2all ();
 
 #ifdef COVERAGE
 	__gcov_flush ();

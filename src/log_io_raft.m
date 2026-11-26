@@ -1619,6 +1619,7 @@ static void
 raft_deadline_tail_update (Raft* _self)
 {
 	assert (_self);
+	assert (_self->m_peers_count > 0);
 
 	int i = [_self peer_idx:cfg_hostname_id ()];
 	if (i < 0)
@@ -7738,6 +7739,7 @@ force_leader:(ev_tstamp)_delay
 {
 	assert (raft_is_inited (self));
 	assert (m_watch);
+	assert (m_peers_count > 0);
 
 	if (rcvr_mode () != RCVR_MODE_PRIMARY)
 		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "force leader ignored due to non-STANDBY mode");
@@ -7754,7 +7756,12 @@ force_leader:(ev_tstamp)_delay
 	// временной добавки
 	//
 	if (_delay < BACKEND_MINTIME)
-		_delay = m_deadline_tail;
+	{
+		int i = [self peer_idx:cfg_hostname_id ()];
+		if (i < 0)
+			i = self->m_peers_count;
+		_delay = (1.0/self->m_peers_count)*(i + 1);
+	}
 
 	//
 	// Копируем переданный параметр в пул памяти нити слежения за лидером
