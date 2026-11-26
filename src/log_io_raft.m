@@ -1619,12 +1619,15 @@ static void
 raft_deadline_tail_update (Raft* _self)
 {
 	assert (_self);
-	assert (_self->m_peers_count > 0);
 
-	int i = [_self peer_idx:cfg_hostname_id ()];
-	if (i < 0)
-		i = _self->m_peers_count;
-	_self->m_deadline_tail = (0.5*cfg.nop_hb_delay/_self->m_peers_count)*(i + 1);
+	_self->m_deadline_tail = 0.0;
+	if (_self->m_peers_count > 0)
+	{
+		int i = [_self peer_idx:cfg_hostname_id ()];
+		if (i < 0)
+			i = _self->m_peers_count;
+		_self->m_deadline_tail = (0.5*cfg.nop_hb_delay/_self->m_peers_count)*(i + 1);
+	}
 }
 
 /**
