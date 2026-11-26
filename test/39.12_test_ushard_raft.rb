@@ -97,9 +97,16 @@ $p01.env_eval do
 end
 
 #
+# Ждём секунду до быстрых превыборов
+#
+sleep 1
+
+#
 # Теперь надо дождаться, когда один из фолловеров станет лидером
 #
 new_leader = wait_for "wait for a leader election" do
+	puts 'check for a leader election'
+
 	p02_role = shard_role 0, P02_ADMIN_PORT, 1
 	p03_role = shard_role 0, P03_ADMIN_PORT, 1
 

@@ -54,7 +54,14 @@ class P01Env < RunEnvBoxLUA
 	end
 
 	def config
-		super(false, "p01")
+		cfg = super(false, "p01")
+
+		#
+		# Выставляем sigint_send_noleader для быстрых перевыборов в режиме RAFT
+		#
+		cfg << <<~EOD
+			sigint_send_noleader = 1
+		EOD
 	end
 end
 
@@ -79,7 +86,14 @@ class P02Env < RunEnvBoxLUA
 	end
 
 	def config
-		super(false, "p02")
+		cfg = super(false, "p02")
+
+		#
+		# Выставляем sigint_send_noleader для быстрых перевыборов в режиме RAFT
+		#
+		cfg << <<~EOD
+			sigint_send_noleader = 1
+		EOD
 	end
 end
 
@@ -104,7 +118,14 @@ class P03Env < RunEnvBoxLUA
 	end
 
 	def config
-		super(false, "p03")
+		cfg = super(false, "p03")
+
+		#
+		# Выставляем sigint_send_noleader для быстрых перевыборов в режиме RAFT
+		#
+		cfg << <<~EOD
+			sigint_send_noleader = 1
+		EOD
 	end
 end
 
