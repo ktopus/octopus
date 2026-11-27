@@ -5975,6 +5975,24 @@ memcached_config_reload (const char* _name)
 			bool query_all   = onlineconf_getb (_name, VBUF_PRINTF (&keyname, "%.*s.query_all", namelen, name), false);
 
 			//
+			// Проверяем простой случай ошибки админа: список дополнительных
+			// шардов, с которых будут переноситься данные, есть, а query_all
+			// не установлен. Устанавливаем принудительно и предупреждаем об
+			// ошибке конфигурации
+			//
+			// Здесь защита только для случая уменьшения количества шардов.
+			// Защиты при увеличении количества шардов или изменении алгоритма
+			// шардирования без изменения количества шардов здесь нет
+			//
+			if ((externs_n > 0) && !query_all)
+			{
+				say_warn ("%s: %s.%.*s.externs set without %s.%.*s.query_all, "
+						  "force it to true", __func__, _name, namelen, name,
+						  _name, namelen, name);
+				query_all = true;
+			}
+
+			//
 			// Создаём конфигурацию
 			//
 			mconfigs[mconfigs_n++] = memcached_config_new (addr.ptr, name, namelen, climit, wlimit, ptype, hashing,
