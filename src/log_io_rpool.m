@@ -238,7 +238,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source;
 				//
 				// Проверяем конфигурацию шарда из записи
 				//
-				struct ShardOp* sop = sop_validate (row->len, row->data);
+				struct ShardOp* sop = sop_validate (row->len, row->data, 0);
 				if (!sop || (sop->peers_crc != 0))
 				{
 					if (row->tag == (shard_create|TAG_TYPE_SNAP))

@@ -626,7 +626,7 @@ sop_alloc (u8 _type, u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u64 _sterm,
 		}
 	}
 
-	assert (sop_validate (sop_size (sop), sop));
+	assert (sop_validate (sop_size (sop), sop, 0));
 	return sop;
 }
 
@@ -647,7 +647,7 @@ sop_dup (const struct ShardOp* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 	// Исходная конфирурация должна быть валидной, но без проверки
 	// идентификаторов
 	//
-	assert (sop_validate (sop_size (_sop), _sop));
+	assert (sop_validate (sop_size (_sop), _sop, 0));
 
 	//
 	// Самый простой случай совпадения контрольных сумм
@@ -709,8 +709,12 @@ sop_dup (const struct ShardOp* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 }
 
 struct ShardOp*
-sop_validate (u32 _len, const void* _data)
+sop_validate (u32 _len, const void* _data, int _extended)
 {
+	assert (_len > 0);
+	assert (_data);
+	assert (_extended >= 0);
+
 	struct ShardOp* sop = NULL;
 	@try
 	{
@@ -725,7 +729,7 @@ sop_validate (u32 _len, const void* _data)
 		//
 		// Валидируем размер дополнительных данных
 		//
-		if ((int)sop->data_len != vbuf_len (&sop_data))
+		if (((int)sop->data_len + _extended) != vbuf_len (&sop_data))
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "expected data len:%"PRIu32", got data len:%i",
 							  sop->data_len, vbuf_len (&sop_data));
 
@@ -805,6 +809,15 @@ sop_validate (u32 _len, const void* _data)
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong peer id:%"PRIu8, peer);
 			}
 		}
+
+		//
+		// Валидируем остаток буфера, так как в сообщении может быть записан
+		// корректный размер SOP, но при этом реальная структура может быть
+		// нарушена
+		//
+		if (vbuf_len (&sop_data) != _extended)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "expected extended:%i, got:%i",
+							  _extended, vbuf_len (&sop_data));
 	}
 	@catch (IProtoError* e)
 	{
@@ -1182,7 +1195,7 @@ print_row (struct vbuf* _out, const struct row_v14* _row,
 		case shard_create|TAG_TYPE_XLOG:
 		case shard_alter|TAG_TYPE_XLOG:
 		{
-			struct ShardOp* sop = sop_validate (vbuf_len (&row_data), row_data.ptr);
+			struct ShardOp* sop = sop_validate (vbuf_len (&row_data), row_data.ptr, 0);
 			if (!sop)
 			{
 				vbuf_append_lit (_out, "sop:!!!INVALID!!!");

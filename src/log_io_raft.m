@@ -3456,7 +3456,7 @@ raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _
 				//
 				// Проверяем валидность заданной конфигурации
 				//
-				struct ShardOp* sop = sop_validate (_len, _data);
+				struct ShardOp* sop = sop_validate (_len, _data, 0);
 				if (!sop)
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "invalid sop");
 				//
@@ -3488,7 +3488,7 @@ raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _
 				//
 				// Проверяем валидность заданной конфигурации
 				//
-				struct ShardOp* sop = sop_validate (_len, _data);
+				struct ShardOp* sop = sop_validate (_len, _data, 0);
 				if (!sop)
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "invalid sop");
 				//

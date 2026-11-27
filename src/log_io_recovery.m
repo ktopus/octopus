@@ -1574,7 +1574,7 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 	// Валидность с точки зрения текущей конфигурации должна быть проверена
 	// при вызове
 	//
-	assert (sop_validate (sop_size (_sop), _sop));
+	assert (sop_validate (sop_size (_sop), _sop, 0));
 
 	//
 	// Если конфигурация шарда задана в формате, зависящем от конфигурации
@@ -1839,6 +1839,11 @@ rcvr_notify_force (u16 _sid, u16 _msg)
 		// компактнее они будут, тем лучше
 		//
 		struct ShardOp* sop = [shard sop:cfg_peers_crc ()];
+		//
+		// Присоединяем число голосов. Если udp_extended равно 0, то в
+		// notify данное поле будет проигнорировано
+		//
+		u8 votes = rcvr_leader_votes (_sid, -1);
 
 		//
 		// Формируем и отправляем @a iproto сообщение
@@ -1853,10 +1858,11 @@ rcvr_notify_force (u16 _sid, u16 _msg)
 		//
 		struct iproto header = {.msg_code = _msg,
 								.shard_id = [shard id],
-								.data_len = sop_size (sop)};
+								.data_len = sop_size (sop) + cfg.udp_extended};
 		struct iovec iov[] =
 		{
-			{ sop, header.data_len }
+			{ sop   , sop_size (sop)   },
+			{ &votes, cfg.udp_extended }
 		};
 		notify (&header, iov, nelem (iov));
 	}
@@ -2014,9 +2020,16 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 	struct Route* route = &g_shards[_msg->shard_id];
 
 	//
-	// Присланная конфигурация шарда
+	// Присланная конфигурация шарда и дополнительные данные
 	//
-	struct ShardOp* sop = sop_validate (_msg->data_len, _msg->data);
+	// Инстансы с разными значениями cfg.udp_extended здесь не сойдутся и
+	// это ожидаемо. Обновление версии рассылаемых UDP-сообщений предполагается
+	// в два этапа: обновлени и перезагрузка на старой конфигурации и потом
+	// перезагрузка новой конфигурации во все инстансы. Это гораздо быстрее
+	// и расхождение будет не на долго и только при рассылке и приёме UDP
+	// сообщений, что для работы не критично
+	//
+	struct ShardOp* sop = sop_validate (_msg->data_len, _msg->data, cfg.udp_extended);
 	if (sop)
 	{
 		//
@@ -2103,10 +2116,16 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		if ((_msg->msg_code == MSG_PING) && (peers_count > 0))
 		{
 			//
-			// Ставим отметку прихода сообщения от лидера
+			// Ставим отметку прихода сообщения от лидера и число голосов
+			//
+			// rcvr_leader_votes не используем, так как на route уже есть
+			// указатель и так проще. Проверку udp_extended проверяем только
+			// на >0, так как реальный размер уже проверен при загрузке
+			// конфигурации
 			//
 			route->peer         = peers[0];
 			route->leader_alive = ev_now ();
+			route->votes        = (cfg.udp_extended > 0) ? (_msg->data + sop_size (_msg->data))[0] : 0;
 
 			//
 			// Если ещё не включена, то запускаем статистику проксирования
@@ -4640,6 +4659,15 @@ rcvr_config_check (struct octopus_cfg* _new)
 	if (_new->nop_hb_delay/4 < _new->nop_submit_delay)
 	{
 		say_error ("%s: nop_submit_delay must be less than nop_hb_delay/4", __func__);
+		++errors;
+	}
+
+	//
+	// Проверяем udp_extended
+	//
+	if ((_new->udp_extended != 0) && (_new->udp_extended != 1))
+	{
+		say_error ("%s: udp_extended must be 0 or 1", __func__);
 		++errors;
 	}
 

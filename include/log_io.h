@@ -1067,7 +1067,7 @@ struct ShardOp* sop_dup (const struct ShardOp* _sop, u32 _peers_crc, struct pall
  * Для универсального формата конфигурации проверяется только сама конфигурация
  * без проверки её соответствия внутренней конфигурации инстанса.
  */
-struct ShardOp* sop_validate (u32 _len, const void *_data);
+struct ShardOp* sop_validate (u32 _len, const void *_data, int _extended);
 
 /**
  * @brief Размер имени модуля в конфигурации вместе с завершающим '\0'
