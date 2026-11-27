@@ -1274,6 +1274,39 @@ rcvr_shard_info (struct vbuf* _out)
 }
 
 /**
+ * @brief Расчёт ранга инстанса на основе рангов шардов
+ */
+static double
+rcvr_rank ()
+{
+	//
+	// Изначально ранг равен RESERVED
+	//
+	double rank = 100;
+
+	//
+	// Ранг равен либо PREFAIL если хоть один шард в PREFAIL, либо
+	// минимальный ранг из всех шардов (либо RESERVED либо FAILING)
+	//
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+	{
+		if (g_shards[i].shard)
+		{
+			double r = [g_shards[i].shard rank];
+			if (r == 1.0) // PREFAIL
+			{
+				rank = 1.0;
+				break;
+			}
+
+			rank = MIN (rank, r);
+		}
+	}
+
+	return rank;
+}
+
+/**
  * @brief Базовая информация по инстансу
  */
 static void
@@ -1338,6 +1371,7 @@ rcvr_info_brief (struct vbuf* _out)
 	vbuf_printf (_out, "%ssnapshot: %"PRIu64       CRLF, ind, g_snapshot_lsn);
 	vbuf_printf (_out, "%snop_hb_delay: %.3f"      CRLF, ind, cfg.nop_hb_delay);
 	vbuf_printf (_out, "%snop_hb_treshold: %.3f"   CRLF, ind, cfg.nop_hb_treshold);
+	vbuf_printf (_out, "%srank: %.3f"              CRLF, ind, rcvr_rank ());
 }
 
 /**
@@ -2086,7 +2120,7 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		//
 		if ((peers_count > 0) && (peers[0] == cfg_hostname_id ()))
 		{
-			say_error ("%s shard:%"PRIu16"skip notify to self", __func__,
+			say_error ("%s shard:%"PRIu16" skip notify to self", __func__,
 					   _msg->shard_id);
 			return;
 		}
@@ -2116,6 +2150,20 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		if ((_msg->msg_code == MSG_PING) && (peers_count > 0))
 		{
 			//
+			// Проверяем голоса, которые прислал лидер. Если он выходит за
+			// ограничение, то это багованый пакет, признак обнуляем, но
+			// обработку продолжаем, так как сама конфигурация проверена
+			// и валидна
+			//
+			u8 votes = (cfg.udp_extended > 0) ? (_msg->data + sop_size (_msg->data))[0] : 0;
+			if (votes > peers_count)
+			{
+				say_warn ("%s shard:%"PRIu16" notify with wrong votes:%"PRIu8
+						  ", ignore them", __func__, _msg->shard_id, votes);
+				votes = 0;
+			}
+
+			//
 			// Ставим отметку прихода сообщения от лидера и число голосов
 			//
 			// rcvr_leader_votes не используем, так как на route уже есть
@@ -2125,7 +2173,7 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 			//
 			route->peer         = peers[0];
 			route->leader_alive = ev_now ();
-			route->votes        = (cfg.udp_extended > 0) ? (_msg->data + sop_size (_msg->data))[0] : 0;
+			route->votes        = votes;
 
 			//
 			// Если ещё не включена, то запускаем статистику проксирования

@@ -406,6 +406,7 @@ typedef TAILQ_HEAD(log_queue, log_entry) log_queue;
 	-(struct ShardOp*) sop:(u32)_peers_crc;
 	-(u16) committed:(ev_tstamp*)_tm;
 	-(int) availability;
+	-(double) rank;
 	-(u64) submit:(u16)_tag len:(u32)_len data:(const void*)_data;
 	-(u64) submit_sop:(struct ShardOp*)_sop;
 	-(void) force_follower;
