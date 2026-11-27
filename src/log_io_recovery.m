@@ -1286,6 +1286,7 @@ rcvr_rank ()
 
 	//
 	// Ранг равен либо PREFAIL если хоть один шард в PREFAIL, либо
+	// равен UNAVAILABLE если хоть один шард в UNAVAILABLE, либо
 	// минимальный ранг из всех шардов (либо RESERVED либо FAILING)
 	//
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
@@ -1293,9 +1294,9 @@ rcvr_rank ()
 		if (g_shards[i].shard)
 		{
 			double r = [g_shards[i].shard rank];
-			if (r == 1.0) // PREFAIL
+			if ((r == 0.0) || (r == 1.0)) // UNAVAILABLE или PREFAIL
 			{
-				rank = 1.0;
+				rank = r;
 				break;
 			}
 
