@@ -38,6 +38,11 @@
 # include <gelf.h>
 #endif
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
+#include <dlfcn.h>
+
 extern ev_io keepalive_ev;
 extern int keepalive_pipe[2];
 
@@ -371,6 +376,11 @@ load_symbols (const char* _name)
 
 	symbols = xmalloc (symbol_count*sizeof (struct symbol));
 
+	Dl_info info;
+	uintptr_t base = 0;
+	if (dladdr ((void*)load_symbols, &info))
+		base = (uintptr_t)info.dli_fbase;
+
 	scn = NULL;
 	while ((scn = elf_nextscn (elf, scn)) != NULL)
 	{
@@ -393,18 +403,8 @@ load_symbols (const char* _name)
 
 				char* name = elf_strptr (elf, shdr.sh_link, sym.st_name);
 				symbols[j].name = strdup (name);
-				symbols[j].addr = (void*)(uintptr_t)sym.st_value;
-				symbols[j].end = (void*)(uintptr_t)sym.st_value + sym.st_size;
-
-				//
-				// FIXME: адрес в таблице символов существенно меньше, чем
-				//        адрес, который передаётся в print_frame. Из-за этого
-				//        не получается найти в какой функции произошла ошибка.
-				//        Такое ощущение, что здесь запоминается относительный
-				//        адрес, а в print_frame передаётся абсолютный
-				//
-				// say_info ("%s: addr = %p end = %p, name = %s", __func__,
-				// 		  symbols[j].addr, symbols[j].end, symbols[j].name);
+				symbols[j].addr = (void*)(base + (uintptr_t)sym.st_value);
+				symbols[j].end = (void*)(base + (uintptr_t)sym.st_value + sym.st_size);
 				++j;
 			}
 		}
