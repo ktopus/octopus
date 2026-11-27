@@ -1280,31 +1280,36 @@ static double
 rcvr_rank ()
 {
 	//
-	// Изначально ранг равен RESERVED
+	// Начальные ранги без остановки инстанса (rank0) и
+	// с остановкой инстанса (rank1). Считаем их раздельно
+	// по всем шардам
 	//
-	double rank = 100;
-
-	//
-	// Ранг равен либо PREFAIL если хоть один шард в PREFAIL, либо
-	// равен UNAVAILABLE если хоть один шард в UNAVAILABLE, либо
-	// минимальный ранг из всех шардов (либо RESERVED либо FAILING)
-	//
+	double rank0 = 100.0;
+	double rank1 = 100.0;
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		if (g_shards[i].shard)
 		{
 			double r = [g_shards[i].shard rank];
-			if ((r == 0.0) || (r == 1.0)) // UNAVAILABLE или PREFAIL
-			{
-				rank = r;
-				break;
-			}
 
-			rank = MIN (rank, r);
+			//
+			// Собираем ранги для двух вариантов ранга инстанса - без
+			// разрешения остановки и с разрешением как минимальный
+			// ранг в своём классе. То есть UNAVAILABLE имеет приоритет
+			// перед PREFAIL, а FAILING перед RESERVED
+			//
+			if ((r == 0.0) || (r == 1.0))
+				rank0 = MIN (rank0, r);
+			else
+				rank1 = MIN (rank1, r);
 		}
 	}
 
-	return rank;
+	//
+	// Возвращаем ранг с остановкой инстанса только если ни один
+	// из шардов не имеет ранга без остановки инстанса
+	//
+	return (rank0 < 100.0) ? rank0 : rank1;
 }
 
 /**
