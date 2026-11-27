@@ -327,68 +327,74 @@ compare_symbol(const void *_a, const void *_b)
 }
 
 void
-load_symbols(const char *name)
+load_symbols (const char* _name)
 {
-	Elf *elf;
-	GElf_Shdr shdr;
-	GElf_Sym sym;
-	Elf_Scn *scn;
-	Elf_Data *data;
-	int fd, j = 0;
+	elf_version (EV_CURRENT);
 
-	elf_version(EV_CURRENT);
-
-	if ((fd = open(name, O_RDONLY)) < 0) {
-		say_syserror("load_symbols, open: %s", name);
+	int fd = -1;
+	if ((fd = open (_name, O_RDONLY)) < 0)
+	{
+		say_syserror ("load_symbols, open: %s", _name);
 		return;
 	}
 
-	if ((elf = elf_begin(fd, ELF_C_READ, NULL)) == NULL) {
-		say_error("elf_begin: %s", elf_errmsg(-1));
+	Elf* elf = NULL;
+	if ((elf = elf_begin (fd, ELF_C_READ, NULL)) == NULL)
+	{
+		say_error ("elf_begin: %s", elf_errmsg (-1));
 		goto cleanup;
 	}
 
-	scn = NULL;
-	while ((scn = elf_nextscn(elf, scn)) != NULL) {
-		gelf_getshdr(scn, &shdr);
+	Elf_Scn* scn = NULL;
+	while ((scn = elf_nextscn (elf, scn)) != NULL)
+	{
+		GElf_Shdr shdr;
+		gelf_getshdr (scn, &shdr);
 		if (shdr.sh_type != SHT_SYMTAB)
 			continue;
 
-		data = NULL;
-		while ((data = elf_getdata(scn, data)) != NULL) {
-			int count = shdr.sh_size / shdr.sh_entsize;
-			for (int i = 0; i < count; i++) {
-				gelf_getsym(data, i, &sym);
-				if (GELF_ST_TYPE(sym.st_info) != STT_FUNC ||
-				    sym.st_value == 0)
+		Elf_Data* data = NULL;
+		while ((data = elf_getdata (scn, data)) != NULL)
+		{
+			int count = shdr.sh_size/shdr.sh_entsize;
+			for (int i = 0; i < count; ++i)
+			{
+				GElf_Sym sym;
+				gelf_getsym (data, i, &sym);
+				if ((GELF_ST_TYPE (sym.st_info) != STT_FUNC) || (sym.st_value == 0))
 					continue;
 
-				symbol_count++;
+				++symbol_count;
 			}
 		}
 	}
 
-	symbols = xmalloc(symbol_count * sizeof(struct symbol));
+	symbols = xmalloc (symbol_count*sizeof (struct symbol));
 
 	scn = NULL;
-	while ((scn = elf_nextscn(elf, scn)) != NULL) {
-		gelf_getshdr(scn, &shdr);
+	while ((scn = elf_nextscn (elf, scn)) != NULL)
+	{
+		GElf_Shdr shdr;
+		gelf_getshdr (scn, &shdr);
 		if (shdr.sh_type != SHT_SYMTAB)
 			continue;
 
-		data = NULL;
-		while ((data = elf_getdata(scn, data)) != NULL) {
-			int count = shdr.sh_size / shdr.sh_entsize;
-			for (int i = 0; i < count; i++) {
-				gelf_getsym(data, i, &sym);
-				if (GELF_ST_TYPE(sym.st_info) != STT_FUNC ||
-				    sym.st_value == 0)
+		int j = 0;
+		Elf_Data* data = NULL;
+		while ((data = elf_getdata (scn, data)) != NULL)
+		{
+			int count = shdr.sh_size/shdr.sh_entsize;
+			for (int i = 0; i < count; ++i)
+			{
+				GElf_Sym sym;
+				gelf_getsym (data, i, &sym);
+				if ((GELF_ST_TYPE (sym.st_info) != STT_FUNC) || sym.st_value == 0)
 					continue;
 
-				char *name = elf_strptr(elf, shdr.sh_link, sym.st_name);
-				symbols[j].name = strdup(name);
-				symbols[j].addr = (void *)(uintptr_t)sym.st_value;
-				symbols[j].end = (void *)(uintptr_t)sym.st_value + sym.st_size;
+				char* name = elf_strptr (elf, shdr.sh_link, sym.st_name);
+				symbols[j].name = strdup (name);
+				symbols[j].addr = (void*)(uintptr_t)sym.st_value;
+				symbols[j].end = (void*)(uintptr_t)sym.st_value + sym.st_size;
 
 				//
 				// FIXME: адрес в таблице символов существенно меньше, чем
@@ -399,20 +405,20 @@ load_symbols(const char *name)
 				//
 				// say_info ("%s: addr = %p end = %p, name = %s", __func__,
 				// 		  symbols[j].addr, symbols[j].end, symbols[j].name);
-				j++;
+				++j;
 			}
 		}
 	}
 
-	qsort(symbols, symbol_count, sizeof(struct symbol), compare_symbol);
-
+	qsort (symbols, symbol_count, sizeof (struct symbol), compare_symbol);
 	if (symbol_count == 0)
 		say_warn ("%s: no symbols were loaded", __func__);
 
 cleanup:
 	if (elf)
-		elf_end(elf);
-	close(fd);
+		elf_end (elf);
+	if (fd < 0)
+		close (fd);
 }
 
 static int
