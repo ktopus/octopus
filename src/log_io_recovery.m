@@ -126,6 +126,14 @@ struct Route
 	ev_tstamp leader_alive;
 
 	/**
+	 * @brief Актуальное число голосов, собранных лидером
+	 *
+	 * Присылается число голосов, собранных для последней закоммиченной записи
+	 * на лидере на момент отправки UDP-сообщения.
+	 */
+	u8 votes;
+
+	/**
 	 * @brief Набор соединений для очередей PRIMARY/SECONDARY/TERTIARY
 	 *
 	 * ВНИМАНИЕ!!! код очереди является индексом в данном массиве.
@@ -994,7 +1002,6 @@ u8
 rcvr_leader_id (u16 _sid)
 {
 	assert (_sid < MAX_SHARDS);
-
 	return g_shards[_sid].peer;
 }
 
@@ -1003,6 +1010,18 @@ rcvr_leader_alive (u16 _sid)
 {
 	assert (_sid < MAX_SHARDS);
 	return g_shards[_sid].leader_alive;
+}
+
+u8
+rcvr_leader_votes (u16 _sid, u8 _votes)
+{
+	assert (_sid < MAX_SHARDS);
+	assert (MAX_SHARD_PEERS < ((u8)-1));
+
+	u8 votes = g_shards[_sid].votes;
+	if (_votes <= MAX_SHARD_PEERS)
+		g_shards[_sid].votes = _votes;
+	return votes;
 }
 
 net_egress_iproto*
@@ -1049,6 +1068,7 @@ rcvr_leader_close (u16 _sid)
 
 	route->peer         = 0;
 	route->leader_alive = ev_now ();
+	route->votes        = 0;
 
 	if (route->proxy_statbase > -1)
 		stat_unregister (route->proxy_statbase);
