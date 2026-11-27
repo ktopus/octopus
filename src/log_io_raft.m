@@ -4314,8 +4314,11 @@ raft_append (Raft* _self, u8 _flags, u64 _scn, u64 _prev_term, u64 _ssn,
  * другим fibers. А здесь уже нас порядок возврата нам управления не сильно
  * волнует, так как для этого случая у нас уже есть механизм реакции на
  * изменение порядка по "завершению".
+ *
+ * @return число голосов, которые подтвердили запись. Если запись не
+ *         подтверждена, то возвращается 0
  */
-static bool
+static int
 raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 {
 	assert (_self);
@@ -4339,7 +4342,7 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 	// ещё нет. Если это не удалось, то и кворум собирать бессмысленно
 	//
 	if (!raft_log_entry_persist (_self, _le, false))
-		return false;
+		return 0;
 
 	//
 	// Здесь запись обязательно должна быть успешно сохранена в журнале или
@@ -4446,7 +4449,7 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 	//        в фолловера. Однако пока так не делаем и учитываем здесь только
 	//        ошибки сохранения но не таймауты
 	//
-	return (quorum <= votes) && raft_log_entry_persist (_self, _le, true);
+	return ((quorum <= votes) && raft_log_entry_persist (_self, _le, true)) ? votes : 0;
 }
 
 /**
@@ -4454,8 +4457,10 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
  *
  * @note Данная функция вызывается только на лидере или кандидате (на кандидате
  *       для подтверждения новой конфигурации).
+ *
+ * @return число голосов, подтвердивших запись или 0 если запись не подтверждена
  */
-static bool
+static int
 raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 {
 	assert (_self);
@@ -4464,10 +4469,15 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	assert (_self->m_committed);
 
 	//
+	// Число голосов, которые подтвердили запись
+	//
+	int votes = raft_log_entry_store (_self, _le, _new_term);
+
+	//
 	// Если запись удалось сохранить на заданном минимально необходимом числе
 	// инстансов шарда
 	//
-	if (raft_log_entry_store (_self, _le, _new_term))
+	if (votes > 0)
 	{
 		//
 		// Если запись является самоподтверждаемой, то ничего больше писать не
@@ -4521,7 +4531,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 			// Запускаем подтверждение всех записей до текущей включительно
 			//
 			raft_log_commit_to (_self, _le->ssn);
-			return true;
+			return votes;
 		}
 	}
 
@@ -4549,7 +4559,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 		// если уже есть запись, для которой будет вызвана данная функция.
 		// Маленькая, но экономия
 		//
-		return true;
+		return votes;
 	}
 
 	//
@@ -4569,7 +4579,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 				  "remove it", __func__, _self->m_id, _le->ssn);
 
 		raft_log_entry_remove (_self, _le, LOG_ENTRY_TAIL);
-		return false;
+		return 0;
 	}
 
 	//
@@ -4618,7 +4628,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 			  " but keep it in internal log for later use", __func__, _self->m_id,
 			  _le->ssn);
 
-	return false;
+	return 0;
 }
 
 /**
@@ -4702,25 +4712,29 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data)
 	// Отправляем запись на сохранение и подтверждение
 	//
 	u64 new_term = 0;
-	bool approved = raft_log_entry_approve (_self, le, &new_term);
+	int votes = raft_log_entry_approve (_self, le, &new_term);
 
 	//
 	// Устанавливаем необходимость генерации подтверждающего NOP через
 	// nop_submit_delay секунд. Заодно это блокирует генерацию NOP HB
 	// для данного шарда
 	//
-	if (approved && ([_self availability] == SHARD_AVAILABILITY_NO))
+	if ((votes > 0) && ([_self availability] == SHARD_AVAILABILITY_NO))
 		rcvr_shard_faf (_self->m_id, le->tm + cfg.nop_submit_delay);
 	else
 		rcvr_shard_faf (_self->m_id, 0.0);
 
 	//
 	// Если запись подтверждена, то ставим соответствующую отметку для
-	// шарда
+	// шарда. Поскольку записи подтверждаются последовательно, то и votes
+	// устанавливаются в глобальную таблицу последовательно. То есть
+	// в таблице Routes всегда содержится число голосов, подтвердивших
+	// последнюю закоммиченную запись
 	//
-	if (approved)
+	if (votes > 0)
 	{
 		rcvr_shard_tm (_self->m_id, le->tm);
+		rcvr_leader_votes (_self->m_id, (u8)votes);
 	}
 	//
 	// Если запись подтвердить не удалось, то переходим в режим фолловера
@@ -4758,7 +4772,7 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data)
 	//
 	// Возвращаем результат сохранения и подтверждения записи
 	//
-	return approved ? le->ssn : 0;
+	return (votes > 0) ? le->ssn : 0;
 }
 
 /**
@@ -5642,7 +5656,7 @@ raft_watch (va_list _ap)
 				// проверки лога, но ещё до того, как кандидат дошёл до этой
 				// записи (в этом случае мы перейдём в режим фолловера)
 				//
-				if (!raft_log_entry_store (self, le, &new_term))
+				if (raft_log_entry_store (self, le, &new_term) == 0)
 					break;
 
 				//
