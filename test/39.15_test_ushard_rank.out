@@ -71,8 +71,11 @@ p03['info']['shards'][1]['peers'] = ["p01", "p02", "p03"]
 p03['info']['shards'][1]['proxy'] = UPDATE
 p03['info']['shards'][1]['proxy_to'] = p01/127.0.0.1:23013
 
+p01['rank'] = 1.5
 p01['info']['shards'][1]['rank'] = 1.5
+p02['rank'] = 1.5
 p02['info']['shards'][1]['rank'] = 1.5
+p03['rank'] = 1.5
 p03['info']['shards'][1]['rank'] = 1.5
 check for a leader election
 # new_leader.insert([2, "two"], {:shard=>1})
@@ -84,7 +87,9 @@ check for a leader election
 # p03.select(1, 2, 3, {:shard=>1})
 [["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"]]
 
+p02['rank'] = 1.0
 p02['info']['shards'][1]['rank'] = 1.0
+p03['rank'] = 1.0
 p03['info']['shards'][1]['rank'] = 1.0
 # p01.select(1, 2, 3, {:shard=>1})
 [["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"]]
@@ -107,14 +112,20 @@ p03['info']['shards'][1]['rank'] = 1.0
 # p03.select(1, 2, 3, {:shard=>1})
 [["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"], ["\x03\x00\x00\x00", "three"]]
 
+p01['rank'] = 1.5
 p01['info']['shards'][1]['rank'] = 1.5
+p02['rank'] = 1.5
 p02['info']['shards'][1]['rank'] = 1.5
+p03['rank'] = 1.5
 p03['info']['shards'][1]['rank'] = 1.5
 # box.set_mode(1, :POR)
 :success
 
+p01['rank'] = 2.0
 p01['info']['shards'][1]['rank'] = 2.0
+p02['rank'] = 1.0
 p02['info']['shards'][1]['rank'] = 1.0
+p03['rank'] = 2.0
 p03['info']['shards'][1]['rank'] = 2.0
 !!!!!!!!!!!!!!!!!!!
 ! p03 environment !
