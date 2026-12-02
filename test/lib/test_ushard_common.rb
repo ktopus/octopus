@@ -37,6 +37,20 @@ class RunEnvBoxLUA < RunEnvBox
 			end)
 		EOD
 	end
+
+	def config(object_space, hostname)
+		cfg = super(object_space, hostname)
+
+		#
+		# Выставляем sigint_send_noleader для быстрых перевыборов в режиме
+		# RAFT и udp_extended для рассылки данных о результатах голосования
+		# от лидера
+		#
+		cfg << <<~EOD
+			sigint_send_noleader = 1
+			udp_extended = 1
+		EOD
+	end
 end
 
 ##
@@ -54,14 +68,7 @@ class P01Env < RunEnvBoxLUA
 	end
 
 	def config
-		cfg = super(false, "p01")
-
-		#
-		# Выставляем sigint_send_noleader для быстрых перевыборов в режиме RAFT
-		#
-		cfg << <<~EOD
-			sigint_send_noleader = 1
-		EOD
+		super(false, "p01")
 	end
 end
 
@@ -86,14 +93,7 @@ class P02Env < RunEnvBoxLUA
 	end
 
 	def config
-		cfg = super(false, "p02")
-
-		#
-		# Выставляем sigint_send_noleader для быстрых перевыборов в режиме RAFT
-		#
-		cfg << <<~EOD
-			sigint_send_noleader = 1
-		EOD
+		super(false, "p02")
 	end
 end
 
@@ -118,14 +118,7 @@ class P03Env < RunEnvBoxLUA
 	end
 
 	def config
-		cfg = super(false, "p03")
-
-		#
-		# Выставляем sigint_send_noleader для быстрых перевыборов в режиме RAFT
-		#
-		cfg << <<~EOD
-			sigint_send_noleader = 1
-		EOD
+		super(false, "p03")
 	end
 end
 

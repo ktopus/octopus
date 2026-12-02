@@ -1,0 +1,148 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем создание и запуск трёх инстансов кластера !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# p01.ping()
+:pong
+
+# p02.ping()
+:pong
+
+# p03.ping()
+:pong
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем вычисление rank в разных режимах !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+p01 has no shard:1
+p02 has no shard:1
+p03 has no shard:1
+# p01.ping()
+:pong
+
+# p01.create_shard(1, "p02", "p03")
+:success
+
+# p01.set_mode(1, :RAFT)
+:success
+
+# p01.create_object_space(0, {:shard=>1, :index=>{:type=>:FASTTREE, :unique=>1, :field_0=>{:type=>:STRING, :index=>0, :sort_order=>:DESC}}})
+:success
+
+# p01.insert([1, "one"], {:shard=>1})
+1
+
+# p01.select(1, 2, 3, {:shard=>1})
+[["\x01\x00\x00\x00", "one"]]
+
+# p02.select(1, 2, 3, {:shard=>1})
+[["\x01\x00\x00\x00", "one"]]
+
+# p03.select(1, 2, 3, {:shard=>1})
+[["\x01\x00\x00\x00", "one"]]
+
+p01['info']['mode'] = primary
+p01['info']['shards'][1]['module'] = box
+p01['info']['shards'][1]['state'] = VALID
+p01['info']['shards'][1]['mode'] = RAFT
+p01['info']['shards'][1]['role'] = LEADER
+p01['info']['shards'][1]['term'] = 1
+p01['info']['shards'][1]['sterm'] = 1
+p01['info']['shards'][1]['peers'] = ["p01", "p02", "p03"]
+
+p02['info']['mode'] = primary
+p02['info']['shards'][1]['module'] = box
+p02['info']['shards'][1]['state'] = VALID
+p02['info']['shards'][1]['mode'] = RAFT
+p02['info']['shards'][1]['role'] = FOLLOWER
+p02['info']['shards'][1]['term'] = 1
+p02['info']['shards'][1]['sterm'] = 1
+p02['info']['shards'][1]['peers'] = ["p01", "p02", "p03"]
+p02['info']['shards'][1]['proxy'] = UPDATE
+p02['info']['shards'][1]['proxy_to'] = p01/127.0.0.1:23013
+
+p03['info']['mode'] = primary
+p03['info']['shards'][1]['module'] = box
+p03['info']['shards'][1]['state'] = VALID
+p03['info']['shards'][1]['mode'] = RAFT
+p03['info']['shards'][1]['role'] = FOLLOWER
+p03['info']['shards'][1]['term'] = 1
+p03['info']['shards'][1]['sterm'] = 1
+p03['info']['shards'][1]['peers'] = ["p01", "p02", "p03"]
+p03['info']['shards'][1]['proxy'] = UPDATE
+p03['info']['shards'][1]['proxy_to'] = p01/127.0.0.1:23013
+
+p01['info']['shards'][1]['rank'] = 1.5
+p02['info']['shards'][1]['rank'] = 1.5
+p03['info']['shards'][1]['rank'] = 1.5
+check for a leader election
+# new_leader.insert([2, "two"], {:shard=>1})
+1
+
+# p02.select(1, 2, 3, {:shard=>1})
+[["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"]]
+
+# p03.select(1, 2, 3, {:shard=>1})
+[["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"]]
+
+p02['info']['shards'][1]['rank'] = 1.0
+p03['info']['shards'][1]['rank'] = 1.0
+# p01.select(1, 2, 3, {:shard=>1})
+[["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"]]
+
+# p02.select(1, 2, 3, {:shard=>1})
+[["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"]]
+
+# p03.select(1, 2, 3, {:shard=>1})
+[["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"]]
+
+# new_leader.insert([3, "three"], {:shard=>1})
+1
+
+# p01.select(1, 2, 3, {:shard=>1})
+[["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"], ["\x03\x00\x00\x00", "three"]]
+
+# p02.select(1, 2, 3, {:shard=>1})
+[["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"], ["\x03\x00\x00\x00", "three"]]
+
+# p03.select(1, 2, 3, {:shard=>1})
+[["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"], ["\x03\x00\x00\x00", "three"]]
+
+p01['info']['shards'][1]['rank'] = 1.5
+p02['info']['shards'][1]['rank'] = 1.5
+p03['info']['shards'][1]['rank'] = 1.5
+# box.set_mode(1, :POR)
+:success
+
+p01['info']['shards'][1]['rank'] = 2.0
+p02['info']['shards'][1]['rank'] = 1.0
+p03['info']['shards'][1]['rank'] = 2.0
+!!!!!!!!!!!!!!!!!!!
+! p03 environment !
+!!!!!!!!!!!!!!!!!!!
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! p02 environment !
+!!!!!!!!!!!!!!!!!!!
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! p01 environment !
+!!!!!!!!!!!!!!!!!!!
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
