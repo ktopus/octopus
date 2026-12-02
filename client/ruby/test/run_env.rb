@@ -276,6 +276,7 @@ def shard_show_rank(addr, adm_port, shard, instance)
 		s.flush
 
 		info = YAML.load(s.read)
+		puts "#{instance}['rank'] = #{info['info']['rank']}"
 		if info['info']['shards']
 			info['info']['shards'].each do |x|
 				if x['shard'] == shard
