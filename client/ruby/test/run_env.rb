@@ -267,6 +267,26 @@ def shard_opstate(addr, adm_port, shard)
 end
 
 ##
+# Получить значение rank
+#
+def shard_show_rank(addr, adm_port, shard, instance)
+	TCPSocket.open(addr, adm_port) do |s|
+		s.puts "sh in #{shard}"
+		s.puts "quit"
+		s.flush
+
+		info = YAML.load(s.read)
+		if info['info']['shards']
+			info['info']['shards'].each do |x|
+				if x['shard'] == shard
+					puts "#{instance}['info']['shards'][#{shard}]['rank'] = #{x['rank']}"
+				end
+			end
+		end
+	end
+end
+
+##
 # Подождать, пока копия saddr:sadm_port синхронизируется с мастером
 # maddr:madm_port по шарду номер sid
 #
