@@ -731,7 +731,7 @@ sop_validate (u32 _len, const void* _data, int _extended)
 		//
 		if (((int)sop->data_len + _extended) != vbuf_len (&sop_data))
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "expected data len:%"PRIu32", got data len:%i",
-							  sop->data_len, vbuf_len (&sop_data));
+							  (sop->data_len + _extended), vbuf_len (&sop_data));
 
 		//
 		// Проверяем версию
