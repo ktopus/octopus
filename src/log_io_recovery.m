@@ -188,14 +188,27 @@ static id<WLog> g_wlog = nil;
 static ev_timer g_snapshot_timer;
 
 /**
+ * @brief @a lsn последнего сброшенного снапшота
+ */
+static u64 g_snapshot_lsn = 0;
+
+/**
  * @brief Нить сброса снапшота
  */
 static Fiber* g_snapshot_is_run = nil;
 
 /**
- * @brief @a lsn последнего сброшенного снапшота
+ * @brief Статус результата сброса последнего снапшота
+ *
+ * Когда снапшот запущен это поле отражает результат сброса предыдущего
+ * снапшота.
  */
-static u64 g_snapshot_lsn = 0;
+static int g_snapshot_status = 0;
+
+/**
+ * @brief Общее число запущенных снапшотов
+ */
+static u64 g_snapshot_count = 0;
 
 /**
  * @brief Глобальный список свободных нитей (LIFO) для записи HB NOP
@@ -823,24 +836,24 @@ rcvr_snapshot_run ()
 			// процесса)
 			//
 			g_snapshot_is_run = fiber;
-			int status;
 			@try
 			{
-				status = fiber_wait4child (p);
-				if (status == EXIT_SUCCESS)
+				g_snapshot_status = fiber_wait4child (p);
+				if (g_snapshot_status == EXIT_SUCCESS)
 					g_snapshot_lsn = wstate->lsn;
 			}
 			@catch (id w)
 			{
 				say_warn ("%s: fiber_wait4child aborted by %s", __func__,
 						  ((ev_watcher*)w)->cb_src);
-				status = -1;
+				g_snapshot_status = -1;
 			}
 			@finally
 			{
 				g_snapshot_is_run = nil;
+				++g_snapshot_count;
 			}
-			return status;
+			return g_snapshot_status;
 	}
 }
 
@@ -1375,6 +1388,9 @@ rcvr_info_brief (struct vbuf* _out)
 	vbuf_printf (_out, "%sbeholder: %"PRIi32       CRLF, ind, beholder_is_run ());
 	vbuf_printf (_out, "%slsn: %"PRIu64            CRLF, ind, (rcvr_wstate () ? rcvr_wstate ()->lsn : 0));
 	vbuf_printf (_out, "%ssnapshot: %"PRIu64       CRLF, ind, g_snapshot_lsn);
+	vbuf_printf (_out, "%ssnapshot_fb: %"PRIu32    CRLF, ind, g_snapshot_is_run ? g_snapshot_is_run->fid : 0);
+	vbuf_printf (_out, "%ssnapshot_status: %i"     CRLF, ind, g_snapshot_status);
+	vbuf_printf (_out, "%ssnapshot_count: %"PRIu64 CRLF, ind, g_snapshot_count);
 	vbuf_printf (_out, "%snop_hb_delay: %.3f"      CRLF, ind, cfg.nop_hb_delay);
 	vbuf_printf (_out, "%snop_hb_treshold: %.3f"   CRLF, ind, cfg.nop_hb_treshold);
 	vbuf_printf (_out, "%srank: %.3f"              CRLF, ind, rcvr_rank ());
