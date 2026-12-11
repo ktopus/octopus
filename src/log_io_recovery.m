@@ -1333,37 +1333,40 @@ rcvr_info_brief (struct vbuf* _out)
 {
 	const char* ind = indent (1, IFMT_YAML);
 
-	size_t salloc_size       = 0;
-	double salloc_arena_used = 0.0;
-	double salloc_used       = 0.0;
+	size_t salloc_fxsize    = 0;
+	double salloc_fxsysused = 0.0;
+	double salloc_fxaused   = 0.0;
+	double salloc_fxused    = 0.0;
 	{
-		size_t salloc_allocated = 0;
-		size_t salloc_aused     = 0;
-		salloc_size = salloc_total (&salloc_allocated, &salloc_aused);
-		if (salloc_size > 0)
+		size_t allocated;
+		size_t aused;
+		size_t used;
+		salloc_fxsize = salloc_fixed (&allocated, &aused, &used);
+		if (salloc_fxsize > 0)
 		{
-			salloc_arena_used = 100.0*(double)salloc_allocated/salloc_size;
-			salloc_used       = 100.0*(double)salloc_aused/salloc_size;
+			salloc_fxsysused = 100.0*(double)allocated/salloc_fxsize;
+			salloc_fxaused   = 100.0*(double)aused/salloc_fxsize;
+			salloc_fxused    = 100.0*(double)used/salloc_fxsize;
 		}
 	}
 
-	size_t palloc_size       = 0;
-	double palloc_arena_used = 0.0;
-	double palloc_used       = 0.0;
+	size_t palloc_size  = 0;
+	double palloc_aused = 0.0;
+	double palloc_used  = 0.0;
 	{
 		size_t palloc_allocated = 0;
 		size_t palloc_aused     = 0;
 		palloc_size = palloc_total (&palloc_allocated, &palloc_aused);
 		if (palloc_size > 0)
 		{
-			palloc_arena_used = 100.0*(double)palloc_allocated/palloc_size;
-			palloc_used       = 100.0*(double)palloc_aused/palloc_size;
+			palloc_aused = 100.0*(double)palloc_allocated/palloc_size;
+			palloc_used  = 100.0*(double)palloc_aused/palloc_size;
 		}
 	}
 
-	double malloc_arena_used = 0.0;
-	double malloc_used       = 0.0;
-	size_t malloc_size = malloc_usage (&malloc_used, &malloc_arena_used);
+	double malloc_aused = 0.0;
+	double malloc_used  = 0.0;
+	size_t malloc_size = malloc_usage (&malloc_used, &malloc_aused);
 
 	vbuf_printf (_out, "info:"CRLF);
 	vbuf_printf (_out, "%sversion: '%s'"           CRLF, ind, octopus_version ());
@@ -1374,14 +1377,15 @@ rcvr_info_brief (struct vbuf* _out)
 	vbuf_printf (_out, "%suptime: %i"              CRLF, ind, tnt_uptime ());
 	vbuf_printf (_out, "%spointer_size: %zu"       CRLF, ind, sizeof (void*)*8/*bits*/);
 	vbuf_printf (_out, "%shostname: '%s'"          CRLF, ind, cfg.hostname);
-	vbuf_printf (_out, "%ssalloc_size: %zu"        CRLF, ind, salloc_size);
-	vbuf_printf (_out, "%ssalloc_arena_used: %.2f" CRLF, ind, salloc_arena_used);
-	vbuf_printf (_out, "%ssalloc_used: %.2f"       CRLF, ind, salloc_used);
+	vbuf_printf (_out, "%ssalloc_fxsize: %zu"      CRLF, ind, salloc_fxsize);
+	vbuf_printf (_out, "%ssalloc_fxsysused: %.2f"  CRLF, ind, salloc_fxsysused);
+	vbuf_printf (_out, "%ssalloc_fxaused: %.2f"    CRLF, ind, salloc_fxaused);
+	vbuf_printf (_out, "%ssalloc_fxused: %.2f"     CRLF, ind, salloc_fxused);
 	vbuf_printf (_out, "%spalloc_size: %zu"        CRLF, ind, palloc_size);
-	vbuf_printf (_out, "%spalloc_arena_used: %.2f" CRLF, ind, palloc_arena_used);
+	vbuf_printf (_out, "%spalloc_aused: %.2f"      CRLF, ind, palloc_aused);
 	vbuf_printf (_out, "%spalloc_used: %.2f"       CRLF, ind, palloc_used);
 	vbuf_printf (_out, "%smalloc_size: %zu"        CRLF, ind, malloc_size);
-	vbuf_printf (_out, "%smalloc_arena_used: %.2f" CRLF, ind, malloc_arena_used);
+	vbuf_printf (_out, "%smalloc_aused: %.2f"      CRLF, ind, malloc_aused);
 	vbuf_printf (_out, "%smalloc_used: %.2f"       CRLF, ind, malloc_used);
 	vbuf_printf (_out, "%swlog_writer: %"PRIi32    CRLF, ind, rcvr_wlog () ? [rcvr_wlog () pid] : -1);
 	vbuf_printf (_out, "%smode: '%s'"              CRLF, ind, rcvr_mode_a (rcvr_mode ()));

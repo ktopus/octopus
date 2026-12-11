@@ -1292,24 +1292,25 @@ salloc_cache_total (struct salloc_cache* _cache, size_t* _bytes_used, size_t* _i
 }
 
 size_t
-salloc_total (size_t* _allocated, size_t* _used)
+salloc_fixed (size_t* _allocated, size_t* _aused, size_t* _used)
 {
 	size_t size      = 0;
 	size_t allocated = 0;
+	size_t aused     = 0;
 	size_t used      = 0;
 
-	for (int i = 0; i < nelem (g_arena); ++i)
+	if (g_fixed_arena->inited && (g_fixed_arena->size > 0))
 	{
-		if (g_arena[i].inited)
-		{
-			size      += g_arena[i].size;
-			allocated += g_arena[i].allocated - (size_t)g_arena[i].free_slabs_cnt*SALLOC_PAGE_SIZE;
-			used      += g_arena[i].used;
-		}
+		size      = g_fixed_arena->size;
+		allocated = g_fixed_arena->allocated;
+		aused     = g_fixed_arena->allocated - (size_t)g_fixed_arena->free_slabs_cnt*SALLOC_PAGE_SIZE;
+		used      = g_fixed_arena->used;
 	}
 
 	if (_allocated)
 		*_allocated = allocated;
+	if (_aused)
+		*_aused = aused;
 	if (_used)
 		*_used = used;
 	return size;
@@ -1380,30 +1381,21 @@ salloc_info (struct vbuf* _out)
 
 	vbuf_printf (_out, "salloc:" CRLF);
 	//
-	// Суммарные данные показываем только по fixed арене. Так хотят
-	// видеть тулзы мониторинга
+	// Показываем данные по fixed-арене
 	//
 	// ВНИМАНИЕ!!! Осторожно с перименованиями! Выводимые здесь данные
 	//             используются самописными тулзами мониторинга админов!
 	//
-	if (g_fixed_arena->inited && (g_fixed_arena->size > 0))
 	{
-		size_t size       = g_fixed_arena->size;
-		size_t allocated  = g_fixed_arena->allocated;
-		size_t arena_used = g_fixed_arena->allocated - (size_t)g_fixed_arena->free_slabs_cnt*SALLOC_PAGE_SIZE;
-		size_t used       = g_fixed_arena->used;
+		size_t allocated;
+		size_t aused;
+		size_t used;
+		size_t size = salloc_fixed (&allocated, &aused, &used);
 
 		vbuf_printf (_out, "  size: %zu"       CRLF, size);
-		vbuf_printf (_out, "  sys_used: %.2f"  CRLF, 100.0*(double)allocated/size);
-		vbuf_printf (_out, "  arena_used: %.2f"CRLF, 100.0*(double)arena_used/size);
-		vbuf_printf (_out, "  items_used: %.2f"CRLF, 100.0*(double)used/size);
-	}
-	else
-	{
-		vbuf_printf (_out, "  size: %zu"       CRLF, (size_t)0);
-		vbuf_printf (_out, "  sys_used: %.2f"  CRLF, 0.0);
-		vbuf_printf (_out, "  arena_used: %.2f"CRLF, 0.0);
-		vbuf_printf (_out, "  items_used: %.2f"CRLF, 0.0);
+		vbuf_printf (_out, "  sys_used: %.2f"  CRLF, (size > 0) ? 100.0*(double)allocated/size : 0.0);
+		vbuf_printf (_out, "  arena_used: %.2f"CRLF, (size > 0) ? 100.0*(double)aused/size : 0.0);
+		vbuf_printf (_out, "  items_used: %.2f"CRLF, (size > 0) ? 100.0*(double)used/size : 0.0);
 	}
 	vbuf_printf (_out, "  slab_size: %zu"CRLF, SALLOC_PAGE_SIZE);
 	vbuf_printf (_out, "  smax_size: %zu"CRLF, MAX_SLAB_ITEM);

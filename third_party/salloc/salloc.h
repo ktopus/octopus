@@ -243,9 +243,13 @@ void salloc_validate ();
 void salloc_cache_total (struct salloc_cache* _cache, size_t* _bytes_used, size_t* _items);
 
 /**
- * @brief Общая статистика по подсистеме управления памятью
+ * @brief Данные по фиксированной арене распределения памяти
+ *
+ * Следить нужно именно за этой ареной: по внешним метрикам её состояние
+ * не видно — она выглядит как обычная занятая память процесса, и нельзя
+ * понять, сколько в ней осталось запаса.
  */
-size_t salloc_total (size_t* _allocated, size_t* _used);
+size_t salloc_fixed (size_t* _allocated, size_t* _aused, size_t* _used);
 
 #ifdef OCTOPUS
 /**
