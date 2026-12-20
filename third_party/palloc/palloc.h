@@ -103,16 +103,12 @@ void* prealloc (struct palloc_pool* _pool, void* _ptr, size_t _osize, size_t _ns
 
 /**
  * @brief Полная очистка заданного пула памяти
- *
- * Функции копирования тоже удаляются.
  */
 void prelease (struct palloc_pool* _pool);
 
 /**
  * @brief Полная очистка заданного пула памяти в случае превышения заданного
  *        размера
- *
- * Функции копирования тоже удаляются.
  */
 void prelease_after (struct palloc_pool* _pool, size_t _after);
 
