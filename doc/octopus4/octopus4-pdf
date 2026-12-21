@@ -39,9 +39,12 @@ done
 
 pandoc \
     --metadata-file=index.md \
+    --file-scope \
     --toc \
+    --top-level-division=chapter \
     -f markdown \
     --pdf-engine=pdflatex \
+    -V documentclass=report \
     -V fontenc=T2A \
     -V papersize=a4 \
     -V geometry:margin=2cm \

@@ -1,6 +1,6 @@
 ---
 title: "OCTOPUS4"
-author: "Яцкевич Сергей <syatskevich@mail.ru>"
+author: "Яцкевич Сергей (syatskevich@mail.ru)"
 lang: ru
 ---
 
