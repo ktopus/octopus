@@ -1,5 +1,5 @@
-#LyX 2.4 created this file. For more info see https://www.lyx.org/
-\lyxformat 620
+#LyX 2.5 created this file. For more info see https://www.lyx.org/
+\lyxformat 643
 \begin_document
 \begin_header
 \save_transient_properties true
@@ -14,7 +14,7 @@
 \maintain_unincluded_children no
 \language russian
 \language_package default
-\inputencoding auto-legacy
+\inputencoding utf8
 \fontencoding auto
 \font_roman "default" "default"
 \font_sans "default" "default"
@@ -59,11 +59,19 @@
 \use_indices false
 \paperorientation portrait
 \suppress_date false
-\justification true
-\use_refstyle 1
+\justification default
+\crossref_package refstyle
 \use_formatted_ref 0
 \use_minted 0
 \use_lineno 0
+\backgroundcolor none
+\fontcolor none
+\notefontcolor lightgray
+\boxbgcolor red
+\table_border_color default
+\table_odd_row_color default
+\table_even_row_color default
+\table_alt_row_colors_start 1
 \index Index
 \shortcut idx
 \color #008000
@@ -89,6 +97,7 @@
 \html_be_strict false
 \docbook_table_output 0
 \docbook_mathml_prefix 1
+\docbook_mathml_version 0
 \end_header
 
 \begin_body
@@ -1205,7 +1214,6 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 peer = [ { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -1227,7 +1235,6 @@ p01
 \end_layout
 
 \begin_layout Plain Layout
-
 	     { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -1249,7 +1256,6 @@ p02
 \end_layout
 
 \begin_layout Plain Layout
-
 	     { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -1922,35 +1928,29 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 XLOG
 \end_layout
 
 \begin_layout Plain Layout
-
 0.14
 \end_layout
 
 \begin_layout Plain Layout
-
 Created-by:
  octopus
 \end_layout
 
 \begin_layout Plain Layout
-
 Octopus-version:
  bundle:NONE core:oc3-998-ga47cb033master ...
 \end_layout
 
 \begin_layout Plain Layout
-
 SCN:
  1005
 \end_layout
 
 \begin_layout Plain Layout
-
 SCN-1:
  7
 \end_layout
@@ -2189,7 +2189,6 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 hostname = 
 \begin_inset Quotes eld
 \end_inset
@@ -2202,17 +2201,14 @@ p01
 \end_layout
 
 \begin_layout Plain Layout
-
 primary_port = 23013
 \end_layout
 
 \begin_layout Plain Layout
-
 wal_feeder_bind_port = 23016
 \end_layout
 
 \begin_layout Plain Layout
-
 peer = [ { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2235,7 +2231,6 @@ p01
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2258,7 +2253,6 @@ p02
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2292,7 +2286,6 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 hostname = 
 \begin_inset Quotes eld
 \end_inset
@@ -2305,17 +2298,14 @@ p02
 \end_layout
 
 \begin_layout Plain Layout
-
 primary_port = 23023
 \end_layout
 
 \begin_layout Plain Layout
-
 wal_feeder_bind_port = 23026
 \end_layout
 
 \begin_layout Plain Layout
-
 peer = [ { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2338,7 +2328,6 @@ p01
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2361,7 +2350,6 @@ p02
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2395,7 +2383,6 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 hostname = 
 \begin_inset Quotes eld
 \end_inset
@@ -2408,17 +2395,14 @@ p03
 \end_layout
 
 \begin_layout Plain Layout
-
 primary_port = 23013
 \end_layout
 
 \begin_layout Plain Layout
-
 wal_feeder_bind_port = 23036
 \end_layout
 
 \begin_layout Plain Layout
-
 peer = [ { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2441,7 +2425,6 @@ p01
 \end_layout
 
 \begin_layout Plain Layout
-
 	     { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2464,7 +2447,6 @@ p02
 \end_layout
 
 \begin_layout Plain Layout
-
 	     { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2508,22 +2490,18 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 # 192.168.1.1
 \end_layout
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 hostname = 
 \begin_inset Quotes eld
 \end_inset
@@ -2536,17 +2514,14 @@ p01
 \end_layout
 
 \begin_layout Plain Layout
-
 primary_port = 23013
 \end_layout
 
 \begin_layout Plain Layout
-
 wal_feeder_bind_port = 23016
 \end_layout
 
 \begin_layout Plain Layout
-
 peer = [ { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2568,7 +2543,6 @@ p01
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2590,7 +2564,6 @@ p02
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2623,22 +2596,18 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 # 192.168.1.2
 \end_layout
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 hostname = 
 \begin_inset Quotes eld
 \end_inset
@@ -2651,17 +2620,14 @@ p02
 \end_layout
 
 \begin_layout Plain Layout
-
 primary_port = 23013
 \end_layout
 
 \begin_layout Plain Layout
-
 wal_feeder_bind_port = 23016
 \end_layout
 
 \begin_layout Plain Layout
-
 peer = [ { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2683,7 +2649,6 @@ p01
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2705,7 +2670,6 @@ p02
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2738,22 +2702,18 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 # 192.168.1.3
 \end_layout
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 hostname = 
 \begin_inset Quotes eld
 \end_inset
@@ -2766,17 +2726,14 @@ p03
 \end_layout
 
 \begin_layout Plain Layout
-
 primary_port = 23013
 \end_layout
 
 \begin_layout Plain Layout
-
 wal_feeder_bind_port = 23016
 \end_layout
 
 \begin_layout Plain Layout
-
 peer = [ { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2798,7 +2755,6 @@ p01
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -2820,7 +2776,6 @@ p02
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -3198,22 +3153,18 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 # 192.1.1.1
 \end_layout
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 hostname = 
 \begin_inset Quotes eld
 \end_inset
@@ -3226,17 +3177,14 @@ p001
 \end_layout
 
 \begin_layout Plain Layout
-
 primary_port = 23013
 \end_layout
 
 \begin_layout Plain Layout
-
 wal_feeder_bind_port = 23016
 \end_layout
 
 \begin_layout Plain Layout
-
 peer = [ { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -3258,7 +3206,6 @@ p001
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -3280,7 +3227,6 @@ p002
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes eld
 \end_inset
@@ -3302,12 +3248,10 @@ p003
 \end_layout
 
 \begin_layout Plain Layout
-
          ...
 \end_layout
 
 \begin_layout Plain Layout
-
          { name = 
 \begin_inset Quotes rld
 \end_inset
@@ -4242,13 +4186,11 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 shards_translate = [ {from = 0,
  to = 3},
 \end_layout
 
 \begin_layout Plain Layout
-
                      {from = 1,
  to = 4} ]
 \end_layout
@@ -4591,7 +4533,6 @@ log_size_limit размер внутреннего лога по достиже�
 \end_layout
 
 \begin_layout Verbatim
-
     (block_delay + long_op_delay)*N/long_op_batch_limit,
 \end_layout
 
@@ -4710,226 +4651,188 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 ---
 \end_layout
 
 \begin_layout Plain Layout
-
 info:
 \end_layout
 
 \begin_layout Plain Layout
-
   version:
  'bundle:NONE core:...'
 \end_layout
 
 \begin_layout Plain Layout
-
   config:
  'octopus.cfg'
 \end_layout
 
 \begin_layout Plain Layout
-
   pid:
  31693
 \end_layout
 
 \begin_layout Plain Layout
-
   time:
  1688475554
 \end_layout
 
 \begin_layout Plain Layout
-
   uptime:
  1348
 \end_layout
 
 \begin_layout Plain Layout
-
   pointer_size:
  64
 \end_layout
 
 \begin_layout Plain Layout
-
   hostname:
  'p01'
 \end_layout
 
 \begin_layout Plain Layout
-
   slab_bytes_used:
  496
 \end_layout
 
 \begin_layout Plain Layout
-
   slab_items:
  4
 \end_layout
 
 \begin_layout Plain Layout
-
   mode:
  normal
 \end_layout
 
 \begin_layout Plain Layout
-
   lsn:
  11
 \end_layout
 
 \begin_layout Plain Layout
-
   shards:
 \end_layout
 
 \begin_layout Plain Layout
-
     - shard:
  1
 \end_layout
 
 \begin_layout Plain Layout
-
       refs:
  1
 \end_layout
 
 \begin_layout Plain Layout
-
       state:
  VALID
 \end_layout
 
 \begin_layout Plain Layout
-
       proxy:
  NOTHING
 \end_layout
 
 \begin_layout Plain Layout
-
       module:
  Box
 \end_layout
 
 \begin_layout Plain Layout
-
       mode:
  RAFT
 \end_layout
 
 \begin_layout Plain Layout
-
       role:
  LEADER
 \end_layout
 
 \begin_layout Plain Layout
-
       sterm:
  1
 \end_layout
 
 \begin_layout Plain Layout
-
       term:
  1
 \end_layout
 
 \begin_layout Plain Layout
-
       availability:
  YES
 \end_layout
 
 \begin_layout Plain Layout
-
       opstate:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
       log_size:
  1
 \end_layout
 
 \begin_layout Plain Layout
-
       apply_ssn:
  6
 \end_layout
 
 \begin_layout Plain Layout
-
       apply_tag:
  wlog/nop
 \end_layout
 
 \begin_layout Plain Layout
-
       commit_ssn:
  6
 \end_layout
 
 \begin_layout Plain Layout
-
       commit_tag:
  wlog/nop
 \end_layout
 
 \begin_layout Plain Layout
-
       last_ssn:
  6
 \end_layout
 
 \begin_layout Plain Layout
-
       last_tag:
  wlog/nop
 \end_layout
 
 \begin_layout Plain Layout
-
       apply_lag:
  0.025
 \end_layout
 
 \begin_layout Plain Layout
-
       apply_ts:
  1688475554.429
 \end_layout
 
 \begin_layout Plain Layout
-
       commit_lag:
  0.025
 \end_layout
 
 \begin_layout Plain Layout
-
       commit_ts:
  1688475554.429
 \end_layout
 
 \begin_layout Plain Layout
-
       last_ts:
  1688475554.626
 \end_layout
 
 \begin_layout Plain Layout
-
       peers:
  ['p01',
  'p02',
@@ -4937,106 +4840,88 @@ info:
 \end_layout
 
 \begin_layout Plain Layout
-
       namespaces:
 \end_layout
 
 \begin_layout Plain Layout
-
         - n:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
           obj_bytes:
  15024
 \end_layout
 
 \begin_layout Plain Layout
-
           slab_bytes:
  90144
 \end_layout
 
 \begin_layout Plain Layout
-
           indexes:
 \end_layout
 
 \begin_layout Plain Layout
-
             - n:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
               type:
  HASH
 \end_layout
 
 \begin_layout Plain Layout
-
               unique:
  true
 \end_layout
 
 \begin_layout Plain Layout
-
               notnull:
  false
 \end_layout
 
 \begin_layout Plain Layout
-
               cardinality:
  1
 \end_layout
 
 \begin_layout Plain Layout
-
               objects:
  1878
 \end_layout
 
 \begin_layout Plain Layout
-
               slots:
  4096
 \end_layout
 
 \begin_layout Plain Layout
-
               bytes:
  28736
 \end_layout
 
 \begin_layout Plain Layout
-
               fields:
 \end_layout
 
 \begin_layout Plain Layout
-
                 - index:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
                   type:
  STRING
 \end_layout
 
 \begin_layout Plain Layout
-
                   order:
  DESC
 \end_layout
 
 \begin_layout Plain Layout
-
 ...
  
 \end_layout
@@ -6009,7 +5894,6 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 require('reloadfile')
 \end_layout
 
@@ -6018,7 +5902,6 @@ require('reloadfile')
 \end_layout
 
 \begin_layout Plain Layout
-
 reloadfile ("init-reloaded")
 \end_layout
 
@@ -6027,7 +5910,6 @@ reloadfile ("init-reloaded")
 \end_layout
 
 \begin_layout Plain Layout
-
 print ("init.lua loaded")
 \end_layout
 
@@ -6649,32 +6531,26 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 # Таблица для нагрузочного тестирования octopus с
 \end_layout
 
 \begin_layout Plain Layout
-
 # использованием octobench
 \end_layout
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 object_space[0] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 	enabled = 1
 \end_layout
 
@@ -6683,22 +6559,18 @@ object_space[0] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	# octobench работает только с нулевым шардом
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	shards = [{sid = 0}]
 \end_layout
 
@@ -6707,33 +6579,27 @@ object_space[0] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	# Индекс по идентификатору записи id[0],
  который
 \end_layout
 
 \begin_layout Plain Layout
-
 	# представляет собой целое число
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	index[0] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 		type = 
 \begin_inset Quotes rld
 \end_inset
@@ -6746,23 +6612,19 @@ NUMHASH
 \end_layout
 
 \begin_layout Plain Layout
-
 						 # любым,
  для octobench это не важно.
 \end_layout
 
 \begin_layout Plain Layout
-
 						 # Поэтому octobench можно использовать
 \end_layout
 
 \begin_layout Plain Layout
-
 						 # и для тестирования скорости работы
 \end_layout
 
 \begin_layout Plain Layout
-
 						 # разных типов индексов
 \end_layout
 
@@ -6771,12 +6633,10 @@ NUMHASH
 \end_layout
 
 \begin_layout Plain Layout
-
 		unique = 1 # Первичный индекс обязательно должен
 \end_layout
 
 \begin_layout Plain Layout
-
 				   # быть уникальным
 \end_layout
 
@@ -6785,29 +6645,24 @@ NUMHASH
 \end_layout
 
 \begin_layout Plain Layout
-
 		#
 \end_layout
 
 \begin_layout Plain Layout
-
 		# Поля записи,
  входящие в индекс (позиция,
  тип)
 \end_layout
 
 \begin_layout Plain Layout
-
 		#
 \end_layout
 
 \begin_layout Plain Layout
-
 		key_field = [
 \end_layout
 
 \begin_layout Plain Layout
-
 			{ fieldno = 0,
  type = 
 \begin_inset Quotes rld
@@ -6821,17 +6676,14 @@ NUM
 \end_layout
 
 \begin_layout Plain Layout
-
 		]
 \end_layout
 
 \begin_layout Plain Layout
-
 	}
 \end_layout
 
 \begin_layout Plain Layout
-
 }
 \end_layout
 
@@ -6858,84 +6710,69 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 # Таблица связей User->User (для фолловеров)
 \end_layout
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 # Данная таблица только для однонаправленной связи.
  Если
 \end_layout
 
 \begin_layout Plain Layout
-
 # пользователи друзья (то есть фолловят друг друга),
  то
 \end_layout
 
 \begin_layout Plain Layout
-
 # это отражается в отдельной таблице.
  Такая огранизация
 \end_layout
 
 \begin_layout Plain Layout
-
 # связей позволяет хранить меньше данных и быстрее
 \end_layout
 
 \begin_layout Plain Layout
-
 # выполнять поиск
 \end_layout
 
 \begin_layout Plain Layout
-
 #
 \end_layout
 
 \begin_layout Plain Layout
-
 object_space[11] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	# Поля:
 \end_layout
 
 \begin_layout Plain Layout
-
 	#     0.
  from - id пользователя,
  который фолловит (UNUM64)
 \end_layout
 
 \begin_layout Plain Layout
-
 	#     1.
  to   - id пользователя,
  кого фолловят (UNUM64)
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
@@ -6944,48 +6781,39 @@ object_space[11] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	# Индекс по from[0] -> to[1]
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	# Первичный ключ и заодно индекс,
  который позволяет
 \end_layout
 
 \begin_layout Plain Layout
-
 	# отобрать всех кого фолловит заданный пользователь
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	index[0] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 		type   = "TREE"
 \end_layout
 
 \begin_layout Plain Layout
-
 		unique = 1
 \end_layout
 
@@ -6994,29 +6822,24 @@ object_space[11] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 		key_field = [
 \end_layout
 
 \begin_layout Plain Layout
-
 			{ fieldno = 0,
  type = "UNUM64" },
 \end_layout
 
 \begin_layout Plain Layout
-
 			{ fieldno = 1,
  type = "UNUM64" }
 \end_layout
 
 \begin_layout Plain Layout
-
 		]
 \end_layout
 
 \begin_layout Plain Layout
-
 	}
 \end_layout
 
@@ -7025,48 +6848,39 @@ object_space[11] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	# Индекс по to[1] -> from[0]
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	# Дополнительный индекс,
  который позволяет отобрать
 \end_layout
 
 \begin_layout Plain Layout
-
 	# всех кто фолловит заданного пользователя
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	index[1] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 		type   = "TREE"
 \end_layout
 
 \begin_layout Plain Layout
-
 		unique = 1
 \end_layout
 
@@ -7075,34 +6889,28 @@ object_space[11] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 		key_field = [
 \end_layout
 
 \begin_layout Plain Layout
-
 			{ fieldno = 1,
  type = "UNUM64" },
 \end_layout
 
 \begin_layout Plain Layout
-
 			{ fieldno = 0,
  type = "UNUM64" }
 \end_layout
 
 \begin_layout Plain Layout
-
 		]
 \end_layout
 
 \begin_layout Plain Layout
-
 	}
 \end_layout
 
 \begin_layout Plain Layout
-
 }
 \end_layout
 
@@ -7166,28 +6974,23 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 object_space[10] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	# Данная таблица создаётся в шардах 10,
  11 и 12
 \end_layout
 
 \begin_layout Plain Layout
-
 	#
 \end_layout
 
 \begin_layout Plain Layout
-
 	shards = [{sid = 10},
  {sid = 11},
  {sid = 12}]
@@ -7198,12 +7001,10 @@ object_space[10] = {
 \end_layout
 
 \begin_layout Plain Layout
-
 	...
 \end_layout
 
 \begin_layout Plain Layout
-
 }
 \end_layout
 
@@ -7659,12 +7460,10 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 key_field = [
 \end_layout
 
 \begin_layout Plain Layout
-
 	{fieldno = 4,
  type = 
 \begin_inset Quotes rld
@@ -7687,7 +7486,6 @@ ASC
 \end_layout
 
 \begin_layout Plain Layout
-
 	{fieldno = 1,
  type = 
 \begin_inset Quotes rld
@@ -7710,7 +7508,6 @@ DESC
 \end_layout
 
 \begin_layout Plain Layout
-
 	{fieldno = 5,
  type = 
 \begin_inset Quotes rld
@@ -7733,7 +7530,6 @@ ASC
 \end_layout
 
 \begin_layout Plain Layout
-
 ]
 \end_layout
 
@@ -7826,100 +7622,83 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
       namespaces:
 \end_layout
 
 \begin_layout Plain Layout
-
         - n:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
           obj_bytes:
  15024
 \end_layout
 
 \begin_layout Plain Layout
-
           slab_bytes:
  90144
 \end_layout
 
 \begin_layout Plain Layout
-
           indexes:
 \end_layout
 
 \begin_layout Plain Layout
-
             - n:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
               type:
  HASH
 \end_layout
 
 \begin_layout Plain Layout
-
               unique:
  true
 \end_layout
 
 \begin_layout Plain Layout
-
               notnull:
  false
 \end_layout
 
 \begin_layout Plain Layout
-
               cardinality:
  1
 \end_layout
 
 \begin_layout Plain Layout
-
               objects:
  1878
 \end_layout
 
 \begin_layout Plain Layout
-
               slots:
  4096
 \end_layout
 
 \begin_layout Plain Layout
-
               bytes:
  28736
 \end_layout
 
 \begin_layout Plain Layout
-
               fields:
 \end_layout
 
 \begin_layout Plain Layout
-
                 - index:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
                   type:
  STRING
 \end_layout
 
 \begin_layout Plain Layout
-
                   order:
  DESC
 \end_layout
@@ -8277,7 +8056,6 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 memcached = [ { addr = 
 \begin_inset Quotes rld
 \end_inset
@@ -8291,7 +8069,6 @@ memcached = [ { addr =
 \end_layout
 
 \begin_layout Plain Layout
-
               { addr = 
 \begin_inset Quotes rld
 \end_inset
@@ -8305,7 +8082,6 @@ memcached = [ { addr =
 \end_layout
 
 \begin_layout Plain Layout
-
               { addr = 
 \begin_inset Quotes rld
 \end_inset
@@ -8372,91 +8148,76 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 limit_maxbytes:
  536870912
 \end_layout
 
 \begin_layout Plain Layout
-
 curr_connections:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
 total_connections:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
 connection_structures:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
 bytes_read:
  329571
 \end_layout
 
 \begin_layout Plain Layout
-
 bytes_written:
  239688
 \end_layout
 
 \begin_layout Plain Layout
-
 cmd_set:
  9987
 \end_layout
 
 \begin_layout Plain Layout
-
 cmd_get:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
 get_hits:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
 get_misses:
  0
 \end_layout
 
 \begin_layout Plain Layout
-
 memcached_obj_bytes:
  399480
 \end_layout
 
 \begin_layout Plain Layout
-
 memcached_slab_bytes:
  479376
 \end_layout
 
 \begin_layout Plain Layout
-
 memcached_index_size:
  9987
 \end_layout
 
 \begin_layout Plain Layout
-
 memcached_index_slots:
  16384
 \end_layout
 
 \begin_layout Plain Layout
-
 memcached_index_bytes:
  266304 
 \end_layout
@@ -8608,12 +8369,10 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 irb -I <путь к ruby-библиотекам octopus> -r octopus
 \end_layout
 
 \begin_layout Plain Layout
-
 irb(main):001>
 \end_layout
 
@@ -8649,12 +8408,10 @@ inline false
 status open
 
 \begin_layout Plain Layout
-
 irb -I <путь к ruby-библиотекам octopus> -r silverbox
 \end_layout
 
 \begin_layout Plain Layout
-
 irb(main):001>
 \end_layout
 
