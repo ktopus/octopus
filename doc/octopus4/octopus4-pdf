@@ -1,0 +1,50 @@
+#!/bin/sh
+#
+# Сборка PDF документации octopus4 из Markdown-глав.
+#
+# Главы 01-*.md ... 15-*.md собираются в doc/octopus4.pdf; метаданные
+# (title, author, lang) берутся из YAML-шапки index.md. Требуется
+# pandoc с pdflatex (TeX Live), пакеты для русского текста и graphviz
+# (dot) для генерации png из схем images/*.dot.
+#
+set -e
+
+DIR=$(cd "$(dirname "$0")" && pwd)
+OUT="$DIR/../octopus4.pdf"
+
+cd "$DIR"
+
+#
+# Проверяем наличие необходимых программ
+#
+for prog in pandoc pdflatex dot; do
+	if ! command -v "$prog" >/dev/null 2>&1; then
+		echo "octopus4-pdf: не найдена программа '$prog'." >&2
+		echo "Установите pandoc, TeX Live с pdflatex и пакетами для русского языка (texlive-lang-cyrillic) и graphviz." >&2
+		exit 1
+	fi
+done
+
+#
+# Перегенерировать png для схем, если png отсутствует или старше .dot
+#
+for dot in images/*.dot; do
+	[ -e "$dot" ] || continue
+	png="${dot%.dot}.png"
+	if [ ! -f "$png" ] || [ "$dot" -nt "$png" ]; then
+		echo "dot -Tpng $dot"
+		dot -Tpng "$dot" -o "$png"
+	fi
+done
+
+pandoc \
+    --metadata-file=index.md \
+    --toc \
+    -f markdown \
+    --pdf-engine=pdflatex \
+    -V fontenc=T2A \
+    -V papersize=a4 \
+    -V geometry:margin=2cm \
+    -V fontsize=11pt \
+    [0-9][0-9]-*.md \
+    -o "$OUT"
