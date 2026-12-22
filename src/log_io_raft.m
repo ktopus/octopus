@@ -2926,7 +2926,10 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	//
 	// Проверяем связность лога
 	//
-	assert (last_le->scn <= _scn);
+	// Для перехода от снапшота к журналу scn новой записи может быть меньше чем
+	// текущий scn, а для записей журнала не может
+	//
+	assert ((last_le->flags&LOG_ENTRY_FLAG_DUMMY) || ((last_le->tag&TAG_TYPE_XLOG) && (last_le->scn <= _scn)));
 	assert (last_le->ssn == (_ssn - 1));
 	assert (last_le->term == _prev_term);
 #endif
