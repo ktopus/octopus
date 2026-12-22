@@ -4,9 +4,6 @@
  *        кластера
  * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
- * Код реализован по той же схеме, что и код отправки сообщений в Графит
- * (graphite.[hm]).
- *
  * @copyright Mail.RU
  */
 #include <cfg/defs.h>
