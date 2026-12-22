@@ -350,6 +350,13 @@ load_symbols (const char* _name)
 		goto cleanup;
 	}
 
+	GElf_Ehdr ehdr;
+	if (gelf_getehdr (elf, &ehdr) == NULL)
+	{
+		say_error ("gelf_getehdr: %s", elf_errmsg (-1));
+		goto cleanup;
+	}
+
 	Elf_Scn* scn = NULL;
 	while ((scn = elf_nextscn (elf, scn)) != NULL)
 	{
@@ -376,10 +383,21 @@ load_symbols (const char* _name)
 
 	symbols = xmalloc (symbol_count*sizeof (struct symbol));
 
-	Dl_info info;
+	//
+	// Для PIE-сборки (ET_DYN) st_value в .symtab — смещение от базы
+	// загрузки образа, а для non-PIE (ET_EXEC) — абсолютный адрес.
+	// Адреса в backtrace (_Unwind_GetIP) абсолютные, поэтому базу
+	// прибавляем только для ET_DYN. У non-PIE dladdr тоже возвращает
+	// ненулевую dli_fbase (например 0x400000) — прибавлять её нельзя,
+	// иначе адреса сместятся и символ не найдётся.
+	//
 	uintptr_t base = 0;
-	if (dladdr ((void*)load_symbols, &info))
-		base = (uintptr_t)info.dli_fbase;
+	if (ehdr.e_type == ET_DYN)
+	{
+		Dl_info info;
+		if (dladdr ((void*)load_symbols, &info))
+			base = (uintptr_t)info.dli_fbase;
+	}
 
 	scn = NULL;
 	while ((scn = elf_nextscn (elf, scn)) != NULL)
